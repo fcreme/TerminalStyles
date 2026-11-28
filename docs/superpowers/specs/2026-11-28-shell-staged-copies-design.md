@@ -1,6 +1,6 @@
 # zsh/bash tabs show the style you applied (audit batch 4)
 
-Status: builder-checked, awaiting approval, 2026-11-28. Five audit items (#12, #26, #27, #28,
+Status: approved 2026-11-28 ("ok"), after a builder check. Five audit items (#12, #26, #27, #28,
 #36 of the October audit), re-checked against main at ae43297, plus one bug
 found while reading (the Homebrew shim). Picked by the user as batch 4
 ("go with A"); refresh approach 1 picked ("the A").
