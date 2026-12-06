@@ -195,6 +195,26 @@ Describe 'package-manager installs' {
                     -Because 'Homebrew''s prefix is not on the module path, and brew upgrade deletes the Cellar folder'
             }
 
+            It 'register and the shim name the same Homebrew manifest' {
+                Mock Get-TerminalStylesInstallKind { 'Homebrew' }
+                Mock Get-HomebrewStableModuleRoot { '/opt/homebrew/opt/terminalstyles/libexec' }
+
+                Invoke-TerminalStylesRegister -Yes -Targets @([pscustomobject]@{
+                    Label = 'PowerShell 7'; ProfilePath = $script:fakeProfile; Exists = $false; HasLoader = $false }) 6>$null
+                Sync-ShellRuntime | Out-Null
+
+                $regLine = @([System.IO.File]::ReadAllText($script:fakeProfile) -split "`r?`n" |
+                             Where-Object { $_ -match '^Import-Module ' })[0]
+                $shimLine = @([System.IO.File]::ReadAllText((Get-ShellCliPath)) -split "`r?`n" |
+                              Where-Object { $_ -match '^Import-Module ' })[0]
+                $regMatch  = [regex]::Match($regLine,  '^Import-Module "([^"]+)" -DisableNameChecking$')
+                $shimMatch = [regex]::Match($shimLine, "^Import-Module '([^']+)' -DisableNameChecking`$")
+                $regMatch.Success  | Should -BeTrue -Because 'register writes the path in double quotes'
+                $shimMatch.Success | Should -BeTrue -Because 'the shim writes the path in single quotes'
+                $shimMatch.Groups[1].Value | Should -BeExactly $regMatch.Groups[1].Value
+                $shimMatch.Groups[1].Value | Should -BeLike '*opt*terminalstyles*libexec*TerminalStyles.psd1'
+            }
+
             It 'writes a Scoop install''s loader by name' {
                 $script:TStylesModuleRoot = New-MarkedModuleRoot -Marker 'scoop'
                 Invoke-TerminalStylesRegister -Yes -Targets @([pscustomobject]@{
