@@ -46,8 +46,16 @@ none.
 - Commits carry no attribution trailer (the user's standing rule).
 - Test runner: `~/TerminalStyles/.claude/tools/run-pester.sh . [paths]`, from
   the worktree root. It prints failures and `exit=<rc> log=<path>`.
-- New names from `settings.json` or a style's files, printed in new message
-  lines, go through `ConvertTo-VisibleText -SingleLine`.
+- Names from `settings.json` or a style's files, printed in new message
+  lines, go through `ConvertTo-VisibleText -SingleLine`. That includes the
+  target: without `-Target` it is a profile name read from `settings.json`.
+- A test that moves `$script:TStylesDataRoot`, `$script:TStylesModuleRoot` or
+  `$script:TStylesCurrent` saves all three in its BeforeEach and restores them
+  in an AfterEach, as `tests/Delete-Style.Tests.ps1` does.
+- A test that goes through `Invoke-TerminalStyle` with the module root moved
+  also has `Mock Invoke-StagedCopiesRefresh { 'skipped' }`: the real refresh
+  would read the real rc files. Calling `Reset-StyleDirect` or
+  `Invoke-TerminalStyleDelete` directly does not reach it.
 
 ## Review Focus
 
@@ -212,6 +220,9 @@ Describe 'Get-CurrentStyleName asks the record before the scan' {
   - the plan object (about line 352) gains `SchemeName`;
   - `Get-StyleDeletePlan` captures it before the move;
   - `Invoke-TerminalStyleDelete` passes it on.
+- Modify: `terminals.ps1`:
+  - `Set-CurrentStyleRecord` adds `schemeByFolder = $true` to the record;
+  - new `Test-ThemeSchemeIsProof`, beside `Get-CurrentStyleRecord`.
 - Create: `tests/Reset-FromRecords.Tests.ps1`. Tasks 3 and 4 add to it.
 - Modify: `tests/Delete-Style.Tests.ps1`, one new Describe.
 - Modify: `CHANGELOG.md`.
@@ -222,9 +233,21 @@ Describe 'Get-CurrentStyleName asks the record before the scan' {
     returns `[bool]`. It replaces `-KnownStyleName <string>`; nothing else
     passes it.
   - `Get-RecordedStyleSchemeName` returns `[string[]]`, unique and
-    non-empty, possibly an empty array. It holds the record's name, plus the
-    `colorScheme` of the recorded style's `theme.json` when the style
-    resolves and the file parses (Read-StyleJson in try/catch).
+    non-empty, possibly an empty array. It holds the record's name, plus, when
+    `Test-ThemeSchemeIsProof`, the `colorScheme` of the recorded style's
+    `theme.json` (`Get-ThemeSchemeName`).
+  - `Test-ThemeSchemeIsProof` returns `[bool]`: `$false` when there is a record
+    and its `schemeByFolder` is `$true`; otherwise `$true`. It answers "could
+    the last apply have written a colorScheme that is not a style folder's
+    name?". Since batch 3 it cannot, so a style whose `theme.json` says
+    `Campbell` writes nothing to `settings.json` and is still recorded;
+    trusting that `theme.json` would strip a profile the user set up by hand
+    with Campbell. Say this in its header comment.
+  - `Get-ThemeSchemeName -StyleDir <string>` returns `[string]` or `$null`: the
+    `colorScheme` of that folder's `theme.json` when it is a non-empty string.
+    `$null` when the file is absent or does not parse; it does not throw
+    (Read-StyleJson in try/catch). `Get-RecordedStyleSchemeName`,
+    `Find-StyleBySchemeName` and `Get-StyleDeletePlan` all call it.
   - `Find-StyleBySchemeName -SchemeName <string>` returns `[string]` or
     `$null`. It gives the first `Get-AvailableStyles` name whose `theme.json`
     `colorScheme -eq` the name, skipping files that do not parse.
@@ -232,11 +255,15 @@ Describe 'Get-CurrentStyleName asks the record before the scan' {
     Its known names are computed once:
     `@($KnownStyleName, $KnownSchemeName) + @(Get-RecordedStyleSchemeName)`,
     non-empty. Both `Test-TerminalStylesSchemeName` calls get them.
-  - The delete plan gains `.SchemeName` (`[string]` or `$null`).
+  - The delete plan gains `.SchemeName` (`[string]` or `$null`): the style's
+    `Get-ThemeSchemeName` when `Test-ThemeSchemeIsProof`, else `$null`.
 
 - [ ] **Step 1: Write the failing tests.** `tests/Reset-FromRecords.Tests.ps1`
-  starts with this shared fixture, which Tasks 3 and 4 reuse. Put it in a
-  `BeforeEach` inside each Describe's `InModuleScope`.
+  holds one outer Describe, "reset answers from the tool's own records", with
+  one `InModuleScope TerminalStyles` inside it. This fixture is that
+  InModuleScope's `BeforeEach`, written once (with the save, and an AfterEach
+  that restores). This task's and Tasks 3 and 4's Describes nest inside, each
+  adding only its own setup in its own BeforeEach.
 
 ```powershell
 $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
@@ -275,25 +302,37 @@ function script:Write-Settings([object[]]$Profiles, $Defaults, [string[]]$Scheme
         ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
 }
 function script:Get-Out { $script:out -join "`n" }
+function script:Set-OldRecord([string]$Name) {
+    # A record as 0.10.0 writes it: no schemeByFolder.
+    [System.IO.File]::WriteAllText((Get-CurrentStyleRecordPath),
+        ('{"name":"' + $Name + '","terminal":"WindowsTerminal","appliedAt":"2026-01-01T00:00:00.0000000+00:00"}'),
+        [System.Text.UTF8Encoding]::new($false))
+}
 ```
 
-  Then this Describe:
+  Then this Describe, nested in the outer one (so without its own
+  InModuleScope; indent to suit):
 
 ```powershell
 Describe 'reset takes the record''s word for a profile an older release styled' {
-    InModuleScope TerminalStyles {
-        BeforeEach { <# the shared fixture #> }
-
         It 'strips a profile whose colorScheme is the one the recorded style''s theme.json sets' {
             script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
             script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'; colorScheme = 'One Dark'; opacity = 80 }) $null @('One Dark')
-            Set-CurrentStyleRecord -StyleName 'onedark' -Kind 'WindowsTerminal'
+            script:Set-OldRecord 'onedark'
             Reset-StyleDirect -Target 'PowerShell'
             $script:written | Should -Not -BeNullOrEmpty
             $p = $script:written.profiles.list | Where-Object name -eq 'PowerShell'
             $p.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
             $p.PSObject.Properties.Match('opacity').Count     | Should -Be 0
             @($script:written.schemes | Where-Object name -eq 'One Dark').Count | Should -Be 0
+        }
+        It 'leaves a hand-set scheme alone when this release recorded the style that names it' {
+            script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
+            script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'; colorScheme = 'One Dark'; opacity = 80 }) $null @('One Dark')
+            Set-CurrentStyleRecord -StyleName 'onedark' -Kind 'WindowsTerminal'
+            Reset-StyleDirect -Target 'PowerShell'
+            $script:written | Should -BeNullOrEmpty
+            script:Get-Out | Should -Match ([regex]::Escape("The style 'onedark' sets that colorScheme"))
         }
         It 'strips a profile carrying the recorded style''s name after an update removed the style' {
             script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; colorScheme = 'halo'; opacity = 80 }) $null @('halo')
@@ -329,10 +368,9 @@ Describe 'reset takes the record''s word for a profile an older release styled' 
         }
         It 'leaves the apply side''s marker on folder names, whatever the record says' {
             script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
-            Set-CurrentStyleRecord -StyleName 'onedark' -Kind 'WindowsTerminal'
+            script:Set-OldRecord 'onedark'
             Test-TerminalStylesSchemeName -Name 'One Dark' | Should -BeFalse
         }
-    }
 }
 ```
 
@@ -344,7 +382,8 @@ Describe 'reset takes the record''s word for a profile an older release styled' 
   - the profile `PS` carries `colorScheme = 'Mine Scheme'`;
   - `schemes` holds `Mine Scheme`.
 
-  Its AfterEach is the same. One It:
+  Its AfterEach is the same. Two Its. The first has no record, which is how a
+  style applied before the record existed looks:
 
 ```powershell
 It 'captures the colorScheme before the move and strips the profile with it' {
@@ -356,24 +395,35 @@ It 'captures the colorScheme before the move and strips the profile with it' {
     ($after.profiles.list | Where-Object name -eq 'PS').PSObject.Properties.Match('colorScheme').Count | Should -Be 0
     @($after.schemes | Where-Object name -eq 'Mine Scheme').Count | Should -Be 0
 }
+It 'leaves the profile alone when this release recorded the apply' {
+    Set-CurrentStyleRecord -StyleName 'mine' -Kind 'WindowsTerminal'
+    $plan = Get-StyleDeletePlan -Name 'mine'
+    $plan.WasActive  | Should -BeTrue -Because 'otherwise no reset runs and this measures nothing'
+    $plan.SchemeName | Should -BeNullOrEmpty
+    Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
+    $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+    ($after.profiles.list | Where-Object name -eq 'PS').colorScheme | Should -Be 'Mine Scheme'
+    ($after.profiles.list | Where-Object name -eq 'PS').opacity     | Should -Be 80
+}
 ```
 
 - [ ] **Step 2: Run and watch them fail.**
   Run: `~/TerminalStyles/.claude/tools/run-pester.sh . tests/Reset-FromRecords.Tests.ps1 tests/Delete-Style.Tests.ps1`
   Expected: 5 failed.
-  - Reset-FromRecords: "strips a profile whose colorScheme ...", "strips a
-    profile carrying ...", "still resets the record's name ..." and
-    "refuses once the record has moved on ...".
-  - Delete-Style: the new It, with `SchemeName` `$null`.
+  - Reset-FromRecords: "strips a profile whose colorScheme ...", "leaves a
+    hand-set scheme alone ..." (its message half), "strips a profile carrying
+    ..." and "refuses once the record has moved on ...".
+  - Delete-Style: "captures the colorScheme ...", with `SchemeName` `$null`.
 
-  The other two reset tests pass today. They pin what must not change.
+  The others pass today. They pin what must not change.
 - [ ] **Step 3: Implement.**
   - **`Test-TerminalStylesSchemeName`.** The param becomes
     `[AllowNull()][AllowEmptyString()][string[]]$KnownName`. It is true when
     any non-empty entry `-eq` the name. Rewrite the header's
     `-KnownStyleName` paragraph to say who passes what, and why the apply
     side passes nothing.
-  - **The two helpers**, per Interfaces.
+  - **The four helpers**, per Interfaces, and `schemeByFolder` in
+    `Set-CurrentStyleRecord`, with a comment saying who reads it.
   - **`Reset-StyleDirect`.** Add `-KnownSchemeName` and the known names.
     Rewrite the header and ownership comments to the new proof.
   - **The refusal.** When `Find-StyleBySchemeName` finds a style, its lines
@@ -384,9 +434,8 @@ It 'captures the colorScheme before the move and strips the profile with it' {
 
     Otherwise it keeps today's three lines. `<S>` and `<style>` go through
     `ConvertTo-VisibleText -SingleLine`.
-  - **`Get-StyleDeletePlan`.** Set `SchemeName` from `theme.json`'s
-    `colorScheme` (Read-StyleJson in try/catch; `$null` when absent or
-    unreadable), next to `WasActive`.
+  - **`Get-StyleDeletePlan`.** Set `SchemeName` per Interfaces, next to
+    `WasActive`.
   - **`Invoke-TerminalStyleDelete`** passes `-KnownSchemeName $plan.SchemeName`.
     Rewrite its comment above the reset to match.
 - [ ] **Step 4: Run them green, plus the reset and delete suites.**
@@ -397,8 +446,9 @@ It 'captures the colorScheme before the move and strips the profile with it' {
     folder's name. A profile styled by an older release whose scheme name
     differed from its folder ("One Dark" in `onedark`), or by a style an
     update removed, could never be reset or deleted.
-  - **Now:** the record's name, and the colorScheme its style sets, also
-    count, and so does what delete reads before it moves the folder.
+  - **Now:** the record's name, and, for a style an older release applied,
+    the colorScheme its `theme.json` sets, also count, and so does what delete
+    reads before it moves the folder.
   - **When the record has moved on:** the refusal names the style and the
     fix.
 - [ ] **Step 6: Commit:** "Let reset take the record's word for a profile an
@@ -413,7 +463,8 @@ It 'captures the colorScheme before the move and strips the profile with it' {
 - Modify: `lib/help.ps1` (reset topic, the "restores your own prompt"
   sentence) and `docs/wiki/Using-tstyles.md` (the same sentence, under
   "Resetting a profile").
-- Modify: `tests/Reset-FromRecords.Tests.ps1`, one new Describe.
+- Modify: `tests/Reset-FromRecords.Tests.ps1`, one new Describe, and
+  `tests/Delete-Style.Tests.ps1`, two new Its.
 - Modify: `CHANGELOG.md`.
 
 **Interfaces:**
@@ -460,6 +511,19 @@ script:Write-Settings @($script:pwshProfile, $script:ubuntuProfile) $null @('eva
 | reads a legacy flat-array settings.json | file is `{"schemes":[{"name":"eva"}],"profiles":[{"name":"PowerShell","guid":"{p}","commandline":"pwsh.exe","colorScheme":"eva"}]}`; record `eva` | `-Target 'PowerShell'` | prompt file gone; `Get-CurrentStyleRecord` is null or empty |
 | skips a null in profiles.list | `"list"` holds `null`, then PowerShell (`eva`) and Ubuntu (`rain`) | `-Target 'Ubuntu'` | no throw; prompt file exists |
 
+  In `tests/Delete-Style.Tests.ps1`:
+
+  - In the Describe "deleting the active style performs the reset the prompt
+    itemised", an It "takes the deleted style's prompt though another
+    PowerShell profile wears a style": rewrite the settings so the list also
+    holds a profile `Other` with `commandline = 'pwsh.exe'` and
+    `colorScheme = 'eva'`; after the delete, the prompt file is gone, `Other`
+    still has `colorScheme` `eva`, and the output does not match
+    `prompt stays`.
+  - In Task 2's Describe, an It "clears the record of the style it deleted":
+    write an older release's record for `mine` (no `schemeByFolder`); after
+    the delete, `Get-CurrentStyleRecord` is null or empty.
+
   For the null-in-list row, write the JSON text directly:
   `Write-Settings` cannot hold a `$null` element through `ConvertTo-Json` on
   both engines.
@@ -475,16 +539,22 @@ script:Write-Settings @($script:pwshProfile, $script:ubuntuProfile) $null @('eva
   - leaves tstyles current naming;
   - skips a null.
 
-  The others pass today. They pin what must not change.
+  The others pass today, and so do both Delete-Style Its. They pin what must
+  not change: run them again after Step 3.
 - [ ] **Step 3: Implement `Get-WTStyledPromptProfile`**, then the tail of
   `Reset-StyleDirect`:
   - **`$stillUsed`.** Compute it on every reset, not only when `schemes`
     exists, and reuse it for the scheme sweep.
   - **The record.** Clear it only when
-    `@(Get-RecordedStyleSchemeName) -contains $schemeName` (read once, before
-    the strip) and `-not $stillUsed`.
-  - **The prompt.** When `Get-WTStyledPromptProfile` returns `$null` and the
-    file exists, remove it with `-ErrorAction Stop` inside try/catch. The
+    the record vouches for `$schemeName` and `-not $stillUsed`. It vouches
+    when `@(Get-RecordedStyleSchemeName)` (read once, before the strip)
+    contains it, or when the record's name is `$KnownStyleName` and
+    `$schemeName` is `$KnownSchemeName`: delete has moved the style, so its
+    `theme.json` can no longer be read.
+  - **The prompt.** When `-KnownStyleName` was passed (delete: the loaded
+    prompt is the style it just removed), or `Get-WTStyledPromptProfile`
+    returns `$null`, and the file exists, remove it with `-ErrorAction Stop`
+    inside try/catch. The
     outcome is one of `removed`, `failed` (with the reason), `none` or
     `kept`. Do not collapse it to a boolean.
   - **The sign-off.** It replaces the unconditional prompt line:
@@ -527,8 +597,9 @@ script:Write-Settings @($script:pwshProfile, $script:ubuntuProfile) $null @('eva
   - `Reset-StyleDirect`: the refusal branch, and the post-strip inherited
     check.
 - Modify: `lib/deletestyle.ps1`:
-  - new `Get-StyleDeleteResetTarget`;
-  - `Get-StyleDeletePlan` takes `-Target` and sets `ResetTarget`;
+  - new `Test-StyleDeleteReachesDefaults`;
+  - `Get-StyleDeletePlan` takes `-Target` and sets `ResetsDefaults` and
+    `ResetTarget`;
   - the `Show-StyleDeletePlan` WasActive lines;
   - `Invoke-TerminalStyleDelete`.
 - Modify: `lib/help.ps1`. If the delete topic says which profile the reset
@@ -549,21 +620,29 @@ script:Write-Settings @($script:pwshProfile, $script:ubuntuProfile) $null @('eva
     - `Holder` is `'entry'` when `EntryScheme` is owned; `'defaults'` when
       the entry sets no colorScheme and `DefaultsScheme` is set; else
       `$null`.
-  - `Get-StyleDeleteResetTarget -Target <string> -StyleName <string> [-SchemeName <string>]`
-    returns `[string]`.
-    - It returns `'defaults'` when three things hold:
-      - `settings.json` reads;
-      - the resolved target (`-Target`, else `Get-CurrentWTProfileName`) is
-        a profile, not defaults;
-      - `Get-WTStyleHolder` (known names: the style's name and scheme name)
-        gives `Holder` `'defaults'`, with a `DefaultsScheme` that is one of
-        those names.
-    - Otherwise it returns `-Target`.
-    - It never throws. `Find-WTSettingsPath` runs with
+  - `Test-StyleDeleteReachesDefaults -Target <string> -StyleName <string> [-SchemeName <string>]`
+    returns `[bool]`: does the style being deleted sit on `profiles.defaults`,
+    as this target sees it?
+    - `$true` when `settings.json` reads, and `Get-WTStyleHolder` for the
+      resolved target (`-Target`, else `Get-CurrentWTProfileName`; known names:
+      the style's name and scheme name) gives either:
+      - `Holder` `'defaults'`, with a `DefaultsScheme` that is one of those
+        names; or
+      - `Holder` `'entry'` with an `EntryScheme` that is one of those names,
+        when the target is `defaults` itself.
+    - Otherwise `$false`.
+    - It never throws and prints nothing. `Find-WTSettingsPath` runs with
       `-ErrorAction SilentlyContinue`.
-  - The delete plan gains `.ResetTarget`. It is set when `WasActive`, not
-    per-tab, and the terminal kind is `WindowsTerminal`; otherwise it is the
-    `-Target` given.
+  - The delete plan gains two members:
+    - `.ResetsDefaults` (`[bool]`): `WasActive`, not per-tab, the terminal kind
+      is `WindowsTerminal`, and `Test-StyleDeleteReachesDefaults`.
+    - `.ResetTarget`: `'defaults'` when `ResetsDefaults`, else the `-Target`
+      given.
+
+    Two members, because the consent screen must not read "the target is
+    `defaults`" as "the style is there": `-Target defaults` can be typed on a
+    terminal with no `profiles.defaults`, or for a style that sits on one
+    profile.
 
 - [ ] **Step 1: Write the failing tests.** In
   `tests/Reset-FromRecords.Tests.ps1`, a Describe "reset finds a style
@@ -587,6 +666,8 @@ script:Write-Settings @($script:pwshProfile, $script:ubuntuProfile) $null @('eva
 | plans the reset for profiles.defaults | `Get-StyleDeletePlan -Name 'mine' -Target 'PS'` has `WasActive` true and `ResetTarget` `defaults` |
 | says so on the consent screen | `Show-StyleDeletePlan -Plan $plan 6>&1 \| Out-String` matches `RESET profiles\.defaults` |
 | strips profiles.defaults when the delete runs | after `Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 \| Out-Null`, the file's defaults has no `colorScheme` and no `opacity`, and `schemes` has no `mine` |
+| does not name profiles.defaults off Windows Terminal | with `Mock Get-TerminalKind { 'AppleTerminal' }`, `Get-StyleDeletePlan -Name 'mine' -Target 'defaults'` has `ResetsDefaults` false, and `Show-StyleDeletePlan` on it does not match `profiles\.defaults` |
+| does not name profiles.defaults when the style sits on one profile | rewrite the settings so `PS` has `colorScheme = 'mine'` and there is no defaults block; `-Target 'defaults'` gives `ResetsDefaults` false, and `Show-StyleDeletePlan` does not match `profiles\.defaults` |
 | plans the profile itself when settings.json cannot be found | with `Mock Find-WTSettingsPath { $null }`, `ResetTarget` is `PS`, and `Get-StyleDeletePlan ... 6>&1 \| Out-String` is empty of `settings` |
 
 - [ ] **Step 2: Run and watch them fail.**
@@ -594,9 +675,10 @@ script:Write-Settings @($script:pwshProfile, $script:ubuntuProfile) $null @('eva
   Expected failures:
   - Reset-FromRecords: "points at -Target defaults ..." and "adds the
     defaults pointer ...".
-  - Delete-Style: "plans the reset ...", "says so ...", "strips
-    profiles.defaults ..." and "plans the profile itself ...". `ResetTarget`
-    is missing.
+  - Delete-Style: all six. `ResetTarget` and `ResetsDefaults` are missing. In
+    the two "does not name ..." rows, assert that the plan has a
+    `ResetsDefaults` member as well as that it is false, or they pass on
+    `$null`.
 
   "gives no pointer" passes today.
 - [ ] **Step 3: Implement.**
@@ -615,10 +697,11 @@ script:Write-Settings @($script:pwshProfile, $script:ubuntuProfile) $null @('eva
     replaces the second ownership call. Its value cannot have changed: the
     strip touches neither defaults' colorScheme nor its key.
   - **Delete.**
-    - `Get-StyleDeleteResetTarget` per Interfaces.
-    - `Get-StyleDeletePlan -Name -Target` sets `ResetTarget`.
-    - `Show-StyleDeletePlan` checks `ResetTarget -eq 'defaults'` first in its
-      WasActive block:
+    - `Test-StyleDeleteReachesDefaults` per Interfaces.
+    - `Get-StyleDeletePlan -Name -Target` sets `ResetsDefaults` and
+      `ResetTarget`.
+    - `Show-StyleDeletePlan` checks `ResetsDefaults` first in its WasActive
+      block:
       - `  - RE-APPLY the bundled '<name>' to profiles.defaults now, because yours is the active style there`,
         when RevealDir is set;
       - otherwise

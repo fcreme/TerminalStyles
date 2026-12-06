@@ -3,7 +3,9 @@
 Status: approved 2026-11-28 ("go"). Short design: four audit items (#22, #23,
 #24, #25 of the October audit, re-checked against main at ae43297). One rule
 changed while writing it up, and is marked below: the prompt rule in
-Decision 2.
+Decision 2. Two more were tightened on 2026-12-06, before the build, and are
+marked "Tightened": when a theme.json's colorScheme counts as proof (Decision
+4), and what a delete's reset takes away (Decision 2).
 
 ## Intent
 
@@ -83,10 +85,19 @@ Non-goals:
 
      The audit's case still holds: resetting Ubuntu leaves PowerShell's
      prompt alone while PowerShell is styled.
+
+     **Tightened:** the reset `tstyles delete` runs takes the prompt whatever
+     else is styled, as it does today. Delete resets only the active style, so
+     the loaded prompt is the deleted style's, and a second styled PowerShell
+     profile must not keep it loading.
    - **Record.** Reset clears it only when two things hold:
      - the record vouches for the stripped scheme, by its name or by its
        style's `theme.json` colorScheme;
      - no profile, and not `profiles.defaults`, still carries that scheme.
+
+     **Tightened:** after a delete the recorded style is gone and its
+     `theme.json` with it, so the colorScheme delete read counts as that
+     style's when the record names the deleted style.
    - **Messages.**
      - "Open a new tab to restore your default prompt." appears only when the
        file was removed.
@@ -114,6 +125,19 @@ Non-goals:
      - the colorScheme the recorded style's `theme.json` sets.
    - The apply side passes none, so its marker stays the durable folder-name
      rule.
+   - **Tightened: a `theme.json` colorScheme vouches only for an apply that
+     could have written it.** Since batch 3 an apply writes a colorScheme only
+     when it names an installed style, and otherwise writes nothing to
+     `settings.json`, but it still records the style. So a style whose
+     `theme.json` says `Campbell`, applied by this release, changes nothing;
+     trusting the record's `theme.json` would then let `tstyles reset`, or
+     deleting that style, strip a profile the user set up by hand with
+     Campbell. Records written from this release on carry
+     `schemeByFolder: true`, and with one in place neither reset nor delete
+     counts a `theme.json` colorScheme. A record without it, or no record, is
+     an older release's, and counts. The cost: re-applying such an old style
+     with this release moves its profile from "reset works" to the refusal
+     that names the style and the fix.
    - When reset still refuses, and an installed style's `theme.json` sets
      that colorScheme, the refusal names the style and the fix in batch 3's
      words: set colorScheme and `scheme.json`'s name to the folder name, apply
