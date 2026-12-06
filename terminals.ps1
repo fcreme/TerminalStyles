@@ -762,7 +762,11 @@ Invoke-TerminalStyle @args
         [System.IO.File]::WriteAllText((Get-ShellCliPath), $cli, [System.Text.UTF8Encoding]::new($false))
         # Record which release these two files came from, only now that both are
         # down: a failed copy returns above and leaves the old stamp, so the next
-        # check still sees them as stale.
+        # check still sees them as stale. While a refresh has failed in this
+        # session ($script:TStylesStagedRefreshFailed) Update-StagedStamp leaves
+        # the module member alone: the copies that refresh could not reach are
+        # still old, and stamping the running release here would hide them from
+        # the next command's retry.
         Update-StagedStamp -Group module
         return 'ok'
     } catch {
@@ -796,7 +800,11 @@ function Set-ShellStyleState {
         [Parameter(Mandatory)][string]$StyleName,
         [Parameter(Mandatory)][string]$StyleDir,
         [Parameter(Mandatory)]$Scheme,
-        [switch]$KeepPrompt
+        [switch]$KeepPrompt,
+        # The refresh (Invoke-StagedCopiesRefresh) runs Sync-ShellRuntime itself,
+        # and only when tstyles.sh already exists: it must never create a copy
+        # the user did not have, which the runtime sync below would do.
+        [switch]$SkipRuntime
     )
     $script:TStylesShellStagingError = $null
     try {
@@ -821,7 +829,7 @@ function Set-ShellStyleState {
         # sources whatever is there, and the palette and prompt staged above are
         # the new style's. shell-init is the command that promises the runtime,
         # and it reports this failure with the path and the reason.
-        [void](Sync-ShellRuntime)
+        if (-not $SkipRuntime) { [void](Sync-ShellRuntime) }
         # After the copies, so a throw above leaves the previous `shell` member
         # naming what the files still hold.
         Update-StagedStamp -Group shell -StyleName $StyleName -KeepPrompt:$KeepPrompt
@@ -965,12 +973,24 @@ function Show-ShellStagingFailure {
     # being edited for.
     #
     # Leading blank line, no trailing one: the callers own their own spacing.
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$Status)
+    #
+    # -Refresh is the notice for the refresh a newer release triggers
+    # (Invoke-StagedCopiesRefresh): nothing was being applied, so the copies keep
+    # the release before this one, not a previous style, and PowerShell's
+    # current-style.ps1 is among them.
+    param(
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Status,
+        [switch]$Refresh
+    )
     if ($Status -eq 'ok') { return }
     Write-Host ""
     Write-Host ("  Could not stage the shell files under {0}: {1}" -f
                 $script:TStylesDataRoot, $script:TStylesShellStagingError) -ForegroundColor Yellow
-    Write-Host "  New zsh/bash tabs will keep the PREVIOUS style until that is fixed." -ForegroundColor Yellow
+    if ($Refresh) {
+        Write-Host "  New tabs keep the copies from the release before this one until that is fixed." -ForegroundColor Yellow
+    } else {
+        Write-Host "  New zsh/bash tabs will keep the PREVIOUS style until that is fixed." -ForegroundColor Yellow
+    }
 }
 
 function Clear-ShellStyleState {

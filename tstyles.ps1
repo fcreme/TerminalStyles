@@ -238,6 +238,10 @@ if (-not (Test-Path -LiteralPath $script:TStylesDataRoot)) {
     New-Item -ItemType Directory -Path $script:TStylesDataRoot -Force | Out-Null
 }
 $script:TStylesCurrent = Join-Path $script:TStylesDataRoot 'current-style.ps1'
+# Set by Invoke-StagedCopiesRefresh when it fails, so that an apply in the same
+# session does not stamp the running release over copies the refresh left old
+# (Update-StagedStamp reads it). Lives here because lib/ files only define functions.
+$script:TStylesStagedRefreshFailed = $false
 
 # Profile fields TerminalStyles writes onto a Windows Terminal profile entry.
 # Single source of truth shared by Merge-StyleIntoSettings (apply) and
@@ -1036,6 +1040,13 @@ function Invoke-TerminalStyle {
     )
 
     $bgProvided = $PSBoundParameters.ContainsKey('BackgroundImage')
+
+    # Bring copies staged by an older release up to this one (spec section 2).
+    # Not for update/uninstall/shell-remove: the first replaces the module under
+    # us, the other two take the copies away.
+    if (-not $Update -and $Arg -notin @('update', 'uninstall', 'shell-remove')) {
+        [void](Invoke-StagedCopiesRefresh)
+    }
 
     # --- Subcommand dispatch ---
     if ($Update -or $Arg -eq 'update')   { Invoke-TerminalStylesUpdate -Force:$Force; return }

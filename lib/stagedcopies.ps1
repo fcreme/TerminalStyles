@@ -9,8 +9,8 @@
 # wrote into the data root (tstyles.sh, tstyles-cli.ps1, current-style.osc,
 # current-prompt.sh), and PowerShell dot-sources current-style.ps1. Nothing said
 # which release or style those copies were written from, so an update left them
-# behind until the next apply. This file only RECORDS and COMPARES; the refresh
-# that acts on it lives with Invoke-TerminalStyle.
+# behind until the next apply. This file RECORDS and COMPARES; the refresh
+# that acts on it is Invoke-StagedCopiesRefresh, at the end of this file.
 
 function Get-StagedStampPath {
     Join-Path $script:TStylesDataRoot 'staged.json'
@@ -86,6 +86,11 @@ function Update-StagedStamp {
     #   module -- { version, commit, root } from -Identity, or from the running
     #             module when -Identity is not bound. A BOUND -Identity $null
     #             removes the member: that is how a caller says "unknown".
+    #             While $script:TStylesStagedRefreshFailed is set, a call with no
+    #             bound -Identity leaves the member as it is (every group, since
+    #             shell and pwsh refresh it too): a refresh failed this session,
+    #             and stamping the running release now would stop the next
+    #             command retrying the copies it could not write.
     #   shell, pwsh -- { style, keepPrompt }, and ALSO refresh module from the
     #             running identity. An explicit apply stages from the running
     #             module, so it stamps that module's version (spec section 2).
@@ -105,8 +110,12 @@ function Update-StagedStamp {
             foreach ($p in $existing.PSObject.Properties) { $stamp[$p.Name] = $p.Value }
         }
 
+        $identityBound = $PSBoundParameters.ContainsKey('Identity')
+        $leaveModule = $script:TStylesStagedRefreshFailed -and -not $identityBound
+        if ($Group -eq 'module' -and $leaveModule) { return }
+
         $moduleIdentity = $null
-        if ($Group -eq 'module' -and $PSBoundParameters.ContainsKey('Identity')) {
+        if ($Group -eq 'module' -and $identityBound) {
             $moduleIdentity = $Identity
         } else {
             $moduleIdentity = Get-RunningModuleIdentity
@@ -114,7 +123,9 @@ function Update-StagedStamp {
         if ($Group -ne 'module') {
             $stamp[$Group] = [ordered]@{ style = $StyleName; keepPrompt = [bool]$KeepPrompt }
         }
-        if ($moduleIdentity) {
+        if ($leaveModule) {
+            # keep whatever module member the stamp already has
+        } elseif ($moduleIdentity) {
             $stamp['module'] = [ordered]@{
                 version = [string]$moduleIdentity.Version
                 commit  = $moduleIdentity.Commit
@@ -158,4 +169,195 @@ function Test-StagedCopiesStale {
         if ($Identity.Commit -cne $stampedCommit) { return $true }
     }
     return $false
+}
+
+function Test-ModuleRootIsCheckout {
+    # A source checkout (or a worktree, where .git is a file) never refreshes:
+    # its copies belong to whoever is developing, and a test run must not rewrite
+    # the real data folder. One function so tests can mock it to reach the rest.
+    [bool](Test-Path -LiteralPath (Join-Path $script:TStylesModuleRoot '.git'))
+}
+
+function Invoke-StagedCopiesRefresh {
+    <#
+    .SYNOPSIS
+    Bring the staged copies that already exist up to the running module.
+
+    .DESCRIPTION
+    Spec section 2. Runs at the top of Invoke-TerminalStyle. Returns 'skipped'
+    (a source checkout), 'current' (nothing stale), 'refreshed' or 'failed'.
+    Silent on success; a failure prints Show-ShellStagingFailure once.
+
+    It rewrites copies, it never creates one and never deletes one. Sync-ShellRuntime
+    runs only when tstyles.sh exists (Set-ShellStyleState gets -SkipRuntime). A
+    group whose staging function would remove its copy -- a kept prompt, a style
+    that ships no prompt.sh or profile.ps1 -- is left as it is.
+
+    The stamp is read once, at the start: the staging functions rewrite it as
+    they go. A group missing from it takes its style from the record
+    (current-style.json), which is what the previous release left. A recorded
+    style that is gone or unreadable is not a failure; that group stays as it is.
+
+    Nothing here may throw: the zsh shim runs under $ErrorActionPreference =
+    'Stop', so a throw would take every tstyles command with it. A throw counts as
+    'failed'. On failure the module member is put back to what it was, and
+    $script:TStylesStagedRefreshFailed makes the apply that may follow in the same
+    command leave it there, so the next command retries.
+
+    Seams are forwarded to Get-ShellRcRemovalCandidate by what was bound.
+    #>
+    [CmdletBinding()]
+    param([string]$HomeDir, [string]$ZDotDir)
+
+    if (Test-ModuleRootIsCheckout) { return 'skipped' }
+    $script:TStylesStagedRefreshFailed = $false
+
+    $failed = $false
+    $firstReason = $null
+    $previousModule = $null
+    try {
+        $stamp = Read-StagedStamp
+        $identity = Get-RunningModuleIdentity
+
+        $runtimePath = Get-ShellRuntimePath
+        $shimPath = Get-ShellCliPath
+        $oscPath = Get-ShellOscPath
+        $promptPath = Get-ShellPromptPath
+        $psPath = $script:TStylesCurrent
+        $any = $false
+        foreach ($p in @($runtimePath, $shimPath, $oscPath, $promptPath, $psPath)) {
+            if (Test-Path -LiteralPath $p) { $any = $true; break }
+        }
+        if (-not (Test-StagedCopiesStale -Stamp $stamp -Identity $identity -AnyCopyExists $any)) {
+            return 'current'
+        }
+
+        # What to put back if a step fails. $null removes the member.
+        $moduleMember = if ($stamp) { $stamp.PSObject.Properties['module'] } else { $null }
+        if ($moduleMember -and $moduleMember.Value -is [System.Management.Automation.PSCustomObject]) {
+            $mv = $moduleMember.Value
+            $previousModule = [pscustomobject]@{
+                Version = $mv.PSObject.Properties['version'].Value
+                Commit  = $mv.PSObject.Properties['commit'].Value
+                Root    = $mv.PSObject.Properties['root'].Value
+            }
+        }
+
+        $record = Get-CurrentStyleRecord
+        $getGroup = {
+            param($Name)
+            $m = if ($stamp) { $stamp.PSObject.Properties[$Name] } else { $null }
+            if ($m -and $m.Value -is [System.Management.Automation.PSCustomObject]) { $m.Value } else { $null }
+        }
+        # A directory only for a style that resolves and parses; $null leaves the
+        # group's copies as they are.
+        $resolve = {
+            param($Name)
+            if ([string]::IsNullOrEmpty($Name)) { return $null }
+            $dir = Get-StyleDir -StyleName $Name
+            if (-not $dir) { return $null }
+            if (Get-StyleUnreadableFile -StyleDir $dir) { return $null }
+            $dir
+        }
+        # Steps after a failed one still run, and one notice names the first reason.
+        $outcome = @{ Failed = $false; Reason = $null }
+        $fail = {
+            param($Reason)
+            $outcome.Failed = $true
+            if (-not $outcome.Reason) { $outcome.Reason = $Reason }
+        }
+
+        # 1. The runtime and the shim, together.
+        if (Test-Path -LiteralPath $runtimePath) {
+            $status = Sync-ShellRuntime
+            if ($status -eq 'nosource') {
+                & $fail 'shell/tstyles.sh is missing from the module'
+            } elseif ($status -ne 'ok') {
+                & $fail $script:TStylesShellStagingError
+            }
+        }
+
+        # 2. The shell group.
+        if (Test-Path -LiteralPath $oscPath) {
+            $group = & $getGroup 'shell'
+            $style = $null
+            $keep = $false
+            if ($group) {
+                $sp = $group.PSObject.Properties['style']
+                if ($sp -and $sp.Value -is [string]) { $style = $sp.Value }
+                $kp = $group.PSObject.Properties['keepPrompt']
+                if ($kp -and $kp.Value -eq $true) { $keep = $true }
+            } elseif ($record) {
+                $style = [string]$record.name
+            }
+            if (-not (Test-Path -LiteralPath $promptPath)) { $keep = $true }
+            $dir = & $resolve $style
+            if ($dir) {
+                # Set-ShellStyleState deletes an existing prompt copy under
+                # -KeepPrompt or for a style with no prompt.sh. Not here.
+                $wouldDelete = (Test-Path -LiteralPath $promptPath) -and
+                    ($keep -or -not (Test-Path -LiteralPath (Join-Path $dir 'prompt.sh')))
+                if (-not $wouldDelete) {
+                    $scheme = Read-StyleJson -StyleDir $dir -FileName 'scheme.json'
+                    $status = Set-ShellStyleState -StyleName $style -StyleDir $dir -Scheme $scheme -KeepPrompt:$keep -SkipRuntime
+                    if ($status -ne 'ok') { & $fail $script:TStylesShellStagingError }
+                }
+            }
+        }
+
+        # 3. The PowerShell group.
+        if (Test-Path -LiteralPath $psPath) {
+            $group = & $getGroup 'pwsh'
+            $style = $null
+            $keep = $false
+            if ($group) {
+                $sp = $group.PSObject.Properties['style']
+                if ($sp -and $sp.Value -is [string]) { $style = $sp.Value }
+                $kp = $group.PSObject.Properties['keepPrompt']
+                if ($kp -and $kp.Value -eq $true) { $keep = $true }
+            } elseif ($record -and $record.PSObject.Properties['terminal'] -and
+                      $record.terminal -ne 'WindowsTerminal') {
+                # Off Windows Terminal every apply writes the record and both
+                # prompt copies together; on it the record can name a style
+                # applied to a non-PowerShell profile.
+                $style = [string]$record.name
+            }
+            $dir = & $resolve $style
+            # Set-CurrentStylePrompt removes current-style.ps1 under -KeepPrompt
+            # or for a style with no profile.ps1. Not here.
+            if ($dir -and -not $keep -and (Test-Path -LiteralPath (Join-Path $dir 'profile.ps1'))) {
+                $result = Set-CurrentStylePrompt -StyleDir $dir
+                if ($result.Status -eq 'failed') { & $fail $result.Reason }
+            }
+        }
+
+        # 4. Loader blocks written with Windows line endings. Report only: the
+        # refresh can fire on `tstyles list`, and nothing writes an rc file the
+        # user did not ask to have written.
+        $seams = @{}
+        if ($PSBoundParameters.ContainsKey('HomeDir')) { $seams.HomeDir = $HomeDir }
+        if ($PSBoundParameters.ContainsKey('ZDotDir')) { $seams.ZDotDir = $ZDotDir }
+        $rcPaths = @(Get-ShellRcRemovalCandidate @seams | ForEach-Object { $_.Path } | Select-Object -Unique)
+        if ($rcPaths.Count -gt 0) {
+            foreach ($crPath in @(Find-ShellLoaderBlockWithCR -Path $rcPaths)) {
+                Write-Host ("  {0} has a TerminalStyles block with Windows line endings, which zsh and bash cannot read; run ``tstyles shell-init`` to rewrite it." -f $crPath) -ForegroundColor Yellow
+            }
+        }
+
+        $failed = $outcome.Failed
+        $firstReason = $outcome.Reason
+    } catch {
+        $failed = $true
+        $firstReason = $_.Exception.Message
+    }
+
+    if ($failed) {
+        $script:TStylesStagedRefreshFailed = $true
+        Update-StagedStamp -Group module -Identity $previousModule
+        $script:TStylesShellStagingError = if ($firstReason) { $firstReason } else { 'the copies could not be rewritten' }
+        Show-ShellStagingFailure -Status 'failed' -Refresh
+        return 'failed'
+    }
+    Update-StagedStamp -Group module
+    return 'refreshed'
 }
