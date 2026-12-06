@@ -839,6 +839,118 @@ Describe 'deleting the active style performs the reset the prompt itemised' {
     }
 }
 
+# Windows Terminal resolves every profile against profiles.defaults, so after
+# `tstyles eva -Target defaults` the profile shows a style its own entry never
+# mentions. The reset the consent screen promises has to go where the style is.
+Describe 'deleting the active style that lives on profiles.defaults resets profiles.defaults' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            script:Initialize-ActiveStyleFixture -ProfileScheme '' -Defaults ([pscustomobject]@{ colorScheme = 'mine'; opacity = 80 })
+
+            Mock Get-TerminalKind             { 'WindowsTerminal' }
+            Mock Find-WTSettingsPath          { $script:fakeSettings }
+            Mock Get-CurrentWTProfileName     { 'PS' }
+            Mock Show-UpdateNoticeIfAvailable {}
+            Mock Confirm-Action               { $true }
+        }
+        AfterEach { script:Restore-ActiveStyleFixture }
+
+        It 'plans the reset for profiles.defaults' {
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.WasActive   | Should -BeTrue -Because 'otherwise no reset is planned and this measures nothing'
+            $plan.ResetTarget | Should -Be 'defaults'
+        }
+        It 'says so on the consent screen' {
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.WasActive | Should -BeTrue
+            (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String) | Should -Match 'RESET profiles\.defaults'
+        }
+        It 'strips profiles.defaults when the delete runs' {
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
+            $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+            $after.profiles.PSObject.Properties.Match('defaults').Count | Should -Be 1 -Because 'the block is stripped, not removed, and a missing one passes the checks below'
+            $after.profiles.defaults.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+            $after.profiles.defaults.PSObject.Properties.Match('opacity').Count     | Should -Be 0
+            $after.PSObject.Properties.Match('schemes').Count | Should -Be 1
+            @($after.schemes | Where-Object name -eq 'mine').Count | Should -Be 0
+        }
+        It 'does not name profiles.defaults off Windows Terminal' {
+            Mock Get-TerminalKind { 'AppleTerminal' }
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'defaults'
+            $plan.WasActive | Should -BeTrue -Because 'otherwise the WasActive branch is never read'
+            $plan.PSObject.Properties.Match('ResetsDefaults').Count | Should -Be 1
+            $plan.ResetsDefaults | Should -BeFalse
+            (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String) | Should -Not -Match 'profiles\.defaults'
+        }
+        It 'does not name profiles.defaults when the style sits on one profile' {
+            $obj = [pscustomobject]@{
+                schemes  = @([pscustomobject]@{ name = 'mine' })
+                profiles = [pscustomobject]@{ list = @([pscustomobject]@{ name = 'PS'; guid = '{x}'; colorScheme = 'mine' }) }
+            }
+            [System.IO.File]::WriteAllText($script:fakeSettings,
+                ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'defaults'
+            $plan.WasActive | Should -BeTrue -Because 'otherwise the WasActive branch is never read'
+            $plan.PSObject.Properties.Match('ResetsDefaults').Count | Should -Be 1
+            $plan.ResetsDefaults | Should -BeFalse
+            (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String) | Should -Not -Match 'profiles\.defaults'
+        }
+        It 'plans the profile itself when settings.json cannot be found' {
+            Mock Find-WTSettingsPath { $null }
+            $all  = @(Get-StyleDeletePlan -Name 'mine' -Target 'PS' 6>&1)
+            $plan = $all | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] }
+            $said = ($all | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | Out-String)
+            $plan.WasActive   | Should -BeTrue
+            $plan.ResetTarget | Should -Be 'PS'
+            $said | Should -Not -Match 'settings'
+        }
+    }
+}
+
+# What the reset leaves on profiles.defaults is judged by what outlives this
+# command, not by what the delete carried across.
+Describe 'a delete that leaves a style on profiles.defaults points only at a command that will work' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            Mock Get-TerminalKind             { 'WindowsTerminal' }
+            Mock Find-WTSettingsPath          { $script:fakeSettings }
+            Mock Get-CurrentWTProfileName     { 'PS' }
+            Mock Show-UpdateNoticeIfAvailable {}
+            Mock Confirm-Action               { $true }
+        }
+        AfterEach { script:Restore-ActiveStyleFixture }
+
+        It 'says to edit settings.json when only the delete vouched for the name' {
+            script:Initialize-ActiveStyleFixture -ThemeScheme 'Mine Scheme' -ProfileScheme 'Mine Scheme' `
+                -Defaults ([pscustomobject]@{ colorScheme = 'Mine Scheme' }) -Schemes @('Mine Scheme')
+            (Get-StyleDeletePlan -Name 'mine' -Target 'PS').WasActive | Should -BeTrue -Because 'otherwise no reset runs'
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String
+            $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+            $p = $after.profiles.list | Where-Object name -eq 'PS'
+            $p | Should -Not -BeNullOrEmpty
+            $p.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+            $after.profiles.defaults.colorScheme | Should -Be 'Mine Scheme'
+            $out | Should -Match 'remove colorScheme from profiles\.defaults'
+            $out | Should -Not -Match 'tstyles reset -Target defaults'
+        }
+        It 'gives the command when the record outlives the delete and vouches for the name' {
+            script:Initialize-ActiveStyleFixture -ProfileScheme 'mine' -Defaults ([pscustomobject]@{ colorScheme = 'mine' })
+            # An older release's record: no schemeByFolder.
+            [System.IO.File]::WriteAllText((Get-CurrentStyleRecordPath),
+                '{"name":"mine","terminal":"WindowsTerminal","appliedAt":"2026-01-01T00:00:00.0000000+00:00"}',
+                [System.Text.UTF8Encoding]::new($false))
+            (Get-StyleDeletePlan -Name 'mine' -Target 'PS').WasActive | Should -BeTrue -Because 'otherwise no reset runs'
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String
+            $out | Should -Match 'tstyles reset -Target defaults'
+
+            Reset-StyleDirect -Target 'defaults' 6>&1 | Out-Null
+            $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+            $after.profiles.PSObject.Properties.Match('defaults').Count | Should -Be 1
+            $after.profiles.defaults.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+        }
+    }
+}
+
 # A style applied before the record existed, or by a release that wrote a
 # scheme name unlike its folder, leaves a profile whose colorScheme is no folder
 # name. Delete reads the style's own theme.json BEFORE the move and carries it

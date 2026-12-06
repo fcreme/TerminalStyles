@@ -272,5 +272,59 @@ Describe 'reset answers from the tool''s own records' {
                 $script:written.profiles.defaults.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
             }
         }
+
+        Describe 'reset finds a style inherited from profiles.defaults' {
+            BeforeEach {
+                script:New-RecordStyle 'eva' | Out-Null
+            }
+            It 'points at -Target defaults when the profile takes its style from profiles.defaults' {
+                script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'; opacity = 60 }) @{ colorScheme = 'eva'; opacity = 80 } @('eva')
+                Reset-StyleDirect -Target 'PowerShell'
+                $script:written | Should -BeNullOrEmpty
+                Test-Path -LiteralPath "$script:fakeSettings.bak" | Should -BeFalse -Because 'a reset that writes nothing must not spend the undo'
+                script:Get-Out | Should -Match "takes its style from profiles\.defaults, which sets colorScheme 'eva'"
+                script:Get-Out | Should -Match 'tstyles reset -Target defaults'
+                script:Get-Out | Should -Not -Match 'carries no TerminalStyles style'
+            }
+            It 'adds the defaults pointer when the profile''s own colorScheme is not ours' {
+                script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'; colorScheme = 'Campbell' }) @{ colorScheme = 'eva'; opacity = 80 } @('eva')
+                Reset-StyleDirect -Target 'PowerShell'
+                $script:written | Should -BeNullOrEmpty
+                script:Get-Out | Should -Match 'carries no TerminalStyles style'
+                script:Get-Out | Should -Match 'tstyles reset -Target defaults'
+            }
+            It 'gives no pointer when profiles.defaults carries no style' {
+                script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe' }) @{ opacity = 80 } @()
+                Reset-StyleDirect -Target 'PowerShell'
+                script:Get-Out | Should -Match 'carries no TerminalStyles style'
+                script:Get-Out | Should -Not -Match 'reset -Target defaults'
+            }
+            It 'prints no command that would refuse when nothing outlasting this call vouches for the name' {
+                # 'halo' is vouched for by the caller's known names only, and a
+                # delete's known names are gone by the next command.
+                script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe' }) @{ colorScheme = 'halo' } @('halo')
+                Reset-StyleDirect -Target 'PowerShell' -KnownStyleName 'halo'
+                $script:written | Should -BeNullOrEmpty
+                script:Get-Out | Should -Match "takes its style from profiles\.defaults, which sets colorScheme 'halo'"
+                script:Get-Out | Should -Match 'remove colorScheme from profiles\.defaults in settings\.json by hand'
+                script:Get-Out | Should -Not -Match 'tstyles reset -Target defaults'
+            }
+            It 'does the same on the refusal path' {
+                script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'; colorScheme = 'Campbell' }) @{ colorScheme = 'halo' } @('halo')
+                Reset-StyleDirect -Target 'PowerShell' -KnownStyleName 'halo'
+                $script:written | Should -BeNullOrEmpty
+                script:Get-Out | Should -Match 'carries no TerminalStyles style'
+                script:Get-Out | Should -Match 'remove colorScheme from profiles\.defaults in settings\.json by hand'
+                script:Get-Out | Should -Not -Match 'tstyles reset -Target defaults'
+            }
+            It 'shows the inherited scheme name without its control characters' {
+                $esc = [string][char]27
+                $name = "halo${esc}[31m"
+                script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe' }) @{ colorScheme = $name } @($name)
+                Reset-StyleDirect -Target 'PowerShell' -KnownStyleName $name
+                script:Get-Out | Should -Match 'takes its style from profiles\.defaults'
+                (script:Get-Out).Contains($esc) | Should -BeFalse
+            }
+        }
     }
 }

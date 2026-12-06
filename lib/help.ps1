@@ -176,7 +176,9 @@ function Get-TerminalStyleHelpData {
                        "removes it from every profile inheriting it, so the command says so.",
                        "An inherited colorScheme is left alone for the same reason it would",
                        "be removed: it belongs to every profile, not the one you named. Reset",
-                       "names it and points at 'tstyles reset -Target defaults'.")
+                       "names it and points at 'tstyles reset -Target defaults'. A profile",
+                       "that sets no colorScheme and takes its style from profiles.defaults",
+                       "is left alone for the same reason, and the command says so.")
             Keys = @(); Examples = @('tstyles reset', "tstyles reset -Target 'Ubuntu'")
         }
         [pscustomobject]@{
@@ -269,6 +271,11 @@ function Get-TerminalStyleHelpData {
                        "does not remove the name -- it reveals the bundled style again. The",
                        "confirmation says which of the two will happen, and names any style",
                        "tuned from this one that loses its adjustments.",
+                       "",
+                       "Deleting the active style also resets it (or re-applies the bundled",
+                       "one). On Windows Terminal that is the -Target profile, or",
+                       "profiles.defaults when that is where the style lives; the",
+                       "confirmation says which.",
                        "",
                        "A bundled style you have edited in place -- tuned with Overwrite, or",
                        "replaced by dropping a folder of the same name into your styles dir --",

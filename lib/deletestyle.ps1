@@ -334,6 +334,28 @@ function Test-PathIsStyleDirChild {
     } catch { return $false }
 }
 
+function Test-StyleDeleteReachesDefaults {
+    # Does the style being deleted sit on profiles.defaults, as this target sees
+    # it? The delete's reset has to go where the style is (Get-WTStyleHolder,
+    # the same question `tstyles reset` asks), and the consent screen has to say
+    # so: `-Target defaults` can be typed where there is no such block, or for a
+    # style that sits on one profile. Never throws, prints nothing.
+    param([string]$Target, [Parameter(Mandatory)][string]$StyleName, [string]$SchemeName)
+    try {
+        $path = Find-WTSettingsPath -ErrorAction SilentlyContinue
+        if (-not $path) { return $false }
+        $settings = ConvertFrom-JsoncText ([System.IO.File]::ReadAllText($path, [System.Text.UTF8Encoding]::new($false)))
+        if (-not $Target) { $Target = Get-CurrentWTProfileName -Settings $settings }
+        if (-not $Target) { return $false }
+        $known = @(@($StyleName, $SchemeName) | Where-Object { $_ })
+        $resolved = Resolve-WTProfileTarget -Settings $settings -TargetName $Target
+        $held = Get-WTStyleHolder -Settings $settings -ResolvedTarget $resolved -KnownName $known
+        if ($held.Holder -eq 'defaults') { return ($known -contains $held.DefaultsScheme) }
+        if ($held.Holder -eq 'entry' -and $resolved.IsDefaults) { return ($known -contains $held.EntryScheme) }
+        return $false
+    } catch { return $false }
+}
+
 function Get-StyleDeletePlan {
     <#
     .SYNOPSIS
@@ -345,12 +367,12 @@ function Get-StyleDeletePlan {
     single mutation, which is the part of a destructive command worth testing.
     #>
     [CmdletBinding()]
-    param([AllowEmptyString()][AllowNull()][string]$Name, $Claim = '__unset__', $RootsAreOne = $null)
+    param([AllowEmptyString()][AllowNull()][string]$Name, $Claim = '__unset__', $RootsAreOne = $null, [string]$Target)
 
     $plan = [pscustomobject]@{
         Ok = $false; Reason = $null; Name = $Name; Dir = $null; Origin = $null
         IsLink = $false; RevealDir = $null; WasActive = $false; SchemeName = $null
-        PerTab = $false; WasDefault = $false
+        PerTab = $false; WasDefault = $false; ResetsDefaults = $false; ResetTarget = $Target
         Children = @(); KeptCache = $null; KeptProfile = $null
         TrashPath = $null; Consequence = $null; SweepTargets = @()
     }
@@ -412,6 +434,14 @@ function Get-StyleDeletePlan {
             $plan.WasDefault = [bool]($rec -and $rec.name -eq $Name)
         }
     } catch { }
+
+    # Where the reset goes: profiles.defaults when that is where the style
+    # lives, else the target as given. Windows Terminal only, and not per-tab.
+    if ($plan.WasActive -and -not $plan.PerTab -and (Get-TerminalKind) -eq 'WindowsTerminal' -and
+        (Test-StyleDeleteReachesDefaults -Target $Target -StyleName $Name -SchemeName $plan.SchemeName)) {
+        $plan.ResetsDefaults = $true
+        $plan.ResetTarget = 'defaults'
+    }
 
     # After RevealDir on purpose: what a tuned child keeps depends on whether
     # the name survives the delete, and on what it resolves to if it does.
@@ -583,7 +613,11 @@ function Show-StyleDeletePlan {
     }
 
     if ($Plan.WasActive) {
-        if ($Plan.PerTab -and $Plan.RevealDir) {
+        if ($Plan.ResetsDefaults -and $Plan.RevealDir) {
+            Write-Host "  - RE-APPLY the bundled '$($Plan.Name)' to profiles.defaults now, because yours is the active style there" -ForegroundColor Yellow
+        } elseif ($Plan.ResetsDefaults) {
+            Write-Host "  - RESET profiles.defaults to its unstyled default, because '$($Plan.Name)' is active there -- every profile inheriting it loses the style" -ForegroundColor Yellow
+        } elseif ($Plan.PerTab -and $Plan.RevealDir) {
             Write-Host "  - RE-APPLY the bundled '$($Plan.Name)' to this WezTerm tab, and new tabs open in it, because yours is the style here" -ForegroundColor Yellow
         } elseif ($Plan.PerTab) {
             Write-Host "  - RESET this WezTerm tab to your own look, and new tabs open unstyled, because '$($Plan.Name)' is the style here" -ForegroundColor Yellow
@@ -965,7 +999,7 @@ function Invoke-TerminalStyleDelete {
     [CmdletBinding()]
     param([AllowEmptyString()][AllowNull()][string]$Name, [string]$Target, [switch]$Yes)
 
-    $plan = Get-StyleDeletePlan -Name $Name
+    $plan = Get-StyleDeletePlan -Name $Name -Target $Target
 
     if (-not $plan.Ok) {
         switch ($plan.Reason) {
@@ -1038,9 +1072,9 @@ function Invoke-TerminalStyleDelete {
     # RESET line above is a lie.
     if ($plan.WasActive) {
         if ($plan.RevealDir) {
-            Apply-StyleDirect -StyleName $plan.Name -Target $Target
+            Apply-StyleDirect -StyleName $plan.Name -Target $plan.ResetTarget
         } else {
-            Reset-StyleDirect -Target $Target -KnownStyleName $plan.Name -KnownSchemeName $plan.SchemeName
+            Reset-StyleDirect -Target $plan.ResetTarget -KnownStyleName $plan.Name -KnownSchemeName $plan.SchemeName
         }
     } elseif ($plan.WasDefault) {
         # Only the default new tabs open in. Not Reset-StyleDirect: this tab
