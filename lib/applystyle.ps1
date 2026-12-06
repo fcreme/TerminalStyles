@@ -2184,7 +2184,7 @@ function Reset-StyleDirect {
         }
     }
 
-    # What profiles.defaults still puts on this profile, if anything. Asked
+    # What profiles.defaults still puts on this profile, if anything. It matters
     # AFTER the strip, because that is when the entry's own colorScheme is gone
     # and the inherited one becomes the palette the window actually renders.
     #

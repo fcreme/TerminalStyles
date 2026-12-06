@@ -851,7 +851,6 @@ Describe 'deleting the active style that lives on profiles.defaults resets profi
             Mock Find-WTSettingsPath          { $script:fakeSettings }
             Mock Get-CurrentWTProfileName     { 'PS' }
             Mock Show-UpdateNoticeIfAvailable {}
-            Mock Confirm-Action               { $true }
         }
         AfterEach { script:Restore-ActiveStyleFixture }
 
@@ -895,14 +894,37 @@ Describe 'deleting the active style that lives on profiles.defaults resets profi
             $plan.ResetsDefaults | Should -BeFalse
             (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String) | Should -Not -Match 'profiles\.defaults'
         }
-        It 'plans the profile itself when settings.json cannot be found' {
-            Mock Find-WTSettingsPath { $null }
-            $all  = @(Get-StyleDeletePlan -Name 'mine' -Target 'PS' 6>&1)
-            $plan = $all | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] }
-            $said = ($all | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | Out-String)
-            $plan.WasActive   | Should -BeTrue
-            $plan.ResetTarget | Should -Be 'PS'
-            $said | Should -Not -Match 'settings'
+    }
+}
+
+# The plan asks the REAL finder, which reports through Write-Error: a mock that
+# returns $null silently cannot show that the plan stays quiet.
+Describe 'planning a delete says nothing when settings.json cannot be found' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            script:Initialize-ActiveStyleFixture -ProfileScheme '' -Defaults ([pscustomobject]@{ colorScheme = 'mine'; opacity = 80 })
+            Mock Get-TerminalKind             { 'WindowsTerminal' }
+            Mock Get-CurrentWTProfileName     { 'PS' }
+            Mock Show-UpdateNoticeIfAvailable {}
+        }
+        AfterEach { script:Restore-ActiveStyleFixture }
+
+        It 'plans the profile itself' {
+            $savedOverride = $env:TSTYLES_WT_SETTINGS
+            $savedPref     = $ErrorActionPreference
+            try {
+                $env:TSTYLES_WT_SETTINGS = Join-Path $TestDrive 'no-such-settings.json'
+                # The runner sets Stop, under which the function's catch would hide a message.
+                $ErrorActionPreference = 'Continue'
+                $all = @(Get-StyleDeletePlan -Name 'mine' -Target 'PS' *>&1)
+            } finally {
+                $ErrorActionPreference = $savedPref
+                if ($null -eq $savedOverride) { Remove-Item Env:\TSTYLES_WT_SETTINGS -ErrorAction SilentlyContinue }
+                else { $env:TSTYLES_WT_SETTINGS = $savedOverride }
+            }
+            $all.Count | Should -Be 1 -Because 'only the plan comes back; a finder message would be a second object'
+            $all[0].WasActive   | Should -BeTrue
+            $all[0].ResetTarget | Should -Be 'PS'
         }
     }
 }
@@ -916,7 +938,6 @@ Describe 'a delete that leaves a style on profiles.defaults points only at a com
             Mock Find-WTSettingsPath          { $script:fakeSettings }
             Mock Get-CurrentWTProfileName     { 'PS' }
             Mock Show-UpdateNoticeIfAvailable {}
-            Mock Confirm-Action               { $true }
         }
         AfterEach { script:Restore-ActiveStyleFixture }
 
@@ -947,6 +968,96 @@ Describe 'a delete that leaves a style on profiles.defaults points only at a com
             $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
             $after.profiles.PSObject.Properties.Match('defaults').Count | Should -Be 1
             $after.profiles.defaults.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+        }
+    }
+}
+
+# A copy of eva with only its colours changed writes eva's colorScheme and
+# records 'mine'; this release's record is what says the apply was ours, so the
+# plan's gated SchemeName is empty. Where the style SITS is still answered by
+# the theme.json the deleted style sets; whether it is OURS is not widened by it.
+Describe 'a copied style on profiles.defaults is found by the colorScheme its theme.json sets' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            Mock Get-TerminalKind             { 'WindowsTerminal' }
+            Mock Find-WTSettingsPath          { $script:fakeSettings }
+            Mock Get-CurrentWTProfileName     { 'PS' }
+            Mock Show-UpdateNoticeIfAvailable {}
+        }
+        AfterEach { script:Restore-ActiveStyleFixture }
+
+        It 'resets profiles.defaults, says so, and strips it' {
+            script:Initialize-ActiveStyleFixture -ThemeScheme 'eva' -ProfileScheme '' `
+                -Defaults ([pscustomobject]@{ colorScheme = 'eva'; opacity = 80 }) -Schemes @('eva')
+            Set-CurrentStyleRecord -StyleName 'mine' -Kind 'WindowsTerminal'
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.WasActive   | Should -BeTrue -Because 'otherwise no reset is planned and this measures nothing'
+            $plan.SchemeName  | Should -BeNullOrEmpty -Because 'this release''s record gates the theme.json proof off'
+            $plan.ResetsDefaults | Should -BeTrue
+            $plan.ResetTarget    | Should -Be 'defaults'
+            (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String) | Should -Match 'RESET profiles\.defaults'
+
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String
+            $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+            $after.profiles.PSObject.Properties.Match('defaults').Count | Should -Be 1
+            $after.profiles.defaults.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+            $after.profiles.defaults.PSObject.Properties.Match('opacity').Count     | Should -Be 0
+            $out | Should -Not -Match 'takes its style from profiles\.defaults'
+        }
+        It 'leaves a hand-set colorScheme on profiles.defaults alone though theme.json names it' {
+            script:Initialize-ActiveStyleFixture -ThemeScheme 'Campbell' -ProfileScheme '' `
+                -Defaults ([pscustomobject]@{ colorScheme = 'Campbell'; opacity = 80 }) -Schemes @('Campbell')
+            Set-CurrentStyleRecord -StyleName 'mine' -Kind 'WindowsTerminal'
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.WasActive | Should -BeTrue -Because 'otherwise no reset is planned and this measures nothing'
+            $plan.PSObject.Properties.Match('ResetsDefaults').Count | Should -Be 1
+            $plan.ResetsDefaults | Should -BeFalse
+            $plan.ResetTarget    | Should -Be 'PS'
+
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
+            $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+            $after.profiles.defaults.colorScheme | Should -Be 'Campbell'
+            $after.profiles.defaults.opacity     | Should -Be 80
+        }
+    }
+}
+
+# Deleting your own eva that shadows the bundled one re-applies the bundled one;
+# with eva on profiles.defaults, that re-apply goes there.
+Describe 'deleting a shadowing style that lives on profiles.defaults re-applies it to profiles.defaults' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            script:Initialize-ActiveStyleFixture -ProfileScheme '' `
+                -Defaults ([pscustomobject]@{ colorScheme = 'eva'; opacity = 80 }) -Schemes @('eva')
+            # Split roots: a bundled eva in the module root, the user's own in the data root.
+            $script:TStylesModuleRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            script:New-Style $script:TStylesModuleRoot 'eva' | Out-Null
+            $evaDir = Join-Path (Join-Path $script:root 'styles') 'eva'
+            [System.IO.File]::WriteAllText((Join-Path $evaDir 'tune.json'), '{"base":"eva"}')
+            [System.IO.File]::WriteAllText((Join-Path $evaDir 'profile.ps1'), '# eva prompt')
+            [System.IO.File]::WriteAllText($script:TStylesCurrent, '# eva prompt')
+            [System.IO.File]::WriteAllText((Join-Path $script:mineDir 'profile.ps1'), '# mine prompt')
+
+            Mock Get-TerminalKind             { 'WindowsTerminal' }
+            Mock Find-WTSettingsPath          { $script:fakeSettings }
+            Mock Get-CurrentWTProfileName     { 'PS' }
+            Mock Show-UpdateNoticeIfAvailable {}
+            Mock Apply-StyleDirect            {}
+            Mock Reset-StyleDirect            {}
+        }
+        AfterEach { script:Restore-ActiveStyleFixture }
+
+        It 'names the re-apply to profiles.defaults and sends Apply-StyleDirect there' {
+            $plan = Get-StyleDeletePlan -Name 'eva' -Target 'PS'
+            $plan.Ok        | Should -BeTrue -Because 'otherwise nothing below is reached'
+            $plan.RevealDir | Should -Not -BeNullOrEmpty -Because 'the name stays: this is the shadow branch'
+            $plan.WasActive | Should -BeTrue
+            $plan.ResetTarget | Should -Be 'defaults'
+            (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String) | Should -Match "RE-APPLY the bundled 'eva' to profiles\.defaults"
+
+            Invoke-TerminalStyleDelete -Name 'eva' -Target 'PS' -Yes 6>&1 | Out-Null
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $StyleName -eq 'eva' -and $Target -eq 'defaults' }
+            Should -Invoke Reset-StyleDirect -Times 0 -Exactly
         }
     }
 }

@@ -340,7 +340,15 @@ function Test-StyleDeleteReachesDefaults {
     # the same question `tstyles reset` asks), and the consent screen has to say
     # so: `-Target defaults` can be typed where there is no such block, or for a
     # style that sits on one profile. Never throws, prints nothing.
-    param([string]$Target, [Parameter(Mandatory)][string]$StyleName, [string]$SchemeName)
+    #
+    # Two lists, deliberately. -StyleName and -SchemeName (the plan's SchemeName
+    # is $null when this release's record is there to vouch) are what the
+    # holder is told is OURS. -ThemeScheme is the colorScheme the style's
+    # theme.json sets, read ungated: it only says whether the scheme the holder
+    # found is THIS style's, as Reset-StyleDirect clears a record by it. A copy
+    # of eva with only its colours changed writes eva's scheme; widening the
+    # ownership list with it would let a hand-set 'Campbell' be called ours.
+    param([string]$Target, [Parameter(Mandatory)][string]$StyleName, [string]$SchemeName, [string]$ThemeScheme)
     try {
         $path = Find-WTSettingsPath -ErrorAction SilentlyContinue
         if (-not $path) { return $false }
@@ -350,8 +358,9 @@ function Test-StyleDeleteReachesDefaults {
         $known = @(@($StyleName, $SchemeName) | Where-Object { $_ })
         $resolved = Resolve-WTProfileTarget -Settings $settings -TargetName $Target
         $held = Get-WTStyleHolder -Settings $settings -ResolvedTarget $resolved -KnownName $known
-        if ($held.Holder -eq 'defaults') { return ($known -contains $held.DefaultsScheme) }
-        if ($held.Holder -eq 'entry' -and $resolved.IsDefaults) { return ($known -contains $held.EntryScheme) }
+        $styleNames = @($known) + @($ThemeScheme | Where-Object { $_ })
+        if ($held.Holder -eq 'defaults') { return ($styleNames -contains $held.DefaultsScheme) }
+        if ($held.Holder -eq 'entry' -and $resolved.IsDefaults) { return ($styleNames -contains $held.EntryScheme) }
         return $false
     } catch { return $false }
 }
@@ -438,7 +447,8 @@ function Get-StyleDeletePlan {
     # Where the reset goes: profiles.defaults when that is where the style
     # lives, else the target as given. Windows Terminal only, and not per-tab.
     if ($plan.WasActive -and -not $plan.PerTab -and (Get-TerminalKind) -eq 'WindowsTerminal' -and
-        (Test-StyleDeleteReachesDefaults -Target $Target -StyleName $Name -SchemeName $plan.SchemeName)) {
+        (Test-StyleDeleteReachesDefaults -Target $Target -StyleName $Name -SchemeName $plan.SchemeName `
+            -ThemeScheme (Get-ThemeSchemeName -StyleDir $dir))) {
         $plan.ResetsDefaults = $true
         $plan.ResetTarget = 'defaults'
     }
