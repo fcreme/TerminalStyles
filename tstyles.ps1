@@ -1046,17 +1046,18 @@ function Invoke-TerminalStyle {
     # us, the other two take the copies away.
     #
     # What the refresh says (the rc-file line, the failure notice) is captured
-    # with 6>&1 into $refreshRecord, which always exists, and printed at once. The
-    # picker's Clear-Host and the tuner's and creator's screens also clear the
-    # scrollback, and the refresh speaks once per upgrade, so those paths print
-    # the record again where they would have erased it ($showPendingUpdate, and
-    # after the tune and create calls below). The status string is filtered out:
-    # it is not output.
+    # with 6>&1 into $refreshRecord, which always exists, and printed at once (on
+    # stderr when stdout is captured: Show-StagedRefreshRecord). The picker's
+    # Clear-Host and the tuner's and creator's screens also clear the scrollback,
+    # and the refresh speaks once per upgrade, so those paths print the record
+    # again where they would have erased it ($showPendingUpdate, and after the
+    # tune and create calls below). The status string is filtered out: it is not
+    # output.
     $refreshRecord = @()
     if (-not $Update -and $Arg -notin @('update', 'uninstall', 'shell-remove')) {
         $refreshRecord = @(Invoke-StagedCopiesRefresh 6>&1 |
             Where-Object { $_ -is [System.Management.Automation.InformationRecord] })
-        Write-HostRecord -Record $refreshRecord
+        Show-StagedRefreshRecord -Record $refreshRecord
     }
 
     # --- Subcommand dispatch ---

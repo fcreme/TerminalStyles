@@ -33,6 +33,13 @@ Describe 'staged.json' {
             if (-not (Test-Path -LiteralPath (Join-Path $script:repo 'TerminalStyles.psd1'))) {
                 $script:repo = Split-Path (Get-Module TerminalStyles).Path -Parent
             }
+            # A data root of the case's own, for one that plants a copy.
+            $script:ownRoot = {
+                param($Name)
+                $script:TStylesDataRoot = Join-Path $TestDrive $Name
+                $script:TStylesCurrent  = Join-Path $script:TStylesDataRoot 'current-style.ps1'
+                [void][System.IO.Directory]::CreateDirectory($script:TStylesDataRoot)
+            }
             $script:newId = {
                 param($Version, $Commit = $null)
                 [pscustomobject]@{ Version = [version]$Version; Commit = $Commit; Root = 'r' }
@@ -113,6 +120,35 @@ Describe 'staged.json' {
                 $stamp.shell.style | Should -Be 'eva'
                 $stamp.shell.keepPrompt | Should -BeTrue
                 $stamp.module.version | Should -Be ([string](Get-RunningModuleIdentity).Version)
+            }
+
+            It 'records the sha256 of the copy <Group> describes' -ForEach @(
+                @{ Group = 'shell'; File = 'current-style.osc' }
+                @{ Group = 'pwsh';  File = 'current-style.ps1' }
+            ) {
+                # 'abc' and its published SHA-256, so a wrong algorithm, a wrong
+                # file or the wrong case all show.
+                & $script:ownRoot "sha-$Group"
+                [System.IO.File]::WriteAllText((Join-Path $script:TStylesDataRoot $File), 'abc')
+                Update-StagedStamp -Group $Group -StyleName eva
+                (Read-StagedStamp).$Group.sha256 | Should -BeExactly 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+            }
+
+            It 'records a null sha256 for <Group> when its copy is <Name>' -ForEach @(
+                @{ Group = 'shell'; Name = 'absent';     File = 'current-style.osc'; Make = $false }
+                @{ Group = 'pwsh';  Name = 'absent';     File = 'current-style.ps1'; Make = $false }
+                @{ Group = 'shell'; Name = 'unreadable'; File = 'current-style.osc'; Make = $true }
+                @{ Group = 'pwsh';  Name = 'unreadable'; File = 'current-style.ps1'; Make = $true }
+            ) {
+                & $script:ownRoot "null-$Group-$Name"
+                # A directory where the file should be: it exists, and reading it
+                # as a file fails on every OS.
+                if ($Make) { [void][System.IO.Directory]::CreateDirectory((Join-Path $script:TStylesDataRoot $File)) }
+                { Update-StagedStamp -Group $Group -StyleName eva } | Should -Not -Throw
+                $member = (Read-StagedStamp).$Group
+                $member.style | Should -Be 'eva' -Because 'the rest of the group is still recorded'
+                $member.PSObject.Properties.Name | Should -Contain 'sha256'
+                $null -eq $member.sha256 | Should -BeTrue
             }
 
             It 'writes the file as UTF-8 without a BOM' {
@@ -306,11 +342,44 @@ Describe 'Invoke-StagedCopiesRefresh' {
                 $raw.module.version = '0.0.1'
                 [System.IO.File]::WriteAllText($script:file.stamp, ($raw | ConvertTo-Json -Depth 5))
             }
+            # Stale bytes in every copy, as an older release that STAMPS would
+            # have left them: the stamp's fingerprints are the stale copies' own,
+            # so the refresh still trusts its groups. Hashed here rather than
+            # through the module, so a fingerprint the module gets wrong shows.
             $script:corrupt = {
                 foreach ($k in 'runtime', 'shim', 'osc', 'prompt', 'ps') {
                     if (Test-Path -LiteralPath $script:file[$k]) { [System.IO.File]::WriteAllText($script:file[$k], 'old') }
                 }
+                & $script:restamp
             }
+            $script:sha = {
+                param($Path)
+                $sha = [System.Security.Cryptography.SHA256]::Create()
+                try { -join ($sha.ComputeHash([System.IO.File]::ReadAllBytes($Path)) | ForEach-Object { $_.ToString('x2') }) }
+                finally { $sha.Dispose() }
+            }
+            $script:restamp = {
+                $raw = [System.IO.File]::ReadAllText($script:file.stamp) | ConvertFrom-Json
+                $raw.shell | Add-Member -NotePropertyName sha256 -NotePropertyValue (& $script:sha $script:file.osc) -Force
+                $raw.pwsh  | Add-Member -NotePropertyName sha256 -NotePropertyValue (& $script:sha $script:file.ps) -Force
+                [System.IO.File]::WriteAllText($script:file.stamp, ($raw | ConvertTo-Json -Depth 5))
+            }
+            # What a release that does not stamp (0.10.0 and older) leaves when it
+            # applies umbrella: the record and the copies move, staged.json does
+            # not. Its own text in the copies, so "left alone", "rewritten as
+            # umbrella" and "put back to eva" are three different results.
+            $script:applyUnstamped = {
+                param([string]$Kind)
+                Set-CurrentStyleRecord -StyleName umbrella -Kind $Kind
+                foreach ($k in 'osc', 'prompt', 'ps') {
+                    [System.IO.File]::WriteAllText($script:file[$k], 'umbrella from 0.10.0')
+                }
+            }
+            $script:source = {
+                param($Style, $Name)
+                Join-Path (Join-Path (Join-Path $script:repo 'styles') $Style) $Name
+            }
+            $script:lfText = { param($Path) ([System.IO.File]::ReadAllText($Path)) -replace "`r`n", "`n" }
             $script:text = { param($Path) [System.IO.File]::ReadAllText($Path) }
             $script:bytes = { param($Path) [System.Convert]::ToBase64String([System.IO.File]::ReadAllBytes($Path)) }
         }
@@ -337,7 +406,9 @@ Describe 'Invoke-StagedCopiesRefresh' {
             foreach ($k in $script:file.Keys) { [System.IO.File]::SetLastWriteTimeUtc($script:file[$k], $old) }
             Mock Get-AvailableStyles { throw 'must not list styles' }
             Mock Get-ShellRcRemovalCandidate { throw 'must not read rc files' }
+            Mock Get-StagedGroupFingerprint { throw 'must not hash a copy' }
             Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'current'
+            Should -Invoke Get-StagedGroupFingerprint -Times 0 -Exactly
             foreach ($k in $script:file.Keys) {
                 [System.IO.File]::GetLastWriteTimeUtc($script:file[$k]) | Should -Be $old -Because $k
             }
@@ -387,8 +458,10 @@ Describe 'Invoke-StagedCopiesRefresh' {
 
         It 'does not delete current-style.ps1 when the pwsh group keeps its prompt' {
             & $script:build
-            Update-StagedStamp -Group pwsh -StyleName eva -KeepPrompt
+            # Written first: the stamp has to be this copy's own, or the group is
+            # not trusted and its keepPrompt is never read.
             [System.IO.File]::WriteAllText($script:file.ps, 'mine')
+            Update-StagedStamp -Group pwsh -StyleName eva -KeepPrompt
             & $script:age
             Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
             (& $script:text $script:file.ps) | Should -Be 'mine'
@@ -415,6 +488,58 @@ Describe 'Invoke-StagedCopiesRefresh' {
             (& $script:text $script:file.ps) | Should -Be 'old'
             (& $script:text $script:file.prompt) | Should -Not -Be 'old'
             (Read-StagedStamp).PSObject.Properties.Name | Should -Not -Contain 'pwsh'
+        }
+
+        It 'does not put back a style an unstamping release replaced: the record''s style is staged' {
+            # 1. 0.10.0 applied eva, and 2. 0.10.1's refresh stamped it.
+            & $script:build; & $script:age
+            # 3. A tab still holding 0.10.0 applies umbrella and does not stamp.
+            & $script:applyUnstamped -Kind 'WezTerm'
+            (Read-StagedStamp).shell.style | Should -Be 'eva' -Because 'the stamp has to be the stale one'
+            # 4. The next release's refresh.
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
+            $scheme = Get-Content -LiteralPath (& $script:source umbrella 'scheme.json') -Raw | ConvertFrom-Json
+            (& $script:text $script:file.osc) | Should -BeExactly (Get-SchemeOscPacket -Scheme $scheme)
+            (& $script:text $script:file.prompt) | Should -BeExactly (& $script:lfText (& $script:source umbrella 'prompt.sh'))
+            (& $script:bytes $script:file.ps) | Should -Be (& $script:bytes (& $script:source umbrella 'profile.ps1'))
+            $stamp = Read-StagedStamp
+            $stamp.shell.style | Should -Be 'umbrella'
+            $stamp.pwsh.style | Should -Be 'umbrella'
+        }
+
+        It 'leaves a current-style.ps1 the stamp does not describe alone after a Windows Terminal apply' {
+            & $script:build; & $script:age
+            & $script:applyUnstamped -Kind 'WindowsTerminal'
+            $before = & $script:bytes $script:file.ps
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
+            (& $script:bytes $script:file.ps) | Should -Be $before
+            (Read-StagedStamp).pwsh.style | Should -Be 'eva' -Because 'nothing staged that copy, so nothing stamps it'
+        }
+
+        It 'does not trust a group whose fingerprint is <Name>' -ForEach @(
+            @{ Name = 'missing';      Edit = { param($g) $g.PSObject.Properties.Remove('sha256') } }
+            @{ Name = 'null';         Edit = { param($g) $g | Add-Member -NotePropertyName sha256 -NotePropertyValue $null -Force } }
+            @{ Name = 'empty';        Edit = { param($g) $g | Add-Member -NotePropertyName sha256 -NotePropertyValue '' -Force } }
+            @{ Name = 'not a string'; Edit = { param($g) $g | Add-Member -NotePropertyName sha256 -NotePropertyValue 7 -Force } }
+        ) {
+            & $script:build; & $script:age
+            Set-CurrentStyleRecord -StyleName umbrella -Kind 'WezTerm'
+            $raw = [System.IO.File]::ReadAllText($script:file.stamp) | ConvertFrom-Json
+            foreach ($g in 'shell', 'pwsh') { & $Edit $raw.$g }
+            [System.IO.File]::WriteAllText($script:file.stamp, ($raw | ConvertTo-Json -Depth 5))
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
+            (& $script:text $script:file.prompt) | Should -BeExactly (& $script:lfText (& $script:source umbrella 'prompt.sh'))
+            (& $script:bytes $script:file.ps) | Should -Be (& $script:bytes (& $script:source umbrella 'profile.ps1'))
+        }
+
+        It 'stages the stamp''s style, not the record''s, while the copies are the ones it describes' {
+            # The other side of the fingerprint. On Windows Terminal the record
+            # can name a style applied to a non-PowerShell profile.
+            & $script:build; & $script:age; & $script:corrupt
+            Set-CurrentStyleRecord -StyleName umbrella -Kind 'WindowsTerminal'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
+            (& $script:text $script:file.prompt) | Should -BeExactly (& $script:lfText (& $script:source eva 'prompt.sh'))
+            (& $script:bytes $script:file.ps) | Should -Be (& $script:bytes (& $script:source eva 'profile.ps1'))
         }
 
         It 'refreshes only the runtime when the recorded style is <Name>' -ForEach @(
@@ -614,6 +739,77 @@ Describe 'Invoke-TerminalStyle runs the refresh' {
     InModuleScope TerminalStyles {
         BeforeEach {
             Mock Invoke-StagedCopiesRefresh { 'current' }
+            # Where the first print goes depends on whether stdout is redirected,
+            # and a test run's always is. So the real function runs behind a mock
+            # that binds its seam: a terminal, unless the case says otherwise.
+            $script:redirected = $false
+            $script:realShow = ${function:Show-StagedRefreshRecord}
+            Mock Show-StagedRefreshRecord { & $script:realShow -Record $Record -OutputRedirected $script:redirected }
+            # What a call put on each stream: Out (with Write-Host's, as a
+            # captured pwsh puts both on stdout) and Err, which is [Console]::Error.
+            $script:capture = {
+                param([scriptblock]$Call)
+                $saved = [Console]::Error
+                $writer = [System.IO.StringWriter]::new()
+                [Console]::SetError($writer)
+                try { $out = @(& $Call 6>&1 | ForEach-Object { "$_" }) } finally { [Console]::SetError($saved) }
+                $err = $writer.ToString()
+                @{ Out = $out; Err = @(if ($err) { $err -replace "`r?`n$", '' -split "`r?`n" }) }
+            }
+        }
+
+        It 'puts what the refresh said on stderr, and nothing on stdout, when stdout is captured' {
+            # `[ -n "$(tstyles current)" ]` asks whether a style is on, and a
+            # captured pwsh writes Write-Host to stdout.
+            $script:redirected = $true
+            Mock Invoke-StagedCopiesRefresh {
+                Write-Host ''
+                Write-Host 'first line' -ForegroundColor Yellow
+                Write-Host 'second line' -ForegroundColor Yellow
+                'failed'
+            }
+            Mock Show-StyleList { 'the answer' }
+            $seen = & $script:capture { Invoke-TerminalStyle list }
+            $seen.Out | Should -Be @('the answer')
+            $seen.Err | Should -Be @('', 'first line', 'second line')
+        }
+
+        It 'prints it on the terminal, and nothing on stderr, when stdout is not captured' {
+            Mock Invoke-StagedCopiesRefresh { Write-Host 'refresh line'; 'failed' }
+            Mock Show-StyleList { 'the answer' }
+            $seen = & $script:capture { Invoke-TerminalStyle list }
+            $seen.Out | Should -Be @('refresh line', 'the answer')
+            $seen.Err.Count | Should -Be 0
+        }
+
+        It 'writes nothing to stderr for a silent refresh when stdout is captured' {
+            $script:redirected = $true
+            Mock Show-StyleList { 'the answer' }
+            $seen = & $script:capture { Invoke-TerminalStyle list }
+            Should -Invoke Show-StagedRefreshRecord -Times 1 -Exactly
+            $seen.Out | Should -Be @('the answer')
+            $seen.Err.Count | Should -Be 0
+        }
+
+        It 'a stderr that cannot be written does not fail the command' {
+            $script:redirected = $true
+            Mock Invoke-StagedCopiesRefresh { Write-Host 'refresh line'; 'failed' }
+            Mock Show-StyleList { 'the answer' }
+            $saved = [Console]::Error
+            $closed = [System.IO.StreamWriter]::new([System.IO.MemoryStream]::new())
+            $closed.AutoFlush = $true
+            $closed.Dispose()
+            [Console]::SetError($closed)
+            try { $out = @(Invoke-TerminalStyle list 6>&1 | ForEach-Object { "$_" }) } finally { [Console]::SetError($saved) }
+            $out | Should -Be @('the answer')
+        }
+
+        It 'asks the console whether stdout is redirected when nothing is bound' {
+            # The function itself: Get-Command would answer with the mock.
+            $script:realShow.Ast.Body.ParamBlock.Parameters |
+                Where-Object { $_.Name.VariablePath.UserPath -eq 'OutputRedirected' } |
+                ForEach-Object { $_.DefaultValue.Extent.Text } |
+                Should -Be '[Console]::IsOutputRedirected'
         }
 
         It 'before list' {
@@ -726,13 +922,13 @@ Describe 'shell-init restores the recorded style' {
                 $scheme = Get-Content -LiteralPath (Join-Path $script:eva 'scheme.json') -Raw | ConvertFrom-Json
                 Set-CurrentStyleRecord -StyleName eva -Kind 'WezTerm'
                 Set-ShellStyleState -StyleName eva -StyleDir $script:eva -Scheme $scheme -KeepPrompt:$KeepPrompt | Should -Be 'ok'
-                (Set-CurrentStylePrompt -StyleDir $script:eva -KeepPrompt:$KeepPrompt).Status | Should -BeIn @('installed', 'removed')
+                (Set-CurrentStylePrompt -StyleDir $script:eva -KeepPrompt:$KeepPrompt).Status | Should -BeIn @('installed', 'removed', 'none')
             }
             $script:init = {
                 param([switch]$Remove, [string]$Platform = 'MacOS')
                 $r = @{ HomeDir = $script:fakeHome; Platform = $Platform }
                 if ($Remove) { $r.Remove = $true }
-                (Invoke-TerminalStylesShellInit @r 6>&1 | Out-String)
+                (Invoke-TerminalStylesShellInit @r 6>&1 | Out-String -Width 500)
             }
             $script:line = '  New zsh/bash tabs will show eva again.'
         }
@@ -761,6 +957,19 @@ Describe 'shell-init restores the recorded style' {
             Test-Path -LiteralPath $script:file.osc | Should -BeTrue
             Test-Path -LiteralPath $script:file.prompt | Should -BeFalse
             $out | Should -BeLike "*$($script:line)*"
+        }
+
+        It 'reads the kept prompt from the stamp though shell-remove deleted the copy it describes' {
+            # current-style.ps1 present, so the fallback would stage the prompt:
+            # only the stamp says it was kept. Its fingerprint matches nothing by
+            # now, and must not be asked to.
+            & $script:apply -KeepPrompt
+            [System.IO.File]::WriteAllText($script:TStylesCurrent, 'mine')
+            (Read-StagedStamp).shell.sha256 | Should -Not -BeNullOrEmpty -Because 'the stamp has to carry a fingerprint'
+            [void](& $script:init -Remove)
+            [void](& $script:init)
+            Test-Path -LiteralPath $script:file.osc | Should -BeTrue
+            Test-Path -LiteralPath $script:file.prompt | Should -BeFalse
         }
 
         It 'restores nothing after a reset' {
@@ -831,7 +1040,7 @@ Describe 'shell-init restores the recorded style' {
 
         It 'Show-ShellStagingFailure -Restore names the restore consequence' {
             $script:TStylesShellStagingError = 'boom'
-            $out = Show-ShellStagingFailure -Status 'failed' -Restore 6>&1 | Out-String
+            $out = Show-ShellStagingFailure -Status 'failed' -Restore 6>&1 | Out-String -Width 500
             $out | Should -BeLike '*New zsh/bash tabs will not show the style until that is fixed.*'
             $out | Should -Not -BeLike '*PREVIOUS*'
         }

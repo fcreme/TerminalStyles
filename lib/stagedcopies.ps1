@@ -10,7 +10,7 @@
 # current-prompt.sh), and PowerShell dot-sources current-style.ps1. Nothing said
 # which release or style those copies were written from, so an update left them
 # behind until the next apply. This file RECORDS and COMPARES; the refresh
-# that acts on it is Invoke-StagedCopiesRefresh, at the end of this file.
+# that acts on it is Invoke-StagedCopiesRefresh, near the end of this file.
 
 function Get-StagedStampPath {
     Join-Path $script:TStylesDataRoot 'staged.json'
@@ -78,6 +78,33 @@ function Read-StagedStamp {
     }
 }
 
+function Get-StagedGroupFingerprint {
+    # The SHA-256, in lowercase hex, of the copy a style group of the stamp
+    # describes, as that copy is on disk now: current-style.osc for shell,
+    # current-style.ps1 for pwsh. $null when the file is absent or cannot be
+    # read; it never throws. The one place that maps a group to its file, so what
+    # Update-StagedStamp recorded and what the refresh compares cannot differ.
+    #
+    # Why it exists: a release that does not stamp (0.10.0 and older) still
+    # stages. A tab holding one that applies another style moves the record and
+    # the copies and leaves the stamp naming the style before, and the next
+    # upgrade's refresh put THAT style back.
+    #
+    # .NET's SHA256 rather than Get-FileHash, which Windows PowerShell 5.1 ships
+    # as a script function in a module that pwsh 7's PSModulePath, inherited by a
+    # 5.1 child, can stop from loading.
+    param([Parameter(Mandatory)][ValidateSet('shell', 'pwsh')][string]$Group)
+    try {
+        $path = if ($Group -eq 'shell') { Get-ShellOscPath } else { $script:TStylesCurrent }
+        if (-not (Test-Path -LiteralPath $path)) { return $null }
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try { $hash = $sha.ComputeHash([System.IO.File]::ReadAllBytes($path)) } finally { $sha.Dispose() }
+        return [System.BitConverter]::ToString($hash).Replace('-', '').ToLowerInvariant()
+    } catch {
+        return $null
+    }
+}
+
 function Update-StagedStamp {
     # Read-modify-write staged.json for one group of copies. No output; it never
     # throws, because a stamp that cannot be written must not fail an apply (the
@@ -91,9 +118,11 @@ function Update-StagedStamp {
     #             shell and pwsh refresh it too): a refresh failed this session,
     #             and stamping the running release now would stop the next
     #             command retrying the copies it could not write.
-    #   shell, pwsh -- { style, keepPrompt }, and ALSO refresh module from the
-    #             running identity. An explicit apply stages from the running
+    #   shell, pwsh -- { style, keepPrompt, sha256 }, and ALSO refresh module from
+    #             the running identity. An explicit apply stages from the running
     #             module, so it stamps that module's version (spec section 2).
+    #             sha256 is the copy's own fingerprint, read here from the file
+    #             the caller has just written (Get-StagedGroupFingerprint).
     #
     # Each group records only its own inputs, so a failed staging simply does not
     # call this and its member stays as it was.
@@ -121,7 +150,11 @@ function Update-StagedStamp {
             $moduleIdentity = Get-RunningModuleIdentity
         }
         if ($Group -ne 'module') {
-            $stamp[$Group] = [ordered]@{ style = $StyleName; keepPrompt = [bool]$KeepPrompt }
+            $stamp[$Group] = [ordered]@{
+                style      = $StyleName
+                keepPrompt = [bool]$KeepPrompt
+                sha256     = Get-StagedGroupFingerprint -Group $Group
+            }
         }
         if ($leaveModule) {
             # keep whatever module member the stamp already has
@@ -183,10 +216,25 @@ function Get-StagedGroupInput {
     # KeepPrompt }. Present is $false when the stamp has no such group, or the
     # member is not an object (a hand edit); the caller then takes the style from
     # the record. Style stays $null when the group holds no string style.
-    param([AllowNull()][psobject]$Stamp, [Parameter(Mandatory)][string]$Name)
+    #
+    # A bound -Fingerprint is the copy's own (Get-StagedGroupFingerprint), and the
+    # group is then Present only while it recorded the same one: a copy it does
+    # not describe was staged by something that does not stamp. Unknown on either
+    # side ($null, no sha256) is not a match. Unbound, the copy is not asked
+    # about, which is what shell-init's restore needs: shell-remove has deleted it.
+    param(
+        [AllowNull()][psobject]$Stamp,
+        [Parameter(Mandatory)][string]$Name,
+        [AllowNull()][AllowEmptyString()][string]$Fingerprint
+    )
     $result = @{ Present = $false; Style = $null; KeepPrompt = $false }
     $member = if ($Stamp) { $Stamp.PSObject.Properties[$Name] } else { $null }
     if (-not $member -or $member.Value -isnot [System.Management.Automation.PSCustomObject]) { return $result }
+    if ($PSBoundParameters.ContainsKey('Fingerprint')) {
+        $shaProp = $member.Value.PSObject.Properties['sha256']
+        if (-not $Fingerprint -or -not $shaProp -or $shaProp.Value -isnot [string] -or
+            $shaProp.Value -cne $Fingerprint) { return $result }
+    }
     $result.Present = $true
     $styleProp = $member.Value.PSObject.Properties['style']
     if ($styleProp -and $styleProp.Value -is [string]) { $result.Style = $styleProp.Value }
@@ -207,9 +255,10 @@ function Restore-ShellStyleStateFromRecord {
     # Nothing is done when current-style.osc exists (the copies are there), when
     # there is no record, or when the style no longer resolves or parses.
     #
-    # Kept prompt: the stamp's shell group when it names the recorded style;
-    # otherwise whether current-style.ps1 exists, which every apply that keeps
-    # the prompt removes. Runtime is skipped: shell-init has just synced it.
+    # Kept prompt: the stamp's shell group when it names the recorded style (no
+    # fingerprint asked for: the copy it described is the one that was deleted);
+    # otherwise whether current-style.ps1 exists, which every apply that keeps the
+    # prompt removes. Runtime is skipped: shell-init has just synced it.
     $record = Get-CurrentStyleRecord
     if (-not $record) { return $null }
     if (Test-Path -LiteralPath (Get-ShellOscPath)) { return $null }
@@ -249,9 +298,11 @@ function Invoke-StagedCopiesRefresh {
     that ships no prompt.sh or profile.ps1 -- is left as it is.
 
     The stamp is read once, at the start: the staging functions rewrite it as
-    they go. A group missing from it takes its style from the record
-    (current-style.json), which is what the previous release left. A recorded
-    style that is gone or unreadable is not a failure; that group stays as it is.
+    they go. So is the fingerprint of each group's copy, before a step rewrites
+    that copy. A group the stamp does not have, or whose fingerprint is not the
+    copy's own (a release that does not stamp staged it since), takes its style
+    from the record (current-style.json), which every release writes. A style
+    that is gone or unreadable is not a failure; that group stays as it is.
 
     Nothing here may throw: the zsh shim runs under $ErrorActionPreference =
     'Stop', so a throw would take every tstyles command with it. Each of the
@@ -317,6 +368,9 @@ function Invoke-StagedCopiesRefresh {
         }
 
         $record = Get-CurrentStyleRecord
+        # Asked of the copies as they are now: steps 2 and 3 rewrite them.
+        $shellGroup = Get-StagedGroupInput -Stamp $stamp -Name 'shell' -Fingerprint (Get-StagedGroupFingerprint -Group shell)
+        $pwshGroup = Get-StagedGroupInput -Stamp $stamp -Name 'pwsh' -Fingerprint (Get-StagedGroupFingerprint -Group pwsh)
         # A directory only for a style that resolves and parses; $null leaves the
         # group's copies as they are.
         $resolve = {
@@ -347,10 +401,9 @@ function Invoke-StagedCopiesRefresh {
     # 2. The shell group.
     try {
         if (Test-Path -LiteralPath $oscPath) {
-            $group = Get-StagedGroupInput -Stamp $stamp -Name 'shell'
-            $style = $group.Style
-            $keep = $group.KeepPrompt
-            if (-not $group.Present -and $record) { $style = [string]$record.name }
+            $style = $shellGroup.Style
+            $keep = $shellGroup.KeepPrompt
+            if (-not $shellGroup.Present -and $record) { $style = [string]$record.name }
             if (-not (Test-Path -LiteralPath $promptPath)) { $keep = $true }
             $dir = & $resolve $style
             if ($dir) {
@@ -370,9 +423,8 @@ function Invoke-StagedCopiesRefresh {
     # 3. The PowerShell group.
     try {
         if (Test-Path -LiteralPath $psPath) {
-            $group = Get-StagedGroupInput -Stamp $stamp -Name 'pwsh'
-            $style = $group.Style
-            if (-not $group.Present -and $record -and $record.PSObject.Properties['terminal'] -and
+            $style = $pwshGroup.Style
+            if (-not $pwshGroup.Present -and $record -and $record.PSObject.Properties['terminal'] -and
                 $record.terminal -ne 'WindowsTerminal') {
                 # Off Windows Terminal every apply writes the record and both
                 # prompt copies together; on it the record can name a style
@@ -382,7 +434,7 @@ function Invoke-StagedCopiesRefresh {
             $dir = & $resolve $style
             # Set-CurrentStylePrompt removes current-style.ps1 under -KeepPrompt
             # or for a style with no profile.ps1. Not here.
-            if ($dir -and -not $group.KeepPrompt -and (Test-Path -LiteralPath (Join-Path $dir 'profile.ps1'))) {
+            if ($dir -and -not $pwshGroup.KeepPrompt -and (Test-Path -LiteralPath (Join-Path $dir 'profile.ps1'))) {
                 $result = Set-CurrentStylePrompt -StyleDir $dir
                 # Reason is a fragment meant to follow the file name.
                 if ($result.Status -eq 'failed') { & $fail ('current-style.ps1 ' + $result.Reason) }
@@ -409,4 +461,30 @@ function Invoke-StagedCopiesRefresh {
     if ($outcome.Failed) { return (& $finishFailed) }
     Update-StagedStamp -Group module
     return 'refreshed'
+}
+
+function Show-StagedRefreshRecord {
+    # Print what Invoke-StagedCopiesRefresh said, before the command it ran in
+    # front of. $Record is its Write-Host lines, captured with 6>&1.
+    #
+    # On stderr when stdout is redirected. zsh and bash run tstyles as a child
+    # pwsh, where Write-Host goes to stdout, so `x=$(tstyles current)` captured
+    # these lines ahead of the name `current` prints alone -- and a refresh that
+    # fails says so on every command, so `[ -n "$(tstyles current)" ]` was true
+    # with no style on. Not dropped, as the update notice is there: a copy that
+    # cannot be written is a fault, and stderr is where a captured command
+    # reports one.
+    param(
+        [AllowEmptyCollection()][AllowNull()][object[]]$Record,
+        # A parameter for the reason Show-UpdateNoticeIfAvailable has the same
+        # one: the .NET static cannot be mocked, and every CI leg runs redirected.
+        [bool]$OutputRedirected = [Console]::IsOutputRedirected
+    )
+    if (-not $OutputRedirected) { Write-HostRecord -Record $Record; return }
+    # A closed stderr must not take the command with it.
+    try {
+        foreach ($r in @($Record)) {
+            if ($r -is [System.Management.Automation.InformationRecord]) { [Console]::Error.WriteLine("$($r.MessageData)") }
+        }
+    } catch { }
 }
