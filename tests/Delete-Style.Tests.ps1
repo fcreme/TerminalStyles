@@ -835,7 +835,7 @@ Describe 'deleting the active style performs the reset the prompt itemised' {
                 ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
             (Get-StyleDeletePlan -Name 'mine').WasActive | Should -BeTrue -Because 'otherwise no reset runs and this measures nothing'
 
-            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String -Width 500
 
             Test-Path -LiteralPath $script:TStylesCurrent | Should -BeFalse
             $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
@@ -868,7 +868,7 @@ Describe 'deleting the active style that lives on profiles.defaults resets profi
         It 'says so on the consent screen' {
             $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
             $plan.WasActive | Should -BeTrue
-            (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String) | Should -Match 'RESET profiles\.defaults'
+            (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String -Width 500) | Should -Match 'RESET profiles\.defaults'
         }
         It 'strips profiles.defaults when the delete runs' {
             Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
@@ -885,7 +885,7 @@ Describe 'deleting the active style that lives on profiles.defaults resets profi
             $plan.WasActive | Should -BeTrue -Because 'otherwise the WasActive branch is never read'
             $plan.PSObject.Properties.Match('StyleHolder').Count | Should -Be 1
             $plan.StyleHolder | Should -BeNullOrEmpty -Because 'there is no Windows Terminal profile to hold it'
-            (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String) | Should -Not -Match 'profiles\.defaults'
+            (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String -Width 500) | Should -Not -Match 'profiles\.defaults'
         }
         It 'does not say RESET profiles.defaults when the style sits on one profile' {
             $obj = [pscustomobject]@{
@@ -954,7 +954,7 @@ Describe 'a delete that leaves a style on profiles.defaults points only at a com
                 -Defaults ([pscustomobject]@{ colorScheme = 'Mine Scheme' }) -Schemes @('Mine Scheme')
             script:Set-OlderRecord 'mine'
             (Get-StyleDeletePlan -Name 'mine' -Target 'PS').WasActive | Should -BeTrue -Because 'otherwise no reset runs'
-            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String -Width 500
             $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
             $p = $after.profiles.list | Where-Object name -eq 'PS'
             $p | Should -Not -BeNullOrEmpty
@@ -967,7 +967,7 @@ Describe 'a delete that leaves a style on profiles.defaults points only at a com
             script:Initialize-ActiveStyleFixture -ProfileScheme 'mine' -Defaults ([pscustomobject]@{ colorScheme = 'mine' })
             script:Set-OlderRecord 'mine'
             (Get-StyleDeletePlan -Name 'mine' -Target 'PS').WasActive | Should -BeTrue -Because 'otherwise no reset runs'
-            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String -Width 500
             $out | Should -Match 'tstyles reset -Target defaults'
 
             Reset-StyleDirect -Target 'defaults' 6>&1 | Out-Null
@@ -1001,9 +1001,9 @@ Describe 'a copied style on profiles.defaults is found by the colorScheme its th
             $plan.SchemeName  | Should -BeNullOrEmpty -Because 'this release''s record gates the theme.json proof off'
             $plan.StyleHolder | Should -Be 'defaults'
             $plan.ResetTarget | Should -Be 'defaults'
-            (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String) | Should -Match 'RESET profiles\.defaults'
+            (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String -Width 500) | Should -Match 'RESET profiles\.defaults'
 
-            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String -Width 500
             $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
             $after.profiles.PSObject.Properties.Match('defaults').Count | Should -Be 1
             $after.profiles.defaults.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
@@ -1058,7 +1058,7 @@ Describe 'deleting a shadowing style that lives on profiles.defaults re-applies 
             $plan.RevealDir | Should -Not -BeNullOrEmpty -Because 'the name stays: this is the shadow branch'
             $plan.WasActive | Should -BeTrue
             $plan.ResetTarget | Should -Be 'defaults'
-            (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String) | Should -Match "RE-APPLY the bundled 'eva' to profiles\.defaults"
+            (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String -Width 500) | Should -Match "RE-APPLY the bundled 'eva' to profiles\.defaults"
 
             Invoke-TerminalStyleDelete -Name 'eva' -Target 'PS' -Yes 6>&1 | Out-Null
             Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $StyleName -eq 'eva' -and $Target -eq 'defaults' }
