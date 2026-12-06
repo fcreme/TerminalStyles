@@ -32,6 +32,7 @@ BeforeDiscovery {
     $script:HasZsh  = [bool](Get-Command zsh  -ErrorAction SilentlyContinue)
     $script:HasBash = [bool](Get-Command bash -ErrorAction SilentlyContinue)
     $script:HasGit  = [bool](Get-Command git  -ErrorAction SilentlyContinue)
+    $script:OnUnix  = -not ($PSVersionTable.PSVersion.Major -lt 6 -or $IsWindows)
     # A real POSIX sh that is NOT bash. macOS's /bin/sh IS bash and sets
     # BASH_VERSION, which is why the 'sh' arm survived this long on the
     # maintainer's platform; /bin/dash ships on macOS and on every Debian
@@ -44,8 +45,7 @@ BeforeDiscovery {
     # because they also need `script`, which Windows does not have. The subject
     # here is a POSIX login shell reading ~/.profile on a Unix machine; a dash
     # shipped inside a Windows Git distribution is not that.
-    $script:HasDash = [bool](Get-Command dash -ErrorAction SilentlyContinue) -and
-                      -not ($PSVersionTable.PSVersion.Major -lt 6 -or $IsWindows)
+    $script:HasDash = [bool](Get-Command dash -ErrorAction SilentlyContinue) -and $script:OnUnix
     # `script` is the only portable way to hand a shell a real pty, and ts_load
     # returns early without one. Two incompatible flavours exist:
     #   BSD (macOS)       script -q <file> <cmd...>
@@ -377,10 +377,10 @@ Describe 'the tstyles wrapper reloads the prompt when it should' -ForEach @(
     @{ Shell = 'bash'; Skip = -not ($script:HasBash -and $script:HasScript) }
     @{ Shell = 'zsh';  Skip = -not ($script:HasZsh -and $script:HasScript) }
 ) {
-    # Gated on three staged files, not on the prompt alone: the record
-    # (current-style.json) says an apply happened, so it brings the banner; the
-    # prompt alone changing is a refresh and is quiet; the runtime changing is
-    # re-sourced first. Each case runs in bash and in zsh.
+    # Gated on three staged files, not on the prompt alone. Any of them changing
+    # sources the staged runtime, silently, and then the prompt: with its banner
+    # when the record (current-style.json) changed, which says an apply happened,
+    # and quietly otherwise. Each case runs in bash and in zsh.
     #
     # The ambient state is read from the pty, never from the rc's own echo:
     # `case` on the live prompt variable prints a marker only the behaviour can
@@ -450,10 +450,61 @@ tstyles newruntime; ts_probe_new
         $text | Should -Not -Match 'command not found'
     }
 
-    It '<Shell>: a read-only command reloads nothing' -Skip:$Skip {
-        $sb = script:New-ApplySandbox -Name "list-$Shell"
+    It '<Shell>: an apply uses the runtime another tab staged since this shell started' -Skip:$Skip {
+        # The sums bracket one call, so a tstyles.sh that ANOTHER tab's command
+        # replaced did not count as changed here: this shell kept its old helpers,
+        # and its next apply sourced the new prompt.sh on top of them.
+        $sb = script:New-ApplySandbox -Name "othertab-$Shell"
+        $tabRuntime = Join-Path $sb.Root 'tab-tstyles.sh'
+        $tabPrompt  = Join-Path $sb.Root 'tab-prompt.sh'
+        [System.IO.File]::WriteAllText($tabRuntime, "ts_probe_tab() { echo TSPROBE-TABHELPER; }`n" +
+            [System.IO.File]::ReadAllText((Join-Path $script:repoRoot 'shell/tstyles.sh')))
+        [System.IO.File]::WriteAllText($tabPrompt,
+            [System.IO.File]::ReadAllText((Join-Path $script:repoRoot 'styles/eva/prompt.sh')) + "`nts_probe_tab`n")
         $text = script:Invoke-RcProbe -Shell $Shell -Sandbox $sb -Body @"
 $($script:Src)
+cp '$tabRuntime' "`$TSTYLES_DATA/tstyles.sh"
+cp '$tabPrompt' "`$TSTYLES_DATA/current-prompt.sh"
+tstyles same
+echo "TSPROBE-STATUS-`$?"
+$($script:Probe)
+"@
+        $text | Should -Match 'Style applied: same' -Because 'the stub CLI must be the one that ran'
+        $text | Should -Match 'TSPROBE-TABHELPER'
+        $text | Should -Not -Match 'not found'
+        $text | Should -Match 'TSPROBE-STATUS-0'
+        $text | Should -Match 'TSPROBE-SWAPPED'
+    }
+
+    It '<Shell>: a read-only command after a startup that had no terminal prints no banner, palette or title' -Skip:$Skip {
+        # An rc that redirects fd 1 while it runs (an instant prompt does): the
+        # startup load returned before it had shown anything, so sourcing a
+        # changed runtime on `tstyles list` was a full FIRST load.
+        $sb = script:New-ApplySandbox -Name "nostart-$Shell"
+        Copy-Item (Join-Path $script:repoRoot 'styles/eva/prompt.sh') (Join-Path $sb.Data 'current-prompt.sh') -Force
+        $text = script:Invoke-RcProbe -Shell $Shell -Sandbox $sb -Body @"
+$($script:Src) >/dev/null
+[ -z "`${_ts_loaded-}" ] && echo TSPROBE-NOT-LOADED
+tstyles newruntime
+ts_probe_new
+$($script:Probe)
+"@
+        $text | Should -Match 'TSPROBE-NOT-LOADED' -Because 'the startup load must be the one that had no terminal'
+        $text | Should -Match 'stub ran: newruntime' -Because 'the stub CLI must be the one that ran'
+        $text | Should -Match 'TSPROBE-NEWHELPER' -Because 'the changed runtime must have been sourced'
+        $text | Should -Not -Match 'ANTA BAKA'
+        $text | Should -Not -Match ([regex]::Escape("$([char]27)]4;0;#000000"))
+        $text | Should -Not -Match ([regex]::Escape("$([char]27)]0;"))
+        $text | Should -Match 'TSPROBE-SWAPPED' -Because 'the prompt is still set'
+    }
+
+    It '<Shell>: a read-only command reloads nothing' -Skip:$Skip {
+        $sb = script:New-ApplySandbox -Name "list-$Shell"
+        # eva's prompt goes in before the call, as another tab's apply would leave
+        # it: a reload, even a quiet one, would show as the swapped prompt.
+        $text = script:Invoke-RcProbe -Shell $Shell -Sandbox $sb -Body @"
+$($script:Src)
+cp '$($script:repoRoot)/styles/eva/prompt.sh' "`$TSTYLES_DATA/current-prompt.sh"
 tstyles list
 $($script:Probe)
 "@
@@ -523,7 +574,9 @@ $($script:Probe)
 }
 
 Describe 'the data-root fallback' {
-    It 'ignores a uname function' -Skip:(-not $script:HasBash) {
+    # Unix only: Git for Windows puts a bash on PATH, and the two roots expected
+    # here are macOS's and Linux's.
+    It 'ignores a uname function' -Skip:(-not ($script:HasBash -and $script:OnUnix)) {
         # Ambient uname is a user's to redefine; the function here claims the
         # OTHER platform, so a runtime that called it would derive the wrong root.
         $real = (& uname -s | Out-String).Trim()

@@ -279,17 +279,21 @@ ts_load() {
     # lib/applystyle.ps1) and says so on screen. The shell half never did.
     #
     # Nothing is lost by returning here: a shell whose stdout is redirected
-    # never displays the prompt this would set.
+    # never displays the prompt this would set. (One whose rc file redirects
+    # fd 1 only while it runs does. It gets the prompt at its next apply, or
+    # when this file is sourced again.) The `tstyles` wrapper counts on this
+    # line too: it sources this file with stdout on /dev/null to get the
+    # functions and nothing else.
     [ -t 1 ] || return 0
 
-    # Once per shell: the palette and the banner. shell-init registers the same loader into BOTH ~/.bashrc
-    # and ~/.bash_profile -- .bash_profile because macOS Terminal.app starts
-    # bash as a login shell and never reads .bashrc. But the widespread
-    # convention is for .bash_profile to source .bashrc, and then both fire:
-    # the palette was re-emitted and the style's whole ASCII banner printed
-    # TWICE on every new window. Set after the interactivity check, so a
-    # non-interactive shell that returned above does not poison a later
-    # interactive load in the same process.
+    # Once per shell: the palette and the banner. shell-init registers the same
+    # loader into BOTH ~/.bashrc and ~/.bash_profile -- .bash_profile because
+    # macOS Terminal.app starts bash as a login shell and never reads .bashrc.
+    # But the widespread convention is for .bash_profile to source .bashrc, and
+    # then both fire: the palette was re-emitted and the style's whole ASCII
+    # banner printed TWICE on every new window. Set after the interactivity
+    # check, so a non-interactive shell that returned above does not poison a
+    # later interactive load in the same process.
     #
     # A second load still puts the style's prompt back, quietly. The first load
     # may have been followed by something that replaced PS1/PROMPT (a framework
@@ -328,10 +332,10 @@ ts_load() {
 #
 # `command` skips a `cksum` the user defined or aliased. cksum is POSIX, so it
 # is on every macOS and Linux where shasum or md5sum may not be; only a change
-# matters here, not the algorithm. The path is the
-# REST of each output line, so the data root's space (macOS's "Application
-# Support") survives. Each file is matched by its name's suffix, not by its
-# position, since a missing file drops its line.
+# matters here, not the algorithm. The path is the REST of each output line, so
+# the data root's space (macOS's "Application Support") survives. Each file is
+# matched by its name's suffix, not by its position, since a missing file drops
+# its line.
 _ts_sums() {
     _ts_sum_rt=''
     _ts_sum_pr=''
@@ -408,16 +412,23 @@ tstyles() {
     # and re-sourcing the prompt reprints the style's whole ASCII banner, so
     # `tstyles list` painted one above the listing every single time.
     #
-    # Three files, three meanings:
-    #   tstyles.sh          a newer runtime was staged (a module update). Source
-    #                       it first, so what follows runs the new code.
-    #   current-style.json  an apply happened. Its record is rewritten on every
-    #                       apply, including a re-apply of the style this shell
-    #                       already wears, so the prompt file alone cannot say.
-    #                       Reload WITH the banner: the apply is the event.
-    #   current-prompt.sh   changed without a new record: something refreshed the
-    #                       staged prompt (another tab's apply, a read-only
-    #                       command restaging it). Swap the prompt, quietly.
+    # The sums see only what changed while THIS call ran: what another tab's
+    # command staged before it is not a change here, though this shell never
+    # sourced it. So one changed file means taking both halves:
+    #
+    #   1. The staged runtime, whichever file changed. Its helpers are what every
+    #      prompt.sh calls, and sourcing it only when ITS sum changed ran a new
+    #      prompt.sh on a tab's old helpers ("command not found: ts_...").
+    #      With stdout on /dev/null, so ts_load returns at its terminal check and
+    #      this only redefines functions. Anything more would be wrong here: in
+    #      a shell whose startup load returned at that check (an rc file that
+    #      redirects fd 1 while it runs), this is the FIRST load, and `tstyles
+    #      list` would print the banner, the palette and the title.
+    #   2. The prompt. WITH its banner when current-style.json changed: that is
+    #      the record every apply rewrites, a re-apply of the style this shell
+    #      already wears included, and the apply is the event. Otherwise quietly:
+    #      a refresh restaged something on whatever command came first after an
+    #      update.
     if [ $_ts_rc -eq 0 ]; then
         _ts_sums
         if [ -z "$_ts_b_rt$_ts_b_pr$_ts_b_rec$_ts_sum_rt$_ts_sum_pr$_ts_sum_rec" ]; then
@@ -425,13 +436,14 @@ tstyles() {
             # than never re-sourcing, since a missed prompt swap is worse than a
             # stray banner.
             ts_prompt_load
-        else
-            if [ -n "$_ts_sum_rt" ] && [ "$_ts_sum_rt" != "$_ts_b_rt" ]; then
-                . "$TSTYLES_DATA/tstyles.sh"
+        elif [ "$_ts_sum_rt/$_ts_sum_pr/$_ts_sum_rec" != "$_ts_b_rt/$_ts_b_pr/$_ts_b_rec" ]; then
+            # An empty sum is a runtime that is not there to source.
+            if [ -n "$_ts_sum_rt" ]; then
+                . "$TSTYLES_DATA/tstyles.sh" >/dev/null
             fi
             if [ "$_ts_sum_rec" != "$_ts_b_rec" ]; then
                 ts_prompt_load
-            elif [ "$_ts_sum_pr" != "$_ts_b_pr" ]; then
+            else
                 ts_prompt_load >/dev/null
             fi
         fi
