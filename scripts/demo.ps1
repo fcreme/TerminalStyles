@@ -170,7 +170,8 @@ $StateFiles = @(
     'current-style.json',
     'current-style.ps1',
     'current-style.osc',
-    'current-prompt.sh'
+    'current-prompt.sh',
+    'staged.json'
 )
 
 function Write-Step   { param($m) Write-Host "  $m" -ForegroundColor DarkGray }

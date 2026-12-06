@@ -97,8 +97,8 @@ was staged from:
 ```json
 {
   "module": { "version": "0.10.1", "commit": null, "root": "/opt/homebrew/Cellar/terminalstyles/0.10.1/libexec" },
-  "shell":  { "style": "eva", "keepPrompt": false },
-  "pwsh":   { "style": "eva", "keepPrompt": false }
+  "shell":  { "style": "eva", "keepPrompt": false, "sha256": "5c1f...e07a" },
+  "pwsh":   { "style": "eva", "keepPrompt": false, "sha256": "b920...41dd" }
 }
 ```
 
@@ -117,6 +117,13 @@ was staged from:
   the global record can name a style applied to a non-PowerShell profile
   while `current-style.ps1` holds another; separate fields keep each copy
   tied to its real source.
+- `sha256` is the fingerprint of the copy the group describes
+  (`current-style.osc` for `shell`, `current-style.ps1` for `pwsh`), in
+  lowercase hex, or null when that file is absent or unreadable. Releases up
+  to 0.10.0 stage copies without stamping them, so a group can outlive the
+  copies it was written for; the fingerprint is how the refresh can tell
+  (section 2, step 4). `shell-init`'s restore does not ask: `shell-remove`
+  has deleted the copy by then.
 - A failed staging leaves its field unchanged.
 - The stamp is removed only with the rest of the data (`uninstall
   -DeleteData`). `shell-remove` and plain uninstall keep it, so `shell-init`
@@ -138,7 +145,7 @@ every command except `update`, `uninstall` and `shell-remove`.
    They are also stale when there is no stamp but some copy exists, which is
    the first run after upgrading to this release.
 
-   Three cases deliberately never refresh:
+   Two cases deliberately never refresh:
    - **Older version.** A running version lower than the stamp's never
      refreshes. This covers a pwsh tab still holding the old module after
      `Update-PSResource` installed the new one beside it; with "differs" it
@@ -149,9 +156,19 @@ every command except `update`, `uninstall` and `shell-remove`.
      copies on one machine, or an apply from a clone at the released
      version. It isn't a change, and refreshing would rewrite identical
      bytes on every engine switch.
-   - **An explicit apply always stages and stamps**, whatever its version.
-     So an old tab's apply can put older copies down. The newer module's
-     next command then brings them forward again, once.
+
+   **An explicit apply always stages**, whatever its version, so an old tab's
+   apply can put older copies down. What happens next depends on whether that
+   release stamps:
+   - One that does (the first release after 0.10.0, and later) stamps its own
+     version. The newer module's next command sees a lower one and brings the
+     copies forward again, once.
+   - 0.10.0 and older do not. The stamp still names the newer release, so
+     nothing looks stale: that release's `tstyles.sh` and shim stay until a
+     style is applied (or `shell-init` run) from the newer module, or the next
+     update. This is accepted, and the CHANGELOG says so. The style copies are
+     the ones the user just applied, and the fingerprint in step 4 keeps the
+     next refresh from putting the stamped style back over them.
 3. **When stale, rewrite only the copies that exist, from the running
    module:**
    - `tstyles.sh` exists: run `Sync-ShellRuntime`, which also rewrites the
@@ -160,11 +177,16 @@ every command except `update`, `uninstall` and `shell-remove`.
      and `shell.keepPrompt`.
    - `current-style.ps1` exists: run `Set-CurrentStylePrompt` for
      `pwsh.style` and `pwsh.keepPrompt`.
+   - Either group is used only while its `sha256` is the copy's own, read
+     before any step rewrites that copy. Otherwise it counts as missing
+     (step 4).
    - Loader blocks: run the check in section 5. It reports and never
      writes.
-4. **Fill in missing stamp fields on the first run.** Without a stamp, the
-   style comes from the record (`current-style.json`), and the prompt counts
-   as kept when its copy is absent.
+4. **Fill in a missing group from the record.** A group is missing on the
+   first run, when there is no stamp, and whenever its fingerprint is absent,
+   null or not the copy's own. Its style then comes from the record
+   (`current-style.json`), and the prompt counts as kept when its copy is
+   absent.
    - `current-style.ps1` is refreshed this way only when the record's
      terminal is not Windows Terminal. Off Windows Terminal, every apply
      writes the record and both prompt copies together.
@@ -172,11 +194,13 @@ every command except `update`, `uninstall` and `shell-remove`.
    Refresh the runtime and shim only, and leave that style's copies as they
    are.
 6. **Report quietly.** Success prints nothing. A failure prints the existing
-   `Show-ShellStagingFailure` notice and leaves the stamp unchanged, so the
-   next command retries.
+   `Show-ShellStagingFailure` notice and leaves the stamp's `module`
+   unchanged, so the next command retries. With stdout redirected the notice
+   goes to stderr: it repeats on every command, and `[ -n "$(tstyles
+   current)" ]` is a supported test for whether a style is on.
 7. **Stay cheap when nothing is stale.** That path reads the stamp, plus
    `.installed-sha` on a bootstrap install, and compares versions. It does
-   not list styles, read rc files or start any process.
+   not hash a copy, list styles, read rc files or start any process.
 8. **Keep the sandbox seams.** The refresh reads rc files for the
    loader-block check, and writes the data root through `Sync-ShellRuntime`.
    - It therefore takes `-HomeDir` and `-ZDotDir`, forwarded by what the
@@ -214,20 +238,27 @@ style.
     `add-zsh-hook` or `PROMPT_COMMAND`.
 - **Wrapper reload.** One `command cksum` of `tstyles.sh`,
   `current-prompt.sh` and `current-style.json` runs before the call and one
-  after. When the call exits 0 (builder check, my calls):
-  - **`tstyles.sh` changed** (a refresh brought a new runtime): re-source it.
-    That redefines the helpers every `prompt.sh` calls, so a new `prompt.sh`
-    never runs against an old tab's helpers. Its repeat-load path then
-    reloads the prompt quietly.
+  after. When the call exits 0 (builder check, my calls; reworked after the
+  final review):
+  - **Any of the three changed:** source `tstyles.sh`, with stdout to
+    `/dev/null`, then load the prompt as below.
+    - That redefines the helpers every `prompt.sh` calls, so an apply never
+      runs a new `prompt.sh` against an old tab's helpers. Going by
+      `tstyles.sh`'s own sum is not enough: the sums bracket one call, and
+      another tab's command may have staged it before that.
+    - The redirect makes `ts_load` return at its `[ -t 1 ]` check, so nothing
+      can print. Without it, a shell whose startup load had returned there (an
+      rc that redirects fd 1 while it runs) would do its first load, banner
+      and palette, on a read-only command.
     - Redefining the function that is running is the standard lazy-load
       idiom in bash and zsh (as with `nvm() { unset -f nvm; . nvm.sh; nvm
       "$@"; }`). A pty test pins it in both shells.
   - **`current-style.json` changed** (an apply): reload the prompt with its
     banner, as today. Every apply rewrites the record with a fresh
     `appliedAt`, so applying the style a tab already has still reloads it.
-  - **Only `current-prompt.sh` changed** (a refresh on any command): reload
-    the prompt quietly. A read-only command after an upgrade therefore swaps
-    the prompt without printing a banner.
+  - **Otherwise** (a refresh on any command changed `tstyles.sh` or
+    `current-prompt.sh`): reload the prompt quietly. A read-only command after
+    an upgrade therefore swaps the prompt without printing a banner.
   - **Nothing changed:** nothing happens. A read-only command with no
     refresh pending writes none of the three.
   - `cksum` is POSIX and a compiled binary, so it replaces the

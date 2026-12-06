@@ -199,7 +199,7 @@ if ($shCount -lt 10) {
     throw ("Only $shCount .sh files staged -- the runtime plus one prompt.sh per style is more " +
            "than ten, so the check above was looking at almost nothing. Nothing was published.")
 }
-Write-Host "  Line endings: $shCount .sh files staged; no shell and PowerShell files carry a carriage return." -ForegroundColor DarkGray
+Write-Host "  Line endings: $shCount .sh files staged; no shell or PowerShell file carries a carriage return." -ForegroundColor DarkGray
 
 Write-Host ''
 Write-Host "Staged TerminalStyles $($manifest.Version) at:" -ForegroundColor Cyan
