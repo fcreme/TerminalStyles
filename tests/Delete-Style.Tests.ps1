@@ -1361,6 +1361,105 @@ Describe 'a run of real commands' {
             $shown | Should -Match "No profile is reset: neither 'No\\x1b\[31mpe'"
             $shown.Contains($esc) | Should -BeFalse
         }
+
+        # The prompt goes with the style a reset strips.
+        It 'takes the prompt of the style it strips though another profile wears eva' {
+            script:Invoke-RunApply 'eva' 'Windows PowerShell' -KeepPrompt
+            script:Invoke-RunApply 'mine'
+            [System.IO.File]::ReadAllText($script:TStylesCurrent) | Should -Be '# mine prompt'
+
+            $out = script:Invoke-RunReset 'PowerShell'
+            $out | Should -Match 'Open a new tab to restore your default prompt'
+            $out | Should -Not -Match 'prompt stays'
+            [System.IO.File]::Exists($script:TStylesCurrent) | Should -BeFalse
+            Get-CurrentStyleName | Should -BeNullOrEmpty
+            script:Get-RunScheme 'Windows PowerShell' | Should -Be 'eva'
+        }
+        It 'takes the prompt of the recorded style when that style''s theme.json names the scheme it strips' {
+            # A copy of eva with its own prompt: the apply writes eva, and records mine.
+            script:Set-RunStyle 'mine' 'eva'
+            script:Invoke-RunApply 'lain' 'Windows PowerShell' -KeepPrompt
+            script:Invoke-RunApply 'mine'
+            script:Get-RunScheme 'PowerShell' | Should -Be 'eva'
+
+            script:Invoke-RunReset 'PowerShell' | Should -Match 'Open a new tab to restore your default prompt'
+            [System.IO.File]::Exists($script:TStylesCurrent) | Should -BeFalse
+        }
+        It 'keeps the prompt while <Other> wears the same style' -ForEach @(
+            @{ Other = 'Windows PowerShell'; Holder = 'Windows PowerShell' }
+            @{ Other = 'defaults';           Holder = 'profiles.defaults' }
+        ) {
+            script:Invoke-RunApply 'mine' $Other
+            script:Invoke-RunApply 'mine'
+            $out = script:Invoke-RunReset 'PowerShell'
+            script:Get-RunScheme 'PowerShell' | Should -BeNullOrEmpty
+            $out | Should -Match "The PowerShell prompt stays: '$([regex]::Escape($Holder))'"
+            [System.IO.File]::ReadAllText($script:TStylesCurrent) | Should -Be '# mine prompt'
+        }
+        It 'keeps the prompt while another profile wears the recorded style by its theme.json''s scheme' {
+            script:Set-RunStyle 'mine' 'eva'
+            script:Invoke-RunApply 'mine' 'Windows PowerShell'
+            script:Invoke-RunApply 'mine'
+            script:Invoke-RunReset 'PowerShell' | Should -Match "The PowerShell prompt stays: 'Windows PowerShell'"
+            [System.IO.File]::ReadAllText($script:TStylesCurrent) | Should -Be '# mine prompt'
+        }
+        It 'keeps the prompt of the style another profile wears when it strips a different one' {
+            script:Invoke-RunApply 'mine'
+            script:Invoke-RunApply 'lain' 'Windows PowerShell'
+            script:Invoke-RunReset 'PowerShell' | Should -Match "The PowerShell prompt stays: 'Windows PowerShell'"
+            [System.IO.File]::ReadAllText($script:TStylesCurrent) | Should -Be '# lain prompt'
+        }
+        It 'keeps PowerShell''s prompt when Ubuntu''s style, a copy with the same prompt, is reset' {
+            script:Set-RunStyle 'mine' -Prompt '# eva prompt'
+            script:Invoke-RunApply 'eva'
+            script:Invoke-RunApply 'mine' 'Ubuntu'
+            script:Invoke-RunReset 'Ubuntu' | Should -Match "The PowerShell prompt stays: 'PowerShell'"
+            [System.IO.File]::ReadAllText($script:TStylesCurrent) | Should -Be '# eva prompt'
+        }
+        It 'keeps the recorded style''s prompt when it strips a scheme that style does not name' {
+            script:Set-RunStyle 'mine' 'eva'
+            script:Invoke-RunApply 'lain' 'Ubuntu'
+            script:Invoke-RunApply 'mine'
+            script:Invoke-RunReset 'Ubuntu' | Should -Match "The PowerShell prompt stays: 'PowerShell'"
+            [System.IO.File]::ReadAllText($script:TStylesCurrent) | Should -Be '# mine prompt'
+        }
+
+        # The record goes once nothing wears the style it names.
+        It 'clears the record of a style that was recorded but never written' {
+            script:Set-RunStyle 'mine' 'One Half Dark'
+            script:Invoke-RunApply 'eva'
+            script:Invoke-RunApply 'mine'
+            script:Get-RunScheme 'PowerShell' | Should -Be 'eva' -Because 'this release writes nothing for a style that names no installed one'
+            Get-CurrentStyleName | Should -Be 'mine'
+
+            script:Invoke-RunReset 'PowerShell' | Should -Match "Reset 'PowerShell'"
+            Get-CurrentStyleRecord | Should -BeNullOrEmpty
+            Get-CurrentStyleName   | Should -BeNullOrEmpty
+        }
+        It 'keeps the record while another profile wears the recorded style''s <By>' -ForEach @(
+            @{ By = 'name'; MineScheme = 'mine' }, @{ By = 'theme.json colorScheme'; MineScheme = 'One Half Dark' }
+        ) {
+            script:Set-RunStyle 'mine' $MineScheme
+            if ($MineScheme -ne 'mine') { script:Set-RunSettings -PowerShellScheme $MineScheme }
+            script:Invoke-RunApply 'eva' 'Ubuntu'
+            script:Invoke-RunApply 'mine'
+            script:Get-RunScheme 'PowerShell' | Should -Be $MineScheme
+
+            script:Invoke-RunReset 'Ubuntu' | Should -Match "Reset 'Ubuntu'"
+            (Get-CurrentStyleRecord).name | Should -Be 'mine'
+        }
+        It 'keeps a record from another terminal, which settings.json cannot answer for' {
+            script:Invoke-RunApply 'eva'
+            script:Set-OlderRecord 'mine' 'VSCode'
+            script:Invoke-RunReset 'PowerShell' | Should -Match "Reset 'PowerShell'"
+            (Get-CurrentStyleRecord).name | Should -Be 'mine'
+        }
+        It 'clears a record from another terminal that names the style it strips' {
+            script:Invoke-RunApply 'eva'
+            script:Set-OlderRecord 'eva' 'VSCode'
+            script:Invoke-RunReset 'PowerShell' | Should -Match "Reset 'PowerShell'"
+            Get-CurrentStyleRecord | Should -BeNullOrEmpty
+        }
     }
 }
 
