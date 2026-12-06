@@ -178,6 +178,23 @@ function Test-ModuleRootIsCheckout {
     [bool](Test-Path -LiteralPath (Join-Path $script:TStylesModuleRoot '.git'))
 }
 
+function Get-StagedGroupInput {
+    # The style and keepPrompt a stamp group recorded: @{ Present; Style;
+    # KeepPrompt }. Present is $false when the stamp has no such group, or the
+    # member is not an object (a hand edit); the caller then takes the style from
+    # the record. Style stays $null when the group holds no string style.
+    param([AllowNull()][psobject]$Stamp, [Parameter(Mandatory)][string]$Name)
+    $result = @{ Present = $false; Style = $null; KeepPrompt = $false }
+    $member = if ($Stamp) { $Stamp.PSObject.Properties[$Name] } else { $null }
+    if (-not $member -or $member.Value -isnot [System.Management.Automation.PSCustomObject]) { return $result }
+    $result.Present = $true
+    $styleProp = $member.Value.PSObject.Properties['style']
+    if ($styleProp -and $styleProp.Value -is [string]) { $result.Style = $styleProp.Value }
+    $keepProp = $member.Value.PSObject.Properties['keepPrompt']
+    if ($keepProp -and $keepProp.Value -eq $true) { $result.KeepPrompt = $true }
+    $result
+}
+
 function Invoke-StagedCopiesRefresh {
     <#
     .SYNOPSIS
@@ -199,8 +216,12 @@ function Invoke-StagedCopiesRefresh {
     style that is gone or unreadable is not a failure; that group stays as it is.
 
     Nothing here may throw: the zsh shim runs under $ErrorActionPreference =
-    'Stop', so a throw would take every tstyles command with it. A throw counts as
-    'failed'. On failure the module member is put back to what it was, and
+    'Stop', so a throw would take every tstyles command with it. Each of the
+    three writing steps has its own guard, so a throw in one counts as that
+    step's failure and the steps after it still run; the first failing step's
+    reason is the one the single notice prints. The rc check only reports, so a
+    throw there is swallowed: the copies were written and the release is stamped.
+    On a failure the module member is put back to what it was, and
     $script:TStylesStagedRefreshFailed makes the apply that may follow in the same
     command leave it there, so the next command retries.
 
@@ -212,9 +233,23 @@ function Invoke-StagedCopiesRefresh {
     if (Test-ModuleRootIsCheckout) { return 'skipped' }
     $script:TStylesStagedRefreshFailed = $false
 
-    $failed = $false
-    $firstReason = $null
+    # Steps after a failed one still run, and one notice names the first reason.
+    $outcome = @{ Failed = $false; Reason = $null }
+    $fail = {
+        param($Reason)
+        $outcome.Failed = $true
+        if (-not $outcome.Reason) { $outcome.Reason = $Reason }
+    }
     $previousModule = $null
+    # The tail for a failed refresh. A scriptblock because the stamp read can fail
+    # before any step has run, and that path ends the same way.
+    $finishFailed = {
+        $script:TStylesStagedRefreshFailed = $true
+        Update-StagedStamp -Group module -Identity $previousModule
+        $script:TStylesShellStagingError = if ($outcome.Reason) { $outcome.Reason } else { 'the copies could not be rewritten' }
+        Show-ShellStagingFailure -Status 'failed' -Refresh
+        'failed'
+    }
     try {
         $stamp = Read-StagedStamp
         $identity = Get-RunningModuleIdentity
@@ -244,11 +279,6 @@ function Invoke-StagedCopiesRefresh {
         }
 
         $record = Get-CurrentStyleRecord
-        $getGroup = {
-            param($Name)
-            $m = if ($stamp) { $stamp.PSObject.Properties[$Name] } else { $null }
-            if ($m -and $m.Value -is [System.Management.Automation.PSCustomObject]) { $m.Value } else { $null }
-        }
         # A directory only for a style that resolves and parses; $null leaves the
         # group's copies as they are.
         $resolve = {
@@ -259,15 +289,13 @@ function Invoke-StagedCopiesRefresh {
             if (Get-StyleUnreadableFile -StyleDir $dir) { return $null }
             $dir
         }
-        # Steps after a failed one still run, and one notice names the first reason.
-        $outcome = @{ Failed = $false; Reason = $null }
-        $fail = {
-            param($Reason)
-            $outcome.Failed = $true
-            if (-not $outcome.Reason) { $outcome.Reason = $Reason }
-        }
+    } catch {
+        & $fail $_.Exception.Message
+    }
+    if ($outcome.Failed) { return (& $finishFailed) }
 
-        # 1. The runtime and the shim, together.
+    # 1. The runtime and the shim, together.
+    try {
         if (Test-Path -LiteralPath $runtimePath) {
             $status = Sync-ShellRuntime
             if ($status -eq 'nosource') {
@@ -276,20 +304,15 @@ function Invoke-StagedCopiesRefresh {
                 & $fail $script:TStylesShellStagingError
             }
         }
+    } catch { & $fail $_.Exception.Message }
 
-        # 2. The shell group.
+    # 2. The shell group.
+    try {
         if (Test-Path -LiteralPath $oscPath) {
-            $group = & $getGroup 'shell'
-            $style = $null
-            $keep = $false
-            if ($group) {
-                $sp = $group.PSObject.Properties['style']
-                if ($sp -and $sp.Value -is [string]) { $style = $sp.Value }
-                $kp = $group.PSObject.Properties['keepPrompt']
-                if ($kp -and $kp.Value -eq $true) { $keep = $true }
-            } elseif ($record) {
-                $style = [string]$record.name
-            }
+            $group = Get-StagedGroupInput -Stamp $stamp -Name 'shell'
+            $style = $group.Style
+            $keep = $group.KeepPrompt
+            if (-not $group.Present -and $record) { $style = [string]$record.name }
             if (-not (Test-Path -LiteralPath $promptPath)) { $keep = $true }
             $dir = & $resolve $style
             if ($dir) {
@@ -304,19 +327,15 @@ function Invoke-StagedCopiesRefresh {
                 }
             }
         }
+    } catch { & $fail $_.Exception.Message }
 
-        # 3. The PowerShell group.
+    # 3. The PowerShell group.
+    try {
         if (Test-Path -LiteralPath $psPath) {
-            $group = & $getGroup 'pwsh'
-            $style = $null
-            $keep = $false
-            if ($group) {
-                $sp = $group.PSObject.Properties['style']
-                if ($sp -and $sp.Value -is [string]) { $style = $sp.Value }
-                $kp = $group.PSObject.Properties['keepPrompt']
-                if ($kp -and $kp.Value -eq $true) { $keep = $true }
-            } elseif ($record -and $record.PSObject.Properties['terminal'] -and
-                      $record.terminal -ne 'WindowsTerminal') {
+            $group = Get-StagedGroupInput -Stamp $stamp -Name 'pwsh'
+            $style = $group.Style
+            if (-not $group.Present -and $record -and $record.PSObject.Properties['terminal'] -and
+                $record.terminal -ne 'WindowsTerminal') {
                 # Off Windows Terminal every apply writes the record and both
                 # prompt copies together; on it the record can name a style
                 # applied to a non-PowerShell profile.
@@ -325,15 +344,19 @@ function Invoke-StagedCopiesRefresh {
             $dir = & $resolve $style
             # Set-CurrentStylePrompt removes current-style.ps1 under -KeepPrompt
             # or for a style with no profile.ps1. Not here.
-            if ($dir -and -not $keep -and (Test-Path -LiteralPath (Join-Path $dir 'profile.ps1'))) {
+            if ($dir -and -not $group.KeepPrompt -and (Test-Path -LiteralPath (Join-Path $dir 'profile.ps1'))) {
                 $result = Set-CurrentStylePrompt -StyleDir $dir
-                if ($result.Status -eq 'failed') { & $fail $result.Reason }
+                # Reason is a fragment meant to follow the file name.
+                if ($result.Status -eq 'failed') { & $fail ('current-style.ps1 ' + $result.Reason) }
             }
         }
+    } catch { & $fail $_.Exception.Message }
 
-        # 4. Loader blocks written with Windows line endings. Report only: the
-        # refresh can fire on `tstyles list`, and nothing writes an rc file the
-        # user did not ask to have written.
+    # 4. Loader blocks written with Windows line endings. Report only: the
+    # refresh can fire on `tstyles list`, and nothing writes an rc file the
+    # user did not ask to have written. A throw here is swallowed -- the copies
+    # are written, so it must not roll the stamp back or print the staging notice.
+    try {
         $seams = @{}
         if ($PSBoundParameters.ContainsKey('HomeDir')) { $seams.HomeDir = $HomeDir }
         if ($PSBoundParameters.ContainsKey('ZDotDir')) { $seams.ZDotDir = $ZDotDir }
@@ -343,21 +366,9 @@ function Invoke-StagedCopiesRefresh {
                 Write-Host ("  {0} has a TerminalStyles block with Windows line endings, which zsh and bash cannot read; run ``tstyles shell-init`` to rewrite it." -f $crPath) -ForegroundColor Yellow
             }
         }
+    } catch { }
 
-        $failed = $outcome.Failed
-        $firstReason = $outcome.Reason
-    } catch {
-        $failed = $true
-        $firstReason = $_.Exception.Message
-    }
-
-    if ($failed) {
-        $script:TStylesStagedRefreshFailed = $true
-        Update-StagedStamp -Group module -Identity $previousModule
-        $script:TStylesShellStagingError = if ($firstReason) { $firstReason } else { 'the copies could not be rewritten' }
-        Show-ShellStagingFailure -Status 'failed' -Refresh
-        return 'failed'
-    }
+    if ($outcome.Failed) { return (& $finishFailed) }
     Update-StagedStamp -Group module
     return 'refreshed'
 }

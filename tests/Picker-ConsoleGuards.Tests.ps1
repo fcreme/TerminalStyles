@@ -107,6 +107,7 @@ Describe 'the picker refuses a session with no real console' {
             }
 
             $script:TStylesModuleRoot = $TestDrive
+            Mock Invoke-StagedCopiesRefresh { 'skipped' }  # the module root is no checkout here; the real refresh would read the real rc files
             $script:TStylesDataRoot   = $TestDrive
             $styleDir = Join-Path $TestDrive 'styles/fakeStyle'
             New-Item -ItemType Directory -Path $styleDir -Force | Out-Null
@@ -148,6 +149,7 @@ Describe 'the picker refuses a session with no real console' {
             }
 
             $script:TStylesModuleRoot = $TestDrive
+            Mock Invoke-StagedCopiesRefresh { 'skipped' }  # the module root is no checkout here; the real refresh would read the real rc files
             $script:TStylesDataRoot   = $TestDrive
             $styleDir = Join-Path $TestDrive 'styles/fakeStyle'
             New-Item -ItemType Directory -Path $styleDir -Force | Out-Null
@@ -174,6 +176,7 @@ Describe 'the picker refuses a session with no real console' {
                 return
             }
             $script:TStylesModuleRoot = $TestDrive
+            Mock Invoke-StagedCopiesRefresh { 'skipped' }  # the module root is no checkout here; the real refresh would read the real rc files
             $script:TStylesDataRoot   = $TestDrive
             $styleDir = Join-Path $TestDrive 'styles/fakeStyle'
             New-Item -ItemType Directory -Path $styleDir -Force | Out-Null

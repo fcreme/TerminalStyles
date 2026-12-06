@@ -27,6 +27,7 @@ Describe 'Apply-StyleDirect target validation' {
     InModuleScope TerminalStyles {
         BeforeEach {
             $script:TStylesModuleRoot = $TestDrive
+            Mock Invoke-StagedCopiesRefresh { 'skipped' }  # the module root is no checkout here; the real refresh would read the real rc files
             $script:TStylesDataRoot   = $TestDrive
             $script:TStylesCurrent    = Join-Path $TestDrive 'current-style.ps1'
 
@@ -130,6 +131,7 @@ Describe 'picker target validation' {
     InModuleScope TerminalStyles {
         BeforeEach {
             $script:TStylesModuleRoot = $TestDrive
+            Mock Invoke-StagedCopiesRefresh { 'skipped' }  # the module root is no checkout here; the real refresh would read the real rc files
             $script:TStylesDataRoot   = $TestDrive
             $script:TStylesCurrent    = Join-Path $TestDrive 'current-style.ps1'
 

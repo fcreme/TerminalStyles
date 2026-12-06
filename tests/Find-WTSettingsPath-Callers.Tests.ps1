@@ -148,6 +148,7 @@ Describe 'the commands that write Windows Terminal settings, through Find-WTSett
                 $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
                 [void][System.IO.Directory]::CreateDirectory($script:root)
                 $script:TStylesModuleRoot = $script:root
+                Mock Invoke-StagedCopiesRefresh { 'skipped' }  # the module root is no checkout here; the real refresh would read the real rc files
                 $script:TStylesDataRoot   = $script:root
                 $script:TStylesCurrent    = Join-Path $script:root 'current-style.ps1'
 

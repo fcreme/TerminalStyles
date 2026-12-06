@@ -276,8 +276,8 @@ Describe 'Invoke-StagedCopiesRefresh' {
             [void][System.IO.Directory]::CreateDirectory($script:TStylesDataRoot)
             $script:TStylesCurrent  = Join-Path $script:TStylesDataRoot 'current-style.ps1'
             $script:TStylesStagedRefreshFailed = $false
-            $script:home = Join-Path $TestDrive 'home'
-            [void][System.IO.Directory]::CreateDirectory($script:home)
+            $script:fakeHome = Join-Path $TestDrive 'home'
+            [void][System.IO.Directory]::CreateDirectory($script:fakeHome)
             $script:repo = Split-Path (Split-Path (Get-Module TerminalStyles).Path -Parent) -Parent
             if (-not (Test-Path -LiteralPath (Join-Path $script:repo 'TerminalStyles.psd1'))) {
                 $script:repo = Split-Path (Get-Module TerminalStyles).Path -Parent
@@ -327,7 +327,7 @@ Describe 'Invoke-StagedCopiesRefresh' {
             $before = @{}
             foreach ($k in $script:file.Keys) { $before[$k] = & $script:bytes $script:file[$k] }
             Mock Test-ModuleRootIsCheckout { $true }
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'skipped'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'skipped'
             foreach ($k in $script:file.Keys) { (& $script:bytes $script:file[$k]) | Should -Be $before[$k] -Because $k }
         }
 
@@ -337,7 +337,7 @@ Describe 'Invoke-StagedCopiesRefresh' {
             foreach ($k in $script:file.Keys) { [System.IO.File]::SetLastWriteTimeUtc($script:file[$k], $old) }
             Mock Get-AvailableStyles { throw 'must not list styles' }
             Mock Get-ShellRcRemovalCandidate { throw 'must not read rc files' }
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'current'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'current'
             foreach ($k in $script:file.Keys) {
                 [System.IO.File]::GetLastWriteTimeUtc($script:file[$k]) | Should -Be $old -Because $k
             }
@@ -345,7 +345,7 @@ Describe 'Invoke-StagedCopiesRefresh' {
 
         It 'rewrites the runtime, the shim and the style copies from the running module' {
             & $script:build; & $script:age; & $script:corrupt
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'refreshed'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
             $lf = { param($Path) ([System.IO.File]::ReadAllText($Path)) -replace "`r`n", "`n" }
             (& $script:text $script:file.runtime) | Should -Be (& $lf (Join-Path (Join-Path $script:repo 'shell') 'tstyles.sh'))
             (& $script:text $script:file.prompt) | Should -Be (& $lf (Join-Path (Join-Path (Join-Path $script:repo 'styles') 'eva') 'prompt.sh'))
@@ -363,7 +363,7 @@ Describe 'Invoke-StagedCopiesRefresh' {
         ) {
             & $script:build; & $script:age; & $script:corrupt
             foreach ($k in $Remove) { Remove-Item -LiteralPath $script:file[$k] -Force }
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'refreshed'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
             foreach ($k in $Remove) { Test-Path -LiteralPath $script:file[$k] | Should -BeFalse -Because $k }
         }
 
@@ -372,7 +372,7 @@ Describe 'Invoke-StagedCopiesRefresh' {
             Update-StagedStamp -Group shell -StyleName eva -KeepPrompt
             Remove-Item -LiteralPath $script:file.prompt -Force
             & $script:age
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'refreshed'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
             Test-Path -LiteralPath $script:file.prompt | Should -BeFalse
         }
 
@@ -381,7 +381,7 @@ Describe 'Invoke-StagedCopiesRefresh' {
             Update-StagedStamp -Group shell -StyleName eva -KeepPrompt
             [System.IO.File]::WriteAllText($script:file.prompt, 'mine')
             & $script:age
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'refreshed'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
             (& $script:text $script:file.prompt) | Should -Be 'mine'
         }
 
@@ -390,7 +390,7 @@ Describe 'Invoke-StagedCopiesRefresh' {
             Update-StagedStamp -Group pwsh -StyleName eva -KeepPrompt
             [System.IO.File]::WriteAllText($script:file.ps, 'mine')
             & $script:age
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'refreshed'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
             (& $script:text $script:file.ps) | Should -Be 'mine'
         }
 
@@ -398,7 +398,7 @@ Describe 'Invoke-StagedCopiesRefresh' {
             & $script:build; & $script:corrupt
             Remove-Item -LiteralPath $script:file.stamp -Force
             Set-CurrentStyleRecord -StyleName eva -Kind 'WezTerm'
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'refreshed'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
             $eva = Join-Path (Join-Path $script:repo 'styles') 'eva'
             (& $script:bytes $script:file.ps) | Should -Be (& $script:bytes (Join-Path $eva 'profile.ps1'))
             (& $script:text $script:file.prompt) | Should -Not -Be 'old'
@@ -411,7 +411,7 @@ Describe 'Invoke-StagedCopiesRefresh' {
             & $script:build; & $script:corrupt
             Remove-Item -LiteralPath $script:file.stamp -Force
             Set-CurrentStyleRecord -StyleName eva -Kind 'WindowsTerminal'
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'refreshed'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
             (& $script:text $script:file.ps) | Should -Be 'old'
             (& $script:text $script:file.prompt) | Should -Not -Be 'old'
             (Read-StagedStamp).PSObject.Properties.Name | Should -Not -Contain 'pwsh'
@@ -425,13 +425,20 @@ Describe 'Invoke-StagedCopiesRefresh' {
             $broken = Join-Path (Join-Path (Join-Path $script:TStylesDataRoot 'styles') 'broken') 'scheme.json'
             [void][System.IO.Directory]::CreateDirectory((Split-Path $broken -Parent))
             [System.IO.File]::WriteAllText($broken, '{bad')
+            # Both files the groups would stage, so the never-delete guards do
+            # not skip them and only the unreadable-style check keeps this style
+            # out of the copies.
+            $evaDir = Join-Path (Join-Path $script:repo 'styles') 'eva'
+            foreach ($f in 'prompt.sh', 'profile.ps1') {
+                Copy-Item -LiteralPath (Join-Path $evaDir $f) -Destination (Join-Path (Split-Path $broken -Parent) $f)
+            }
             $raw = [System.IO.File]::ReadAllText($script:file.stamp) | ConvertFrom-Json
             $raw.shell.style = $Style
             $raw.pwsh.style = $Style
             [System.IO.File]::WriteAllText($script:file.stamp, ($raw | ConvertTo-Json -Depth 5))
             $status = $null
             $thrown = $null
-            try { $status = Invoke-StagedCopiesRefresh -HomeDir $script:home } catch { $thrown = $_ }
+            try { $status = Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome } catch { $thrown = $_ }
             $thrown | Should -BeNullOrEmpty
             $status | Should -Be 'refreshed'
             (& $script:text $script:file.runtime) | Should -Not -Be 'old'
@@ -443,13 +450,13 @@ Describe 'Invoke-StagedCopiesRefresh' {
 
         It 'names a loader block with Windows line endings and writes no rc file' {
             & $script:build; & $script:age
-            $rc = Join-Path $script:home '.zshrc'
+            $rc = Join-Path $script:fakeHome '.zshrc'
             $crlf = (Get-ShellLoaderBlock) -replace "`r?`n", "`r`n"
             [System.IO.File]::WriteAllText($rc, "export A=1`n$crlf`n")
             $before = & $script:bytes $rc
             $script:lines = [System.Collections.Generic.List[string]]::new()
             Mock Write-Host { $script:lines.Add([string]$Object) }
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'refreshed'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
             $hits = @($script:lines | Where-Object { $_.Contains($rc) })
             $hits.Count | Should -Be 1
             $hits[0] | Should -Match 'tstyles shell-init'
@@ -459,10 +466,10 @@ Describe 'Invoke-StagedCopiesRefresh' {
 
         It 'prints nothing about a clean loader block' {
             & $script:build; & $script:age
-            [System.IO.File]::WriteAllText((Join-Path $script:home '.zshrc'), (Get-ShellLoaderBlock))
+            [System.IO.File]::WriteAllText((Join-Path $script:fakeHome '.zshrc'), (Get-ShellLoaderBlock))
             $script:lines = [System.Collections.Generic.List[string]]::new()
             Mock Write-Host { $script:lines.Add([string]$Object) }
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'refreshed'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
             $script:lines.Count | Should -Be 0
         }
 
@@ -470,10 +477,10 @@ Describe 'Invoke-StagedCopiesRefresh' {
             & $script:build; & $script:age
             Mock Set-ShellStyleState { 'failed' }
             Mock Show-ShellStagingFailure {}
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'failed'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'failed'
             Should -Invoke Show-ShellStagingFailure -Times 1 -Exactly -ParameterFilter { $Refresh -and $Status -eq 'failed' }
             (Read-StagedStamp).module.version | Should -Be '0.0.1'
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'failed'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'failed'
             Should -Invoke Set-ShellStyleState -Times 2 -Exactly
         }
 
@@ -483,7 +490,7 @@ Describe 'Invoke-StagedCopiesRefresh' {
             Mock Set-ShellStyleState { $script:TStylesShellStagingError = 'second'; 'failed' }
             $script:seen = @()
             Mock Show-ShellStagingFailure { $script:seen += $script:TStylesShellStagingError }
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'failed'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'failed'
             $script:seen | Should -Be @('disk full')
             Should -Invoke Set-ShellStyleState -Times 1 -Exactly
             (& $script:text $script:file.ps) | Should -Not -Be 'old' -Because 'the pwsh group runs after a failed shell group'
@@ -495,7 +502,7 @@ Describe 'Invoke-StagedCopiesRefresh' {
             [void][System.IO.Directory]::CreateDirectory($script:TStylesModuleRoot)
             $script:seen = @()
             Mock Show-ShellStagingFailure { $script:seen += $script:TStylesShellStagingError }
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'failed'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'failed'
             $script:seen.Count | Should -Be 1
             $script:seen[0] | Should -Match 'tstyles\.sh is missing from the module'
         }
@@ -506,10 +513,78 @@ Describe 'Invoke-StagedCopiesRefresh' {
             Mock Show-ShellStagingFailure {}
             $status = $null
             $thrown = $null
-            try { $status = Invoke-StagedCopiesRefresh -HomeDir $script:home } catch { $thrown = $_ }
+            try { $status = Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome } catch { $thrown = $_ }
             $thrown | Should -BeNullOrEmpty
             $status | Should -Be 'failed'
             Should -Invoke Show-ShellStagingFailure -Times 1 -Exactly
+        }
+
+        It 'a throw in the shell group does not hide the runtime failure or stop the pwsh group' {
+            & $script:build; & $script:age; & $script:corrupt
+            Mock Sync-ShellRuntime { $script:TStylesShellStagingError = 'disk full'; 'failed' }
+            Mock Set-ShellStyleState { throw 'boom' }
+            $script:seen = @()
+            Mock Show-ShellStagingFailure { $script:seen += $script:TStylesShellStagingError }
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'failed'
+            $script:seen | Should -Be @('disk full')
+            (& $script:text $script:file.ps) | Should -Not -Be 'old' -Because 'step 3 runs after a throw in step 2'
+            (Read-StagedStamp).module.version | Should -Be '0.0.1'
+        }
+
+        It 'a throw while checking rc files does not fail the refresh' {
+            & $script:build; & $script:age; & $script:corrupt
+            Mock Get-ShellRcRemovalCandidate { throw 'rc boom' }
+            Mock Show-ShellStagingFailure {}
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
+            Should -Invoke Show-ShellStagingFailure -Times 0 -Exactly
+            (Read-StagedStamp).module.version | Should -Be ([string](Get-RunningModuleIdentity).Version)
+            $script:TStylesStagedRefreshFailed | Should -BeFalse
+        }
+
+        It 'finds a Windows line ending block through a bound -ZDotDir' {
+            & $script:build; & $script:age
+            $zdot = Join-Path $TestDrive 'zdot'
+            [void][System.IO.Directory]::CreateDirectory($zdot)
+            $rc = Join-Path $zdot '.zshrc'
+            [System.IO.File]::WriteAllText($rc, ((Get-ShellLoaderBlock) -replace "`r?`n", "`r`n"))
+            $script:lines = [System.Collections.Generic.List[string]]::new()
+            Mock Write-Host { $script:lines.Add([string]$Object) }
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome -ZDotDir $zdot | Should -Be 'refreshed'
+            @($script:lines | Where-Object { $_.Contains($rc) }).Count | Should -Be 1
+        }
+
+        It 'prints the refresh notice with the release wording, and the apply wording without -Refresh' {
+            $script:lines = [System.Collections.Generic.List[string]]::new()
+            Mock Write-Host { $script:lines.Add([string]$Object) }
+            $script:TStylesShellStagingError = 'disk full'
+            Show-ShellStagingFailure -Status failed -Refresh
+            $refreshText = $script:lines -join "`n"
+            $script:lines.Clear()
+            Show-ShellStagingFailure -Status failed
+            $applyText = $script:lines -join "`n"
+            $refreshText | Should -Match 'release before this one'
+            $refreshText | Should -Not -Match 'PREVIOUS style'
+            $applyText | Should -Match 'PREVIOUS style'
+            $applyText | Should -Not -Match 'release before this one'
+        }
+
+        It 'names current-style.ps1 in the notice when that copy could not be replaced' {
+            & $script:build; & $script:age
+            Mock Set-CurrentStylePrompt { [pscustomobject]@{ Status = 'failed'; Reason = 'could not be replaced: denied' } }
+            $script:lines = [System.Collections.Generic.List[string]]::new()
+            Mock Write-Host { $script:lines.Add([string]$Object) }
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'failed'
+            ($script:lines -join "`n") | Should -Match 'current-style\.ps1 could not be replaced: denied'
+        }
+
+        It 'stamps the module when only current-style.ps1 exists and nothing else writes the stamp' {
+            & $script:build
+            foreach ($k in 'runtime', 'shim', 'osc', 'prompt', 'stamp') { Remove-Item -LiteralPath $script:file[$k] -Force }
+            Set-CurrentStyleRecord -StyleName eva -Kind 'WindowsTerminal'
+            [System.IO.File]::WriteAllText($script:file.ps, 'mine')
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
+            (& $script:text $script:file.ps) | Should -Be 'mine'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'current'
         }
 
         It 'a failed refresh survives a successful apply step in the same session, and the next one clears it' {
@@ -517,7 +592,7 @@ Describe 'Invoke-StagedCopiesRefresh' {
             $script:failSync = $true
             Mock Sync-ShellRuntime { if ($script:failSync) { $script:TStylesShellStagingError = 'disk full'; 'failed' } else { 'ok' } }
             Mock Show-ShellStagingFailure {}
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'failed'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'failed'
             $script:TStylesStagedRefreshFailed | Should -BeTrue
             (Read-StagedStamp).module.version | Should -Be '0.0.1'
 
@@ -528,7 +603,7 @@ Describe 'Invoke-StagedCopiesRefresh' {
             $stamp.module.version | Should -Be '0.0.1' -Because 'the apply must not hide the failed refresh'
 
             $script:failSync = $false
-            Invoke-StagedCopiesRefresh -HomeDir $script:home | Should -Be 'refreshed'
+            Invoke-StagedCopiesRefresh -HomeDir $script:fakeHome | Should -Be 'refreshed'
             $script:TStylesStagedRefreshFailed | Should -BeFalse
             (Read-StagedStamp).module.version | Should -Be ([string](Get-RunningModuleIdentity).Version)
         }
@@ -546,6 +621,50 @@ Describe 'Invoke-TerminalStyle runs the refresh' {
             Invoke-TerminalStyle list
             Should -Invoke Invoke-StagedCopiesRefresh -Times 1 -Exactly
             Should -Invoke Show-StyleList -Times 1 -Exactly
+        }
+
+        It 'prints what the refresh said once, and never its status string' {
+            Mock Invoke-StagedCopiesRefresh { Write-Host 'refresh line'; 'refreshed' }
+            Mock Show-StyleList {}
+            $out = @(Invoke-TerminalStyle list 6>&1 | ForEach-Object { "$_" })
+            $out | Should -Be @('refresh line')
+        }
+
+        It 'prints nothing when the refresh is skipped for <Name>' -ForEach @(
+            @{ Name = 'update'; Call = { Invoke-TerminalStyle update } }
+            @{ Name = 'a silent refresh'; Call = { Invoke-TerminalStyle list } }
+        ) {
+            Mock Invoke-TerminalStylesUpdate {}
+            Mock Show-StyleList {}
+            @(& $Call 6>&1) | Should -BeNullOrEmpty
+        }
+
+        It 'prints it before and again after tune' {
+            Mock Invoke-StagedCopiesRefresh { Write-Host 'refresh line'; 'refreshed' }
+            Mock Invoke-TerminalStyleTune { Write-Host 'tuner screen' }
+            $out = @(Invoke-TerminalStyle tune eva 6>&1 | ForEach-Object { "$_" })
+            $out | Should -Be @('refresh line', 'tuner screen', 'refresh line')
+        }
+
+        It 'prints it before and again after create' {
+            Mock Invoke-StagedCopiesRefresh { Write-Host 'refresh line'; 'refreshed' }
+            Mock Invoke-TerminalStyleCreate { Write-Host 'creator screen' }
+            $out = @(Invoke-TerminalStyle create 6>&1 | ForEach-Object { "$_" })
+            $out | Should -Be @('refresh line', 'creator screen', 'refresh line')
+        }
+
+        It 'replays it inside the picker''s $showPendingUpdate, which both picker exits run after the clear' {
+            # Structural, because the picker needs a real console: no cheap way
+            # to drive it to its exits from a test.
+            $ast = (Get-Command Invoke-TerminalStyle).ScriptBlock.Ast
+            $assign = @($ast.FindAll({ param($n)
+                $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                $n.Left.Extent.Text -eq '$showPendingUpdate' }, $true))
+            $assign.Count | Should -Be 1
+            $replays = @($assign[0].FindAll({ param($n)
+                $n -is [System.Management.Automation.Language.CommandAst] -and
+                $n.GetCommandName() -eq 'Write-HostRecord' -and $n.Extent.Text -match '\$refreshRecord' }, $true))
+            $replays.Count | Should -Be 1
         }
 
         It 'not before update' {

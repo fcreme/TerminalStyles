@@ -1000,6 +1000,7 @@ Describe 'the trash can be read back, and a style put back' {
             $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
             $script:TStylesDataRoot   = $script:root
             $script:TStylesModuleRoot = $script:root
+            Mock Invoke-StagedCopiesRefresh { 'skipped' }  # the module root is no checkout here; the real refresh would read the real rc files
             script:New-Style $script:root 'eva'  | Out-Null
             script:New-Style $script:root 'mine' -Tuned | Out-Null
             [System.IO.File]::WriteAllText((Join-Path $script:root '.installed-files'), "styles/eva`n")

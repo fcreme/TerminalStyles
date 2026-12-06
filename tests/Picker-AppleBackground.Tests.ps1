@@ -156,7 +156,9 @@ Describe 'both apply paths deliver the background' {
             $clears.Count | Should -BeGreaterThan 0 -Because 'control: the commit clears the screen after the publish'
             # Every replay, not just this one: per-tab WezTerm keeps its module
             # publish's notice the same way (Get-WezTermPickerCommit).
-            $replay = @(& $cmd 'Write-HostRecord')
+            # Not the staged-copies refresh's own record: it is printed at once at
+            # the top and replayed on purpose where a screen clear would erase it.
+            $replay = @(& $cmd 'Write-HostRecord' | Where-Object { $_.Extent.Text -notmatch '\$refreshRecord' })
             @($replay | Where-Object { $_.Extent.Text -match '\$backgroundNotes' }).Count | Should -Be 1
             foreach ($r in $replay) {
                 $r.Extent.StartOffset | Should -BeGreaterThan $clears[0].Extent.StartOffset `

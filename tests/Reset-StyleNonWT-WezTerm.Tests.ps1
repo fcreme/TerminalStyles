@@ -42,6 +42,7 @@ Describe 'tstyles reset in WezTerm takes the style out of the generated module' 
             New-Item -ItemType Directory -Path $script:root -Force | Out-Null
             $script:TStylesDataRoot   = $script:root
             $script:TStylesModuleRoot = $script:root
+            Mock Invoke-StagedCopiesRefresh { 'skipped' }  # the module root is no checkout here; the real refresh would read the real rc files
             $script:TStylesCurrent    = Join-Path $script:root 'current-style.ps1'
             $script:wezPath = Join-Path $script:root 'terminalstyles.lua'
 
