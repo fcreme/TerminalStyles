@@ -195,6 +195,44 @@ function Get-StagedGroupInput {
     $result
 }
 
+function Restore-ShellStyleStateFromRecord {
+    # Spec section 3. `tstyles shell-remove` deletes current-style.osc and
+    # current-prompt.sh (Clear-ShellStyleState) but leaves the record of the
+    # applied style, so shell-init re-registered the loader over nothing. Stage
+    # the recorded style again. Returns the style name, or $null when there was
+    # nothing to do or it failed (a failure prints Show-ShellStagingFailure).
+    #
+    # The RECORD decides, not the stamp: reset and deleting the active style
+    # clear the record and leave the stamp, and neither may bring a style back.
+    # Nothing is done when current-style.osc exists (the copies are there), when
+    # there is no record, or when the style no longer resolves or parses.
+    #
+    # Kept prompt: the stamp's shell group when it names the recorded style;
+    # otherwise whether current-style.ps1 exists, which every apply that keeps
+    # the prompt removes. Runtime is skipped: shell-init has just synced it.
+    $record = Get-CurrentStyleRecord
+    if (-not $record) { return $null }
+    if (Test-Path -LiteralPath (Get-ShellOscPath)) { return $null }
+    $name = [string]$record.name
+    $dir = Get-StyleDir -StyleName $name
+    if (-not $dir) { return $null }
+    if (Get-StyleUnreadableFile -StyleDir $dir) { return $null }
+
+    $group = Get-StagedGroupInput -Stamp (Read-StagedStamp) -Name 'shell'
+    $keep = if ($group.Present -and $group.Style -ceq $name) {
+        $group.KeepPrompt
+    } else {
+        -not (Test-Path -LiteralPath $script:TStylesCurrent)
+    }
+    $scheme = Read-StyleJson -StyleDir $dir -FileName 'scheme.json'
+    $status = Set-ShellStyleState -StyleName $name -StyleDir $dir -Scheme $scheme -KeepPrompt:$keep -SkipRuntime
+    if ($status -ne 'ok') {
+        Show-ShellStagingFailure -Status $status -Restore
+        return $null
+    }
+    return $name
+}
+
 function Invoke-StagedCopiesRefresh {
     <#
     .SYNOPSIS

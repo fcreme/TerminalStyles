@@ -696,3 +696,144 @@ Describe 'Invoke-TerminalStyle runs the refresh' {
         }
     }
 }
+
+Describe 'shell-init restores the recorded style' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:savedDataRoot = $script:TStylesDataRoot
+            $script:savedCurrent  = $script:TStylesCurrent
+            $script:savedError    = $script:TStylesShellStagingError
+            $script:TStylesDataRoot = Join-Path $TestDrive 'data'
+            [void][System.IO.Directory]::CreateDirectory($script:TStylesDataRoot)
+            $script:TStylesCurrent  = Join-Path $script:TStylesDataRoot 'current-style.ps1'
+            $script:fakeHome = Join-Path $TestDrive 'home'
+            [void][System.IO.Directory]::CreateDirectory($script:fakeHome)
+            [System.IO.File]::WriteAllText((Join-Path $script:fakeHome '.zshrc'), "# mine`n")
+            $script:repo = Split-Path (Split-Path (Get-Module TerminalStyles).Path -Parent) -Parent
+            if (-not (Test-Path -LiteralPath (Join-Path $script:repo 'TerminalStyles.psd1'))) {
+                $script:repo = Split-Path (Get-Module TerminalStyles).Path -Parent
+            }
+            $script:file = @{
+                osc    = Join-Path $script:TStylesDataRoot 'current-style.osc'
+                prompt = Join-Path $script:TStylesDataRoot 'current-prompt.sh'
+                stamp  = Join-Path $script:TStylesDataRoot 'staged.json'
+            }
+            $script:loginKind = 'zsh'
+            Mock Get-LoginShell { [pscustomobject]@{ Kind = $script:loginKind; Name = $script:loginKind } }
+            $script:eva = Join-Path (Join-Path $script:repo 'styles') 'eva'
+            $script:apply = {
+                param([switch]$KeepPrompt)
+                $scheme = Get-Content -LiteralPath (Join-Path $script:eva 'scheme.json') -Raw | ConvertFrom-Json
+                Set-CurrentStyleRecord -StyleName eva -Kind 'WezTerm'
+                Set-ShellStyleState -StyleName eva -StyleDir $script:eva -Scheme $scheme -KeepPrompt:$KeepPrompt | Should -Be 'ok'
+                (Set-CurrentStylePrompt -StyleDir $script:eva -KeepPrompt:$KeepPrompt).Status | Should -BeIn @('installed', 'removed')
+            }
+            $script:init = {
+                param([switch]$Remove, [string]$Platform = 'MacOS')
+                $r = @{ HomeDir = $script:fakeHome; Platform = $Platform }
+                if ($Remove) { $r.Remove = $true }
+                (Invoke-TerminalStylesShellInit @r 6>&1 | Out-String)
+            }
+            $script:line = '  New zsh/bash tabs will show eva again.'
+        }
+        AfterEach {
+            $script:TStylesDataRoot = $script:savedDataRoot
+            $script:TStylesCurrent  = $script:savedCurrent
+            $script:TStylesShellStagingError = $script:savedError
+        }
+
+        It 'stages the recorded style after shell-remove' {
+            & $script:apply
+            [void](& $script:init -Remove)
+            Test-Path -LiteralPath $script:file.osc | Should -BeFalse
+            $out = & $script:init
+            Test-Path -LiteralPath $script:file.osc | Should -BeTrue
+            [System.IO.File]::ReadAllText($script:file.prompt) -replace "`r`n", "`n" |
+                Should -BeExactly ([System.IO.File]::ReadAllText((Join-Path $script:eva 'prompt.sh')) -replace "`r`n", "`n")
+            @($out -split "\r?\n" | Where-Object { $_ -ceq $script:line }).Count | Should -Be 1
+            (Read-StagedStamp).shell.style | Should -BeExactly 'eva'
+        }
+
+        It 'keeps a kept prompt kept' {
+            & $script:apply -KeepPrompt
+            [void](& $script:init -Remove)
+            $out = & $script:init
+            Test-Path -LiteralPath $script:file.osc | Should -BeTrue
+            Test-Path -LiteralPath $script:file.prompt | Should -BeFalse
+            $out | Should -BeLike "*$($script:line)*"
+        }
+
+        It 'restores nothing after a reset' {
+            & $script:apply
+            Clear-CurrentStyleRecord
+            Clear-ShellStyleState
+            Test-Path -LiteralPath $script:file.stamp | Should -BeTrue
+            $out = & $script:init
+            Test-Path -LiteralPath $script:file.osc | Should -BeFalse
+            $out | Should -Not -BeLike '*eva*'
+        }
+
+        It 'infers the prompt from current-style.ps1 when there is no stamp' {
+            & $script:apply -KeepPrompt
+            Remove-Item -LiteralPath $script:file.stamp -Force
+            Test-Path -LiteralPath $script:TStylesCurrent | Should -BeFalse
+            [void](& $script:init -Remove)
+            [void](& $script:init)
+            Test-Path -LiteralPath $script:file.osc | Should -BeTrue
+            Test-Path -LiteralPath $script:file.prompt | Should -BeFalse
+        }
+
+        It 'stages the prompt when there is no stamp and current-style.ps1 holds one' {
+            & $script:apply
+            Remove-Item -LiteralPath $script:file.stamp -Force
+            Test-Path -LiteralPath $script:TStylesCurrent | Should -BeTrue
+            [void](& $script:init -Remove)
+            [void](& $script:init)
+            Test-Path -LiteralPath $script:file.prompt | Should -BeTrue
+        }
+
+        It 'says nothing extra when the copies are already there' {
+            & $script:apply
+            [void](& $script:init -Remove)
+            (& $script:init) | Should -BeLike "*$($script:line)*"
+            (& $script:init) | Should -Not -BeLike '*again.*'
+        }
+
+        It 'restores nothing on Windows and prints no such line' {
+            & $script:apply
+            [void](& $script:init -Remove)
+            $out = & $script:init -Platform 'Windows'
+            $out | Should -BeLike '*On Windows this does not produce a styled zsh/bash tab.*' -Because 'the Windows branch ran'
+            Test-Path -LiteralPath $script:file.osc | Should -BeFalse
+            $out | Should -Not -BeLike '*again.*'
+        }
+
+        It 'does not claim the style on a path where no loader was registered for the login shell' {
+            & $script:apply
+            [void](& $script:init -Remove)
+            $script:loginKind = 'sh'
+            $out = & $script:init
+            $out | Should -BeLike '*Nothing was written to a file sh reads*' -Because 'the no-loader branch ran'
+            $out | Should -Not -BeLike '*again.*'
+        }
+
+        It 'a failed restore says nothing is staged, not that the previous style is kept' {
+            & $script:apply
+            [void](& $script:init -Remove)
+            Mock Set-ShellStyleState { $script:TStylesShellStagingError = 'disk full'; 'failed' }
+            $out = & $script:init
+            Should -Invoke Set-ShellStyleState -Times 1 -Exactly
+            $out | Should -BeLike '*Could not stage the shell files*disk full*'
+            $out | Should -BeLike '*New zsh/bash tabs will not show the style until that is fixed.*'
+            $out | Should -Not -BeLike '*PREVIOUS*'
+            $out | Should -Not -BeLike '*again.*'
+        }
+
+        It 'Show-ShellStagingFailure -Restore names the restore consequence' {
+            $script:TStylesShellStagingError = 'boom'
+            $out = Show-ShellStagingFailure -Status 'failed' -Restore 6>&1 | Out-String
+            $out | Should -BeLike '*New zsh/bash tabs will not show the style until that is fixed.*'
+            $out | Should -Not -BeLike '*PREVIOUS*'
+        }
+    }
+}

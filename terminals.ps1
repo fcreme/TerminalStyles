@@ -793,7 +793,7 @@ function Set-ShellStyleState {
     # always reported its own failure precisely; this is the half that decides
     # every tab after it.
     #
-    # Both call sites must CONSUME the status -- a bare statement would emit it
+    # Every call site must CONSUME the status -- a bare statement would emit it
     # into `tstyles`' own output. tests/Picker-ShellStateStaging.Tests.ps1 walks
     # the AST for that.
     param(
@@ -978,9 +978,14 @@ function Show-ShellStagingFailure {
     # (Invoke-StagedCopiesRefresh): nothing was being applied, so the copies keep
     # the release before this one, not a previous style, and PowerShell's
     # current-style.ps1 is among them.
+    #
+    # -Restore is the notice for shell-init's restore of the recorded style
+    # (Restore-ShellStyleStateFromRecord): shell-remove had deleted the copies, so
+    # nothing is staged and "keep the PREVIOUS style" would be false.
     param(
         [Parameter(Mandatory)][AllowEmptyString()][string]$Status,
-        [switch]$Refresh
+        [switch]$Refresh,
+        [switch]$Restore
     )
     if ($Status -eq 'ok') { return }
     Write-Host ""
@@ -988,6 +993,8 @@ function Show-ShellStagingFailure {
                 $script:TStylesDataRoot, $script:TStylesShellStagingError) -ForegroundColor Yellow
     if ($Refresh) {
         Write-Host "  New tabs keep the copies from the release before this one until that is fixed." -ForegroundColor Yellow
+    } elseif ($Restore) {
+        Write-Host "  New zsh/bash tabs will not show the style until that is fixed." -ForegroundColor Yellow
     } else {
         Write-Host "  New zsh/bash tabs will keep the PREVIOUS style until that is fixed." -ForegroundColor Yellow
     }
@@ -2054,6 +2061,21 @@ function Invoke-TerminalStylesShellInit {
         return
     }
 
+    # `tstyles shell-remove` deletes current-style.osc and current-prompt.sh but
+    # leaves the record of the applied style, so without this a new tab came up
+    # unstyled while `tstyles current` still named one. Not on Windows: the
+    # loader paints nothing there (said above), so staging would promise a tab.
+    $restored = $null
+    if ($Platform -ne 'Windows') { $restored = Restore-ShellStyleStateFromRecord }
+    # The claim is made only where the closing output says a loader is
+    # registered: an 'unchanged' block counts, a file nothing was written to
+    # does not.
+    $sayRestored = {
+        if ($restored) {
+            Write-Host ("  New zsh/bash tabs will show {0} again." -f $restored) -ForegroundColor Gray
+        }
+    }
+
     # Register in every rc file the user actually has. Registering only the
     # login shell's would miss the common case of someone who uses zsh
     # interactively but keeps a bash rc for scripts -- and costs nothing.
@@ -2209,6 +2231,7 @@ function Invoke-TerminalStylesShellInit {
             $hint = (@($zshW) + @($rcW) + @($loginW) + @($written) | Select-Object -First 1).Path
             Write-Host ("  Your login shell is {0}, which is not zsh or bash. The loader takes effect" -f $login.Name) -ForegroundColor DarkGray
             Write-Host ("  in a {0} you start; in one already open, run:  source {1}" -f ($reach -join ' or '), (& $shorten $hint)) -ForegroundColor DarkGray
+            & $sayRestored
         }
         if ($login.Name -like 'pwsh*') {
             Write-Host "  pwsh itself is styled through your `$PROFILE: run  tstyles register" -ForegroundColor DarkGray
@@ -2236,6 +2259,7 @@ function Invoke-TerminalStylesShellInit {
         # byte-identical to what it has always been.
         $sourceVerb = if ($loginShell -eq 'sh') { '.' } else { 'source' }
         Write-Host ("  Open a new tab, or run:  {0} {1}" -f $sourceVerb, (& $shorten $hintPath)) -ForegroundColor DarkGray
+        & $sayRestored
         if ($Platform -eq 'Windows') {
             Write-Host "  The tab will look the same either way -- see the note above." -ForegroundColor DarkGray
         }
