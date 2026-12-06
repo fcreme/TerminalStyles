@@ -760,6 +760,10 @@ $importLine
 Invoke-TerminalStyle @args
 "@
         [System.IO.File]::WriteAllText((Get-ShellCliPath), $cli, [System.Text.UTF8Encoding]::new($false))
+        # Record which release these two files came from, only now that both are
+        # down: a failed copy returns above and leaves the old stamp, so the next
+        # check still sees them as stale.
+        Update-StagedStamp -Group module
         return 'ok'
     } catch {
         $script:TStylesShellStagingError = $_.Exception.Message
@@ -818,6 +822,9 @@ function Set-ShellStyleState {
         # the new style's. shell-init is the command that promises the runtime,
         # and it reports this failure with the path and the reason.
         [void](Sync-ShellRuntime)
+        # After the copies, so a throw above leaves the previous `shell` member
+        # naming what the files still hold.
+        Update-StagedStamp -Group shell -StyleName $StyleName -KeepPrompt:$KeepPrompt
         return 'ok'
     } catch {
         $script:TStylesShellStagingError = $_.Exception.Message

@@ -23,7 +23,10 @@ Describe 'Set-CurrentStylePrompt' {
     InModuleScope TerminalStyles {
         BeforeEach {
             $script:savedCurrent   = $script:TStylesCurrent
+            $script:savedDataRoot  = $script:TStylesDataRoot
             $script:TStylesCurrent = Join-Path $TestDrive 'current-style.ps1'
+            # Set-CurrentStylePrompt writes staged.json into the data root.
+            $script:TStylesDataRoot = $TestDrive
 
             $script:withPrompt = Join-Path $TestDrive 'withprompt'
             $script:noPrompt   = Join-Path $TestDrive 'noprompt'
@@ -45,6 +48,7 @@ Describe 'Set-CurrentStylePrompt' {
         AfterEach {
             [System.IO.File]::Delete($script:TStylesCurrent)
             $script:TStylesCurrent = $script:savedCurrent
+            $script:TStylesDataRoot = $script:savedDataRoot
         }
 
         It 'installs the style''s prompt byte for byte' {
