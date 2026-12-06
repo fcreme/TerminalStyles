@@ -15,6 +15,10 @@ tstyles update
 After an update in a PowerShell session, open a new tab (or run `Import-Module TerminalStyles -Force -DisableNameChecking`) for the new version to take effect.
 From zsh or bash there is nothing to reload: each `tstyles` command runs in a fresh PowerShell, so the next one already uses the new version.
 
+zsh and bash also run copies of the runtime and your style's prompt that `tstyles` keeps in its data folder. After an update by any route (`tstyles update`, `brew upgrade`, `scoop update`, `Update-PSResource`), the next `tstyles` command brings them up to the new release, and new zsh/bash tabs use them from then on. A tab you already had open picks up the change after its next `tstyles` command. This only rewrites copies you already have: it does not turn on the zsh/bash loader or bring back a prompt you chose to keep. If a copy cannot be written, `tstyles` says so and tries again at the next command.
+
+If your zsh or bash `tstyles` command came from a release older than 0.8.21, it is pinned to an old module folder and cannot do this. Run any `tstyles` command once in PowerShell and it recovers.
+
 ### How the update check works
 
 `tstyles` issues at most one unauthenticated HTTP GET per 24 hours per
