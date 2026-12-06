@@ -349,7 +349,7 @@ function Get-StyleDeletePlan {
 
     $plan = [pscustomobject]@{
         Ok = $false; Reason = $null; Name = $Name; Dir = $null; Origin = $null
-        IsLink = $false; RevealDir = $null; WasActive = $false
+        IsLink = $false; RevealDir = $null; WasActive = $false; SchemeName = $null
         PerTab = $false; WasDefault = $false
         Children = @(); KeptCache = $null; KeptProfile = $null
         TrashPath = $null; Consequence = $null; SweepTargets = @()
@@ -393,6 +393,12 @@ function Get-StyleDeletePlan {
     # afterwards, and in opposite directions depending on whether the name
     # survives.
     try { $plan.WasActive = ((Get-CurrentStyleName) -eq $Name) } catch { }
+
+    # The colorScheme this style's theme.json sets, read now for the same reason:
+    # after the move there is no folder to read it from. It is the reset's proof
+    # for a profile an older release styled, and only where a record can't say
+    # otherwise (Test-ThemeSchemeIsProof).
+    if (Test-ThemeSchemeIsProof) { $plan.SchemeName = Get-ThemeSchemeName -StyleDir $dir }
 
     # WezTerm per-tab mode splits "active" in two. WasActive (above) is what
     # THIS tab wears, and is reconciled by the reset / re-apply as always. What
@@ -1026,14 +1032,15 @@ function Invoke-TerminalStyleDelete {
 
     # Reconciliation LAST, and only once the move is verified, so a failed move
     # never repaints the terminal. The cost of that order is that the style is
-    # no longer where the reset looks for it: -KnownStyleName carries the
-    # ownership the plan proved while it was still there, or the reset refuses
-    # the one profile it is certain about and the RESET line above is a lie.
+    # no longer where the reset looks for it: -KnownStyleName and
+    # -KnownSchemeName carry the ownership the plan proved while it was still
+    # there, or the reset refuses the one profile it is certain about and the
+    # RESET line above is a lie.
     if ($plan.WasActive) {
         if ($plan.RevealDir) {
             Apply-StyleDirect -StyleName $plan.Name -Target $Target
         } else {
-            Reset-StyleDirect -Target $Target -KnownStyleName $plan.Name
+            Reset-StyleDirect -Target $Target -KnownStyleName $plan.Name -KnownSchemeName $plan.SchemeName
         }
     } elseif ($plan.WasDefault) {
         # Only the default new tabs open in. Not Reset-StyleDirect: this tab

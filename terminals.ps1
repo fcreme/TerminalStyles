@@ -477,6 +477,10 @@ function Set-CurrentStyleRecord {
             name      = $StyleName
             terminal  = $Kind
             appliedAt = (Get-Date).ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+            # Says this release wrote the record: every colorScheme it put in
+            # settings.json is a style folder's name. Test-ThemeSchemeIsProof
+            # reads it; a record without it is an older release's.
+            schemeByFolder = $true
         }
         $json = $record | ConvertTo-Json -Depth 5
         [System.IO.File]::WriteAllText((Get-CurrentStyleRecordPath), $json, [System.Text.UTF8Encoding]::new($false))
@@ -497,6 +501,19 @@ function Get-CurrentStyleRecord {
     } catch {
         return $null
     }
+}
+
+function Test-ThemeSchemeIsProof {
+    # Could the last apply have written a colorScheme that is not a style
+    # folder's name? $false when there is a record and it says schemeByFolder:
+    # since batch 3 a style whose theme.json says `Campbell` writes nothing to
+    # settings.json and is still recorded, so trusting that theme.json would
+    # strip a profile the user set up by hand with Campbell. $true for a record
+    # an older release wrote, or none, where the theme's own colorScheme is what
+    # the apply put there.
+    $record = Get-CurrentStyleRecord
+    if (-not $record) { return $true }
+    return -not ($record.PSObject.Properties.Match('schemeByFolder').Count -and $record.schemeByFolder -eq $true)
 }
 
 function Clear-CurrentStyleRecord {

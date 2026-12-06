@@ -1746,9 +1746,14 @@ function Test-TerminalStylesSchemeName {
     # the merge writes a key -- so there is no way to be styled by this tool and
     # not carry it.
     #
-    # -KnownStyleName is one name the CALLER has already proved is ours, for the
-    # window where `tstyles delete` has moved the style out of styles/ and
-    # Get-AvailableStyles can no longer see it.
+    # -KnownName is the names a CALLER vouches for beyond the installed folders.
+    # Reset passes what the record and `tstyles delete` can prove, because a
+    # profile an older release styled can carry a colorScheme that is no folder's
+    # name, and `tstyles delete` has moved its style out of styles/ before the
+    # reset it promised runs. The apply side passes nothing: Select-StyleThemeFields
+    # writes a colorScheme only when this answers yes for it as a folder's name,
+    # and widening that would let a recorded name through to a profile nothing
+    # styled.
     #
     # The creator's live preview is the one scheme this tool writes that is not
     # an installed style: it is applied for real, under its own name, while the
@@ -1756,12 +1761,58 @@ function Test-TerminalStylesSchemeName {
     # profile. It is ours, and reset is the way to clear it.
     param(
         [AllowNull()][AllowEmptyString()][string]$Name,
-        [AllowNull()][AllowEmptyString()][string]$KnownStyleName
+        [AllowNull()][AllowEmptyString()][string[]]$KnownName
     )
     if ([string]::IsNullOrEmpty($Name)) { return $false }
-    if ($KnownStyleName -and $Name -eq $KnownStyleName) { return $true }
+    foreach ($known in @($KnownName)) {
+        if (-not [string]::IsNullOrEmpty($known) -and $Name -eq $known) { return $true }
+    }
     if ($Name -eq $script:CreatorPreviewName) { return $true }
     return (@(Get-AvailableStyles | Where-Object { $_.Name -eq $Name }).Count -gt 0)
+}
+
+function Get-ThemeSchemeName {
+    # The colorScheme a style folder's theme.json sets, or $null when the file
+    # is absent, does not parse, or holds no non-empty string there. Never
+    # throws: callers ask it while deciding what to refuse, and a broken file
+    # is one more reason to know nothing, not a reason to fail.
+    param([Parameter(Mandatory)][string]$StyleDir)
+    try {
+        $theme = Read-StyleJson -StyleDir $StyleDir -FileName 'theme.json'
+    } catch { return $null }
+    if ($null -eq $theme -or -not $theme.PSObject.Properties.Match('colorScheme').Count) { return $null }
+    $scheme = $theme.colorScheme
+    if ($scheme -is [string] -and $scheme) { return $scheme }
+    return $null
+}
+
+function Get-RecordedStyleSchemeName {
+    # The colorScheme names the record can vouch for: the recorded style's name
+    # (an older release wrote it as the scheme, and an update may since have
+    # removed the style) and, when Test-ThemeSchemeIsProof, the colorScheme its
+    # theme.json sets. Unique, non-empty, possibly an empty array.
+    $record = Get-CurrentStyleRecord
+    if (-not $record) { return @() }
+    $names = [System.Collections.Generic.List[string]]::new()
+    $names.Add([string]$record.name)
+    if (Test-ThemeSchemeIsProof) {
+        $dir = Get-StyleDir -StyleName ([string]$record.name)
+        if ($dir) {
+            $scheme = Get-ThemeSchemeName -StyleDir $dir
+            if ($scheme) { $names.Add($scheme) }
+        }
+    }
+    return @($names | Where-Object { $_ } | Select-Object -Unique)
+}
+
+function Find-StyleBySchemeName {
+    # The first installed style whose theme.json sets this colorScheme, or $null.
+    # Used only to say which style a refused profile belongs to.
+    param([Parameter(Mandatory)][string]$SchemeName)
+    foreach ($style in @(Get-AvailableStyles)) {
+        if ((Get-ThemeSchemeName -StyleDir $style.FullName) -eq $SchemeName) { return $style.Name }
+    }
+    return $null
 }
 
 function Reset-StyleDirect {
@@ -1777,11 +1828,12 @@ function Reset-StyleDirect {
     # back out of the one settings.json written there, the editor's own, and,
     # in WezTerm, rewriting its generated module to one that applies nothing.
     #
-    # -KnownStyleName is one name the CALLER has already proved is ours, for the
-    # ownership marker below. `tstyles delete` is the only user: it proves
-    # ownership while the style is still on disk, and the reset it promised runs
-    # after the move.
-    param([string]$Target, [string]$KnownStyleName)
+    # -KnownStyleName and -KnownSchemeName are names the CALLER has already
+    # proved are ours, for the ownership marker below. `tstyles delete` is the
+    # only user: it proves them while the style is still on disk, and the reset
+    # it promised runs after the move. On top of them the record vouches for its
+    # own style (Get-RecordedStyleSchemeName).
+    param([string]$Target, [string]$KnownStyleName, [string]$KnownSchemeName)
 
     Show-UpdateNoticeIfAvailable
 
@@ -1851,8 +1903,12 @@ function Reset-StyleDirect {
     #
     # colorScheme naming one of our styles is the marker, because an apply writes
     # nothing to a profile without it (Select-StyleThemeFields): there is no way
-    # to be styled by this tool and not carry it. A profile without it is one we never touched, and the honest
-    # answer is to change nothing rather than guess. This runs BEFORE the backup
+    # to be styled by this tool and not carry it. "Naming one of our styles" is
+    # a folder's name, the creator's preview, or a name the record or the caller
+    # vouches for (the known names below): a release before this one wrote the
+    # theme's own colorScheme, which need not be its folder's name. A profile
+    # without it is one we never touched, and the honest answer is to change
+    # nothing rather than guess. This runs BEFORE the backup
     # on purpose -- see Save-SettingsBackup below, whose rolling .bak is the
     # user's only undo and must not be spent on a call that writes nothing.
     #
@@ -1865,11 +1921,23 @@ function Reset-StyleDirect {
     # not a style this tool wrote" four lines under "Deleted <name>." Resetting
     # BEFORE the move would leave the terminal unstyled if the move then
     # throws, so the caller carries its proof across instead.
-    $styledByUs = Test-TerminalStylesSchemeName -Name $schemeName -KnownStyleName $KnownStyleName
+    $knownNames = @(@($KnownStyleName, $KnownSchemeName) + @(Get-RecordedStyleSchemeName) |
+        Where-Object { $_ })
+    $styledByUs = Test-TerminalStylesSchemeName -Name $schemeName -KnownName $knownNames
     if (-not $styledByUs) {
-        Write-Host ("  '{0}' carries no TerminalStyles style -- nothing was changed." -f $Target) -ForegroundColor Yellow
+        $shownTarget = ConvertTo-VisibleText -Text $Target -SingleLine
+        $shownScheme = ConvertTo-VisibleText -Text ([string]$schemeName) -SingleLine
+        $owner = if ($schemeName) { Find-StyleBySchemeName -SchemeName $schemeName } else { $null }
+        if ($owner) {
+            $shownOwner = ConvertTo-VisibleText -Text $owner -SingleLine
+            Write-Host ("  Nothing was changed: '{0}' has colorScheme '{1}', which is not the name of a style folder." -f $shownTarget, $shownScheme) -ForegroundColor Yellow
+            Write-Host ("  The style '{0}' sets that colorScheme. Reset knows a style by its folder name, so set" -f $shownOwner) -ForegroundColor DarkGray
+            Write-Host ("  colorScheme in its theme.json, and name in its scheme.json, to '{0}'; apply it; then reset." -f $shownOwner) -ForegroundColor DarkGray
+            return
+        }
+        Write-Host ("  '{0}' carries no TerminalStyles style -- nothing was changed." -f $shownTarget) -ForegroundColor Yellow
         if ($schemeName) {
-            Write-Host ("  Its colorScheme is '{0}', which is not a style this tool wrote." -f $schemeName) -ForegroundColor DarkGray
+            Write-Host ("  Its colorScheme is '{0}', which is not a style this tool wrote." -f $shownScheme) -ForegroundColor DarkGray
         }
         Write-Host "  Reset only removes what an apply put there; your own profile settings are left alone." -ForegroundColor DarkGray
         return
@@ -1991,7 +2059,7 @@ function Reset-StyleDirect {
         $defaultsEntry = (Resolve-WTProfileTarget -Settings $settings -TargetName 'defaults').Entry
         if ($defaultsEntry -and $defaultsEntry.PSObject.Properties.Match('colorScheme').Count) {
             $candidate = [string]$defaultsEntry.colorScheme
-            if (Test-TerminalStylesSchemeName -Name $candidate -KnownStyleName $KnownStyleName) {
+            if (Test-TerminalStylesSchemeName -Name $candidate -KnownName $knownNames) {
                 $inheritedScheme = $candidate
             }
         }

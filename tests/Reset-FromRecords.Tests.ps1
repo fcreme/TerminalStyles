@@ -1,0 +1,134 @@
+# Pester 5 tests: what `tstyles reset` believes about a profile, and where it
+# learns it. Reset strips a profile only when its colorScheme proves this tool
+# styled it; these Describes pin the records that may vouch for a name.
+# Run: Invoke-Pester -Path tests
+#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
+
+BeforeDiscovery {
+    $repoRoot = Split-Path $PSScriptRoot -Parent
+    Import-Module (Join-Path $repoRoot 'TerminalStyles.psd1') -Force -DisableNameChecking *> $null
+}
+BeforeAll {
+    $repoRoot = Split-Path $PSScriptRoot -Parent
+    Import-Module (Join-Path $repoRoot 'TerminalStyles.psd1') -Force -DisableNameChecking *> $null
+}
+
+Describe 'reset answers from the tool''s own records' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            # BOTH halves of the sandbox: the data root and the current-style
+            # file are computed at different times, so moving one moves nothing
+            # of the other.
+            $script:savedData    = $script:TStylesDataRoot
+            $script:savedModule  = $script:TStylesModuleRoot
+            $script:savedCurrent = $script:TStylesCurrent
+
+            $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            $script:TStylesDataRoot   = $script:root
+            $script:TStylesModuleRoot = Join-Path $script:root 'module'
+            New-Item -ItemType Directory -Path $script:TStylesModuleRoot -Force | Out-Null
+            $script:TStylesCurrent    = Join-Path $script:root 'current-style.ps1'
+            $script:fakeSettings      = Join-Path $script:root 'settings.json'
+            $script:written           = $null
+            $script:out               = [System.Collections.ArrayList]::new()
+            Mock Find-WTSettingsPath          { $script:fakeSettings }
+            Mock Get-TerminalKind             { 'WindowsTerminal' }
+            Mock Show-UpdateNoticeIfAvailable {}
+            Mock Get-CurrentWTProfileName     { 'PowerShell' }
+            Mock Write-SettingsFile           { param($Path, $Settings) $script:written = $Settings }
+            Mock Write-Host                   { [void]$script:out.Add("$Object") }
+            Mock Confirm-Action               { $false }
+            Mock Test-WezTermPerTab           { $false }
+            function script:New-RecordStyle([string]$Name, [string]$ColorScheme = $Name) {
+                $d = Join-Path (Join-Path $script:root 'styles') $Name
+                New-Item -ItemType Directory -Path $d -Force | Out-Null
+                [System.IO.File]::WriteAllText((Join-Path $d 'scheme.json'), '{"name":"' + $ColorScheme + '"}')
+                [System.IO.File]::WriteAllText((Join-Path $d 'theme.json'), '{"colorScheme":"' + $ColorScheme + '"}')
+                [System.IO.File]::WriteAllText((Join-Path $d 'profile.ps1'), "# $Name prompt")
+                $d
+            }
+            function script:Write-Settings([object[]]$Profiles, $Defaults, [string[]]$Schemes) {
+                $p = [ordered]@{}
+                if ($null -ne $Defaults) { $p.defaults = $Defaults }
+                $p.list = @($Profiles)
+                $obj = [pscustomobject]@{
+                    schemes  = @($Schemes | ForEach-Object { [pscustomobject]@{ name = $_ } })
+                    profiles = [pscustomobject]$p
+                }
+                [System.IO.File]::WriteAllText($script:fakeSettings,
+                    ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+            }
+            function script:Get-Out { $script:out -join "`n" }
+            function script:Set-OldRecord([string]$Name) {
+                # A record as 0.10.0 writes it: no schemeByFolder.
+                [System.IO.File]::WriteAllText((Get-CurrentStyleRecordPath),
+                    ('{"name":"' + $Name + '","terminal":"WindowsTerminal","appliedAt":"2026-01-01T00:00:00.0000000+00:00"}'),
+                    [System.Text.UTF8Encoding]::new($false))
+            }
+        }
+        AfterEach {
+            $script:TStylesDataRoot   = $script:savedData
+            $script:TStylesModuleRoot = $script:savedModule
+            $script:TStylesCurrent    = $script:savedCurrent
+        }
+
+        Describe 'reset takes the record''s word for a profile an older release styled' {
+            It 'strips a profile whose colorScheme is the one the recorded style''s theme.json sets' {
+                script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
+                script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'; colorScheme = 'One Dark'; opacity = 80 }) $null @('One Dark')
+                script:Set-OldRecord 'onedark'
+                Reset-StyleDirect -Target 'PowerShell'
+                $script:written | Should -Not -BeNullOrEmpty
+                $p = $script:written.profiles.list | Where-Object name -eq 'PowerShell'
+                $p.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+                $p.PSObject.Properties.Match('opacity').Count     | Should -Be 0
+                @($script:written.schemes | Where-Object name -eq 'One Dark').Count | Should -Be 0
+            }
+            It 'leaves a hand-set scheme alone when this release recorded the style that names it' {
+                script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
+                script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'; colorScheme = 'One Dark'; opacity = 80 }) $null @('One Dark')
+                Set-CurrentStyleRecord -StyleName 'onedark' -Kind 'WindowsTerminal'
+                Reset-StyleDirect -Target 'PowerShell'
+                $script:written | Should -BeNullOrEmpty
+                script:Get-Out | Should -Match ([regex]::Escape("The style 'onedark' sets that colorScheme"))
+            }
+            It 'strips a profile carrying the recorded style''s name after an update removed the style' {
+                script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; colorScheme = 'halo'; opacity = 80 }) $null @('halo')
+                Set-CurrentStyleRecord -StyleName 'halo' -Kind 'WindowsTerminal'
+                Reset-StyleDirect -Target 'PowerShell'
+                ($script:written.profiles.list | Where-Object name -eq 'PowerShell').PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+            }
+            It 'still resets the record''s name when the recorded style''s theme.json does not parse' {
+                $d = script:New-RecordStyle 'halo'
+                [System.IO.File]::WriteAllText((Join-Path $d 'theme.json'), '{ broken')
+                script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; colorScheme = 'halo'; opacity = 80 }) $null @('halo')
+                Set-CurrentStyleRecord -StyleName 'halo' -Kind 'WindowsTerminal'
+                { Reset-StyleDirect -Target 'PowerShell' } | Should -Not -Throw
+                ($script:written.profiles.list | Where-Object name -eq 'PowerShell').PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+            }
+            It 'refuses once the record has moved on, and names the style that sets that colorScheme' {
+                script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
+                script:New-RecordStyle 'plain' | Out-Null
+                script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; colorScheme = 'One Dark'; opacity = 80 }) $null @('One Dark')
+                Set-CurrentStyleRecord -StyleName 'plain' -Kind 'WindowsTerminal'
+                Reset-StyleDirect -Target 'PowerShell'
+                $script:written | Should -BeNullOrEmpty
+                script:Get-Out | Should -Match ([regex]::Escape("The style 'onedark' sets that colorScheme"))
+                script:Get-Out | Should -Match ([regex]::Escape("to 'onedark'; apply it; then reset"))
+            }
+            It 'still refuses a scheme nothing vouches for, and names no style' {
+                script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
+                script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; colorScheme = 'Campbell'; opacity = 80 }) $null @()
+                Set-CurrentStyleRecord -StyleName 'onedark' -Kind 'WindowsTerminal'
+                Reset-StyleDirect -Target 'PowerShell'
+                $script:written | Should -BeNullOrEmpty
+                script:Get-Out | Should -Not -Match 'The style '''
+            }
+            It 'leaves the apply side''s marker on folder names, whatever the record says' {
+                script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
+                script:Set-OldRecord 'onedark'
+                Test-TerminalStylesSchemeName -Name 'One Dark' | Should -BeFalse
+            }
+        }
+    }
+}

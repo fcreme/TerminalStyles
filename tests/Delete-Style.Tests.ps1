@@ -808,6 +808,75 @@ Describe 'deleting the active style performs the reset the prompt itemised' {
     }
 }
 
+# A style applied before the record existed, or by a release that wrote a
+# scheme name unlike its folder, leaves a profile whose colorScheme is no folder
+# name. Delete reads the style's own theme.json BEFORE the move and carries it
+# to the reset, or the reset cannot tell that profile from one set up by hand.
+Describe 'deleting a style whose colorScheme is not its folder name still resets the profile' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:savedData    = $script:TStylesDataRoot
+            $script:savedModule  = $script:TStylesModuleRoot
+            $script:savedCurrent = $script:TStylesCurrent
+
+            $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            $script:TStylesDataRoot   = $script:root
+            $script:TStylesModuleRoot = $script:root
+            $script:TStylesCurrent    = Join-Path $script:root 'current-style.ps1'
+
+            script:New-Style $script:root 'eva' | Out-Null
+            $script:mineDir = script:New-Style $script:root 'mine' -Tuned
+            [System.IO.File]::WriteAllText((Join-Path $script:mineDir 'theme.json'), '{"colorScheme":"Mine Scheme"}')
+            [System.IO.File]::WriteAllText((Join-Path $script:mineDir 'profile.ps1'), '# mine prompt')
+            [System.IO.File]::WriteAllText($script:TStylesCurrent, '# mine prompt')
+            [System.IO.File]::WriteAllText((Join-Path $script:root '.installed-files'), "styles/eva`n")
+
+            $script:fakeSettings = Join-Path $script:root 'settings.json'
+            $obj = [pscustomobject]@{
+                schemes  = @([pscustomobject]@{ name = 'Mine Scheme' })
+                profiles = [pscustomobject]@{
+                    list = @([pscustomobject]@{
+                        name = 'PS'; guid = '{x}'; colorScheme = 'Mine Scheme'; opacity = 80; useAcrylic = $true
+                    })
+                }
+            }
+            [System.IO.File]::WriteAllText($script:fakeSettings,
+                ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+
+            Mock Get-TerminalKind             { 'WindowsTerminal' }
+            Mock Find-WTSettingsPath          { $script:fakeSettings }
+            Mock Get-CurrentWTProfileName     { 'PS' }
+            Mock Show-UpdateNoticeIfAvailable {}
+            Mock Invoke-StagedCopiesRefresh   { 'skipped' }
+        }
+        AfterEach {
+            $script:TStylesDataRoot   = $script:savedData
+            $script:TStylesModuleRoot = $script:savedModule
+            $script:TStylesCurrent    = $script:savedCurrent
+        }
+
+        It 'captures the colorScheme before the move and strips the profile with it' {
+            $plan = Get-StyleDeletePlan -Name 'mine'
+            $plan.WasActive  | Should -BeTrue -Because 'otherwise no reset runs and this measures nothing'
+            $plan.SchemeName | Should -Be 'Mine Scheme'
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
+            $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+            ($after.profiles.list | Where-Object name -eq 'PS').PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+            @($after.schemes | Where-Object name -eq 'Mine Scheme').Count | Should -Be 0
+        }
+        It 'leaves the profile alone when this release recorded the apply' {
+            Set-CurrentStyleRecord -StyleName 'mine' -Kind 'WindowsTerminal'
+            $plan = Get-StyleDeletePlan -Name 'mine'
+            $plan.WasActive  | Should -BeTrue -Because 'otherwise no reset runs and this measures nothing'
+            $plan.SchemeName | Should -BeNullOrEmpty
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
+            $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+            ($after.profiles.list | Where-Object name -eq 'PS').colorScheme | Should -Be 'Mine Scheme'
+            ($after.profiles.list | Where-Object name -eq 'PS').opacity     | Should -Be 80
+        }
+    }
+}
+
 # The same promise in WezTerm, where the reset never touched the generated
 # module: the style moved to .deleted, and every WezTerm window went on painting
 # it, because the module still selected `TerminalStyles mine`. The delete
