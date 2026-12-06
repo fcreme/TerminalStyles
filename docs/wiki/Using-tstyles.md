@@ -160,9 +160,9 @@ tstyles eva -KeepPrompt        # eva's look; your prompt stays
 
 The scriptable `apply.ps1` accepts the same flag (`apply.ps1 -KeepPrompt`,
 with `-NoProfile` kept as an alias). A `-KeepPrompt` apply is still reported by
-`tstyles current` and the `*` in `tstyles list`: detection normally byte-compares
-the installed prompt, and this flag installs none, so it falls back to the style
-record that every apply writes.
+`tstyles current` and the `*` in `tstyles list`: both go by the style record that
+every apply writes, and compare the installed prompt with each style's only when
+it is not the recorded style's.
 
 ### Which profile a style lands on (`-Target`)
 
@@ -209,10 +209,11 @@ tstyles reset -Target defaults # the block every profile inherits from
 
 This strips the colors, cursor, font, opacity, and background a style added,
 removes the now-unused color scheme, and restores your own prompt (open a new
-tab to see it). In Windows Terminal that happens once no profile that runs
-PowerShell, and not `profiles.defaults`, is still styled, because every
-PowerShell tab shares one prompt; the reset says when the prompt stays. In any
-other terminal the style's prompt is removed whatever Windows Terminal still
+tab to see it). In Windows Terminal every PowerShell tab shares one prompt, so
+yours comes back once no profile that runs PowerShell, and not
+`profiles.defaults`, is still styled — or, if the prompt is the one of the style
+you reset, once none of them wears that style. The reset says when the style's
+prompt stays. In any other terminal it is removed whatever Windows Terminal still
 wears. It's the inverse of applying a style, and writes a
 `settings.json.bak` first — that last part is Windows Terminal only. In a VS
 Code-family terminal whose editor you let TerminalStyles save styles to, the

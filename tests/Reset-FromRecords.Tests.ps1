@@ -127,8 +127,13 @@ Describe 'reset answers from the tool''s own records' {
                 Set-CurrentStyleRecord -StyleName 'plain' -Kind 'WindowsTerminal'
                 Reset-StyleDirect -Target 'PowerShell'
                 $script:written | Should -BeNullOrEmpty
-                script:Get-Out | Should -Match ([regex]::Escape("The style 'onedark' sets that colorScheme"))
-                script:Get-Out | Should -Match ([regex]::Escape("to 'onedark'; apply it; then reset"))
+                # For a scheme you chose, the first line is the whole answer; the
+                # fix is only for one the style put there.
+                script:Get-Out | Should -Match ([regex]::Escape(@(
+                    "  The style 'onedark' sets that colorScheme. If you chose it yourself, leave it: your own settings are not touched."
+                    "  If the style put it there, set colorScheme in its theme.json, and name in its scheme.json, to 'onedark';"
+                    "  apply it with -Target 'PowerShell'; then reset that profile."
+                ) -join "`n"))
             }
             It 'still refuses a scheme nothing vouches for, and names no style' {
                 script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
@@ -342,7 +347,7 @@ Describe 'reset answers from the tool''s own records' {
                 Reset-StyleDirect -Target 'PowerShell' -KnownStyleName 'halo'
                 $script:written | Should -BeNullOrEmpty
                 script:Get-Out | Should -Match "takes its style from profiles\.defaults, which sets colorScheme 'halo'"
-                script:Get-Out | Should -Match 'remove colorScheme from profiles\.defaults in settings\.json by hand'
+                script:Get-Out | Should -Match 'remove colorScheme, and anything else the style set, from profiles\.defaults in settings\.json by hand'
                 script:Get-Out | Should -Not -Match 'tstyles reset -Target defaults'
             }
             It 'does the same on the refusal path' {
@@ -350,7 +355,7 @@ Describe 'reset answers from the tool''s own records' {
                 Reset-StyleDirect -Target 'PowerShell' -KnownStyleName 'halo'
                 $script:written | Should -BeNullOrEmpty
                 script:Get-Out | Should -Match 'carries no TerminalStyles style'
-                script:Get-Out | Should -Match 'remove colorScheme from profiles\.defaults in settings\.json by hand'
+                script:Get-Out | Should -Match 'remove colorScheme, and anything else the style set, from profiles\.defaults in settings\.json by hand'
                 script:Get-Out | Should -Not -Match 'tstyles reset -Target defaults'
             }
             It 'shows the inherited scheme name without its control characters' {

@@ -1938,7 +1938,7 @@ function Write-WTDefaultsClearHint {
         Write-Host "  $text" -ForegroundColor Yellow
         Write-Host "    tstyles reset -Target defaults" -ForegroundColor Cyan
     } else {
-        $by = 'No installed style has that name, so remove colorScheme from profiles.defaults in settings.json by hand.'
+        $by = 'No installed style has that name, so remove colorScheme, and anything else the style set, from profiles.defaults in settings.json by hand.'
         $text = if ($LeadByHand) { "$LeadByHand $by" } else { $by }
         Write-Host "  $text" -ForegroundColor Yellow
     }
@@ -2092,8 +2092,9 @@ function Reset-StyleDirect {
         if ($owner) {
             $shownOwner = ConvertTo-VisibleText -Text $owner -SingleLine
             Write-Host ("  Nothing was changed: '{0}' has colorScheme '{1}', which is not the name of a style folder." -f $shownTarget, $shownScheme) -ForegroundColor Yellow
-            Write-Host ("  The style '{0}' sets that colorScheme. Reset knows a style by its folder name, so set" -f $shownOwner) -ForegroundColor DarkGray
-            Write-Host ("  colorScheme in its theme.json, and name in its scheme.json, to '{0}'; apply it; then reset." -f $shownOwner) -ForegroundColor DarkGray
+            Write-Host ("  The style '{0}' sets that colorScheme. If you chose it yourself, leave it: your own settings are not touched." -f $shownOwner) -ForegroundColor DarkGray
+            Write-Host ("  If the style put it there, set colorScheme in its theme.json, and name in its scheme.json, to '{0}';" -f $shownOwner) -ForegroundColor DarkGray
+            Write-Host ("  apply it with -Target '{0}'; then reset that profile." -f $shownTarget) -ForegroundColor DarkGray
         } else {
             Write-Host ("  '{0}' carries no TerminalStyles style -- nothing was changed." -f $shownTarget) -ForegroundColor Yellow
             if ($schemeName) {

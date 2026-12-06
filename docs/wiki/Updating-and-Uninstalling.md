@@ -37,8 +37,8 @@ would fetch:
   time in `%LOCALAPPDATA%\TerminalStyles\.installed-sha`.
 
 When something newer is out, the picker, the tuner, `list`, `current`,
-`random`, applying a style, `reset`, and `delete` when it removes the
-active style print
+`random`, applying a style, `reset`, and `delete` when it resets or
+re-applies a style print
 `Update available (<installed> -> <latest>). Run: tstyles update`.
 When the shell or program running `tstyles` captures its output —
 `x=$(tstyles current)`, a pipe or redirect in zsh or bash, a script

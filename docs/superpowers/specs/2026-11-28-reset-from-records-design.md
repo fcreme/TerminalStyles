@@ -5,7 +5,9 @@ Status: approved 2026-11-28 ("go"). Short design: four audit items (#22, #23,
 changed while writing it up, and is marked below: the prompt rule in
 Decision 2. Two more were tightened on 2026-12-06, before the build, and are
 marked "Tightened": when a theme.json's colorScheme counts as proof (Decision
-4), and what a delete's reset takes away (Decision 2).
+4), and what a delete's reset takes away (Decision 2). The final review
+tightened more, marked "Tightened (final review, 2026-12-06)" in Decisions 2,
+3 and 4.
 
 ## Intent
 
@@ -90,6 +92,20 @@ Non-goals:
      else is styled, as it does today. Delete resets only the active style, so
      the loaded prompt is the deleted style's, and a second styled PowerShell
      profile must not keep it loading.
+
+     **Tightened (final review, 2026-12-06):** on Windows Terminal delete
+     removes the prompt itself, whatever its reset does, unless a bundled style
+     of that name is re-applied. A reset that refused, or never ran, left the
+     deleted style's prompt loading.
+
+     **Tightened (final review, 2026-12-06):** reset also removes the prompt
+     when it is the stripped style's, and no profile that runs PowerShell, and
+     not `profiles.defaults`, still carries that colorScheme. Another styled
+     profile kept the prompt of a style nothing wore. The prompt is the stripped
+     style's when it is byte-identical to the `profile.ps1` of the folder the
+     colorScheme names, or of the recorded style when the record vouches for
+     that colorScheme. A profile whose own style has the very same prompt still
+     keeps it.
    - **Record.** Reset clears it only when two things hold:
      - the record vouches for the stripped scheme, by its name or by its
        style's `theme.json` colorScheme;
@@ -98,6 +114,11 @@ Non-goals:
      **Tightened:** after a delete the recorded style is gone and its
      `theme.json` with it, so the colorScheme delete read counts as that
      style's when the record names the deleted style.
+
+     **Tightened (final review, 2026-12-06):** reset also clears a Windows
+     Terminal record when nothing in `settings.json` carries the recorded
+     style's name or its `theme.json` colorScheme. A style that was recorded but
+     wrote nothing stayed in `tstyles current`, and no reset could clear it.
    - **Messages.**
      - "Open a new tab to restore your default prompt." appears only when the
        file was removed.
@@ -114,6 +135,22 @@ Non-goals:
    - **Delete asks the same function** while it plans. When the active style
      lives on `profiles.defaults`, delete resets `profiles.defaults` (or
      re-applies the bundled original there), and its consent screen says so.
+
+     **Tightened (final review, 2026-12-06):** the plan finds where the style
+     being deleted sits, and the consent screen and the delete both follow that
+     answer. Delete promised resets that then refused, and stripped a style
+     nobody deleted. A colorScheme is the style's when it is its name or its
+     `theme.json` colorScheme, and it also has to be ours (Decision 4).
+     - `entry`: the target's own colorScheme is the style's. Reset the target.
+     - `defaults`: `profiles.defaults` carries it and the target's own entry
+       does not, or the target is `defaults`. Reset `profiles.defaults`.
+     - `neither`: settings.json was read and neither carries it. Reset no
+       profile, leave the record, and say so on the consent screen.
+     - `unknown`: settings.json could not be read, or no target could be worked
+       out. Reset the target, as before.
+
+     With a bundled style of that name, `defaults` re-applies it there, and the
+     other three re-apply it to the target.
 4. **#22, profiles styled by older releases.**
    - `Test-TerminalStylesSchemeName` takes a list of names the caller vouches
      for; today it takes one.
@@ -134,14 +171,26 @@ Non-goals:
      deleting that style, strip a profile the user set up by hand with
      Campbell. Records written from this release on carry
      `schemeByFolder: true`, and with one in place neither reset nor delete
-     counts a `theme.json` colorScheme. A record without it, or no record, is
-     an older release's, and counts. The cost: re-applying such an old style
+     counts a `theme.json` colorScheme. The cost: re-applying such an old style
      with this release moves its profile from "reset works" to the refusal
      that names the style and the fix.
+
+     **Tightened (final review, 2026-12-06):** it vouches only when all four
+     hold:
+     - there is a record, and it has no `schemeByFolder: true`;
+     - the record's `terminal` is `WindowsTerminal`;
+     - the record names that very style (for delete, the one being deleted);
+     - settings.json's `schemes` defines a scheme of that name.
+
+     No record, or one from another terminal, says nothing about Windows
+     Terminal's settings.json, and trusting it stripped profiles set up by hand.
+     The record's name, and the name of the style being deleted, need none of
+     the four.
    - When reset still refuses, and an installed style's `theme.json` sets
-     that colorScheme, the refusal names the style and the fix in batch 3's
-     words: set colorScheme and `scheme.json`'s name to the folder name, apply
-     it, then reset.
+     that colorScheme, the refusal names the style. It says to leave a
+     colorScheme you chose yourself, and gives batch 3's fix for one the style
+     put there: set colorScheme and `scheme.json`'s name to the folder name,
+     apply it to that profile, then reset.
 
 ## Left to the builder
 

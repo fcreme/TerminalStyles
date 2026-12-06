@@ -760,7 +760,7 @@ Describe 'deleting the active style performs the reset the prompt itemised' {
             if ($ThemeScheme) {
                 [System.IO.File]::WriteAllText((Join-Path $script:mineDir 'theme.json'), '{"colorScheme":"' + $ThemeScheme + '"}')
             }
-            # WasActive is a byte-compare of current-style.ps1 against each
+            # With no record, WasActive compares current-style.ps1 with each
             # style's profile.ps1, so the style needs one and it has to match.
             [System.IO.File]::WriteAllText((Join-Path $script:mineDir 'profile.ps1'), '# mine prompt')
             [System.IO.File]::WriteAllText($script:TStylesCurrent, '# mine prompt')
@@ -960,7 +960,7 @@ Describe 'a delete that leaves a style on profiles.defaults points only at a com
             $p | Should -Not -BeNullOrEmpty
             $p.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
             $after.profiles.defaults.colorScheme | Should -Be 'Mine Scheme'
-            $out | Should -Match 'remove colorScheme from profiles\.defaults'
+            $out | Should -Match 'remove colorScheme, and anything else the style set, from'
             $out | Should -Not -Match 'tstyles reset -Target defaults'
         }
         It 'gives the command when the record outlives the delete and vouches for the name' {
@@ -1491,7 +1491,7 @@ Describe 'deleting the active style in WezTerm takes it out of the generated mod
             }
             $mineDir = Join-Path (Join-Path $script:root 'styles') 'mine'
             [System.IO.File]::WriteAllText((Join-Path $mineDir 'tune.json'), '{"base":"eva"}', $enc)
-            # WasActive is a byte-compare of current-style.ps1 against each
+            # With no record, WasActive compares current-style.ps1 with each
             # style's profile.ps1, so the style needs one and it has to match.
             [System.IO.File]::WriteAllText((Join-Path $mineDir 'profile.ps1'), '# mine prompt', $enc)
             [System.IO.File]::WriteAllText($script:TStylesCurrent, '# mine prompt', $enc)
