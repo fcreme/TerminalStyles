@@ -59,11 +59,13 @@ Describe 'reset answers from the tool''s own records' {
                     ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
             }
             function script:Get-Out { $script:out -join "`n" }
-            function script:Set-OldRecord([string]$Name) {
-                # A record as 0.10.0 writes it: no schemeByFolder.
+            function script:Set-OldRecord([string]$Name, [string]$Terminal = 'WindowsTerminal') {
+                # A record as 0.10.0 writes it: no schemeByFolder. An empty
+                # -Terminal leaves the key out.
+                $record = [ordered]@{ name = $Name; appliedAt = '2026-01-01T00:00:00.0000000+00:00' }
+                if ($Terminal) { $record.terminal = $Terminal }
                 [System.IO.File]::WriteAllText((Get-CurrentStyleRecordPath),
-                    ('{"name":"' + $Name + '","terminal":"WindowsTerminal","appliedAt":"2026-01-01T00:00:00.0000000+00:00"}'),
-                    [System.Text.UTF8Encoding]::new($false))
+                    ($record | ConvertTo-Json), [System.Text.UTF8Encoding]::new($false))
             }
         }
         AfterEach {
@@ -135,6 +137,33 @@ Describe 'reset answers from the tool''s own records' {
                 Reset-StyleDirect -Target 'PowerShell'
                 $script:written | Should -BeNullOrEmpty
                 script:Get-Out | Should -Not -Match 'The style '''
+            }
+            # A profile set up by hand with a scheme that `mine`'s theme.json also
+            # names. Nothing here proves that `mine` put it there.
+            It 'leaves a hand-set profile alone when the older release''s record <Case>' -ForEach @(
+                @{ Case = 'is from another terminal'; Terminal = 'VSCode'; Schemes = @('One Half Dark') }
+                @{ Case = 'names no terminal'; Terminal = ''; Schemes = @('One Half Dark') }
+                @{ Case = 'is sound but settings.json defines no such scheme'; Terminal = 'WindowsTerminal'; Schemes = @('Other') }
+            ) {
+                script:New-RecordStyle 'mine' 'One Half Dark' | Out-Null
+                script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'
+                    colorScheme = 'One Half Dark'; opacity = 80; padding = '4'; font = @{ face = 'Consolas' } }) $null $Schemes
+                script:Set-OldRecord 'mine' $Terminal
+                (Get-CurrentStyleRecord).name | Should -Be 'mine' -Because 'otherwise there is no record to distrust'
+                $before = [System.IO.File]::ReadAllText($script:fakeSettings)
+                Reset-StyleDirect -Target 'PowerShell'
+                $script:written | Should -BeNullOrEmpty
+                [System.IO.File]::ReadAllText($script:fakeSettings) | Should -BeExactly $before
+                script:Get-Out | Should -Match "Nothing was changed: 'PowerShell' has colorScheme 'One Half Dark'"
+            }
+            It 'takes a caller''s scheme name only when settings.json defines that scheme' {
+                $ps = [pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'; colorScheme = 'One Half Dark'; opacity = 80 }
+                script:Write-Settings @($ps) $null @('Other')
+                Reset-StyleDirect -Target 'PowerShell' -KnownStyleName 'mine' -KnownSchemeName 'One Half Dark'
+                $script:written | Should -BeNullOrEmpty
+                script:Write-Settings @($ps) $null @('One Half Dark')
+                Reset-StyleDirect -Target 'PowerShell' -KnownStyleName 'mine' -KnownSchemeName 'One Half Dark'
+                $script:written | Should -Not -BeNullOrEmpty -Because 'the name is the caller''s to give once the scheme is there'
             }
             It 'leaves the apply side''s marker on folder names, whatever the record says' {
                 script:New-RecordStyle 'onedark' 'One Dark' | Out-Null

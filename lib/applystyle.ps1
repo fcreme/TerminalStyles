@@ -1812,20 +1812,31 @@ function Get-ThemeSchemeName {
     return $null
 }
 
+function Test-WTSchemeDefined {
+    # Does this settings.json define a colour scheme of that name? The other
+    # half of Test-ThemeSchemeIsProof: an apply that wrote a colorScheme added
+    # the scheme with it, and a built-in one the user picked is not in there.
+    param([AllowNull()]$Settings, [AllowNull()][AllowEmptyString()][string]$Name)
+    if (-not $Name -or $null -eq $Settings) { return $false }
+    return (@($Settings.schemes | Where-Object { $null -ne $_ -and [string]$_.name -eq $Name }).Count -gt 0)
+}
+
 function Get-RecordedStyleSchemeName {
-    # The colorScheme names the record can vouch for: the recorded style's name
-    # (an older release wrote it as the scheme, and an update may since have
-    # removed the style) and, when Test-ThemeSchemeIsProof, the colorScheme its
+    # The colorScheme names the record can vouch for in this settings.json: the
+    # recorded style's name (an older release wrote it as the scheme, and an
+    # update may since have removed the style) and, when it is proof
+    # (Test-ThemeSchemeIsProof, Test-WTSchemeDefined), the colorScheme its
     # theme.json sets. Unique, non-empty, possibly an empty array.
+    param([AllowNull()]$Settings)
     $record = Get-CurrentStyleRecord
     if (-not $record) { return @() }
     $names = [System.Collections.Generic.List[string]]::new()
     $names.Add([string]$record.name)
-    if (Test-ThemeSchemeIsProof) {
+    if (Test-ThemeSchemeIsProof -StyleName ([string]$record.name)) {
         $dir = Get-StyleDir -StyleName ([string]$record.name)
         if ($dir) {
             $scheme = Get-ThemeSchemeName -StyleDir $dir
-            if ($scheme) { $names.Add($scheme) }
+            if (Test-WTSchemeDefined -Settings $Settings -Name $scheme) { $names.Add($scheme) }
         }
     }
     return @($names | Where-Object { $_ } | Select-Object -Unique)
@@ -1884,8 +1895,8 @@ function Write-WTDefaultsClearHint {
     # that name on the next command -- the by-hand route. Asked of what outlives
     # THIS command (the record), not of the names a delete carried: those are
     # gone by the next call, and `tstyles reset -Target defaults` would refuse.
-    param([Parameter(Mandatory)][string]$Scheme, [string]$Lead = '', [string]$LeadByHand = $Lead)
-    if (Test-TerminalStylesSchemeName -Name $Scheme -KnownName @(Get-RecordedStyleSchemeName)) {
+    param([Parameter(Mandatory)][string]$Scheme, [AllowNull()]$Settings, [string]$Lead = '', [string]$LeadByHand = $Lead)
+    if (Test-TerminalStylesSchemeName -Name $Scheme -KnownName @(Get-RecordedStyleSchemeName -Settings $Settings)) {
         $text = if ($Lead) { "$Lead Clear it for every profile with:" } else { 'Clear it for every profile with:' }
         Write-Host "  $text" -ForegroundColor Yellow
         Write-Host "    tstyles reset -Target defaults" -ForegroundColor Cyan
@@ -1912,11 +1923,12 @@ function Reset-StyleDirect {
     # back out of the one settings.json written there, the editor's own, and,
     # in WezTerm, rewriting its generated module to one that applies nothing.
     #
-    # -KnownStyleName and -KnownSchemeName are names the CALLER has already
-    # proved are ours, for the ownership marker below. `tstyles delete` is the
-    # only user: it proves them while the style is still on disk, and the reset
-    # it promised runs after the move. On top of them the record vouches for its
-    # own style (Get-RecordedStyleSchemeName).
+    # -KnownStyleName and -KnownSchemeName are names the CALLER vouches for, for
+    # the ownership marker below; the scheme name counts only when settings.json
+    # defines it (Test-WTSchemeDefined). `tstyles delete` is the only user: it
+    # reads them while the style is still on disk, and the reset it promised
+    # runs after the move. On top of them the record vouches for its own style
+    # (Get-RecordedStyleSchemeName).
     param([string]$Target, [string]$KnownStyleName, [string]$KnownSchemeName)
 
     Show-UpdateNoticeIfAvailable
@@ -2007,19 +2019,20 @@ function Reset-StyleDirect {
     # throws, so the caller carries its proof across instead.
     #
     # Read once, before the strip: the record is also what decides below whether
-    # this reset may clear it. $knownNames stays gated (a record this release
-    # wrote does not vouch for its theme.json's colorScheme). The clear decision
-    # is not: a copy of eva with only its colours changed records 'mine' and
-    # writes 'eva', and ownership of that scheme was settled above.
-    $recordedNames = @(Get-RecordedStyleSchemeName)
+    # this reset may clear it. $knownNames stays gated (a theme.json's
+    # colorScheme vouches only when Test-ThemeSchemeIsProof and
+    # Test-WTSchemeDefined say so). The clear decision is not: a copy of eva
+    # with only its colours changed records 'mine' and writes 'eva', and
+    # ownership of that scheme was settled above.
+    $recordedNames = @(Get-RecordedStyleSchemeName -Settings $settings)
     $recordedStyle = Get-CurrentStyleRecord
     $recordedThemeScheme = $null
     if ($recordedStyle) {
         $recordedDir = Get-StyleDir -StyleName ([string]$recordedStyle.name)
         if ($recordedDir) { $recordedThemeScheme = Get-ThemeSchemeName -StyleDir $recordedDir }
     }
-    $knownNames = @(@($KnownStyleName, $KnownSchemeName) + $recordedNames |
-        Where-Object { $_ })
+    $knownNames = @(@($KnownStyleName) + $recordedNames | Where-Object { $_ })
+    if (Test-WTSchemeDefined -Settings $settings -Name $KnownSchemeName) { $knownNames += $KnownSchemeName }
     $holder = Get-WTStyleHolder -Settings $settings -ResolvedTarget $resolvedTarget -KnownName $knownNames
     if ($holder.Holder -ne 'entry') {
         $shownTarget = ConvertTo-VisibleText -Text $Target -SingleLine
@@ -2029,7 +2042,7 @@ function Reset-StyleDirect {
             # The palette comes from profiles.defaults. Nothing changes for one
             # named profile: clearing it there restyles every profile.
             Write-Host ("  '{0}' takes its style from profiles.defaults, which sets colorScheme '{1}' -- nothing was changed." -f $shownTarget, $shownDefaults) -ForegroundColor Yellow
-            Write-WTDefaultsClearHint -Scheme $holder.DefaultsScheme
+            Write-WTDefaultsClearHint -Scheme $holder.DefaultsScheme -Settings $settings
             return
         }
         $owner = if ($schemeName) { Find-StyleBySchemeName -SchemeName $schemeName } else { $null }
@@ -2046,7 +2059,7 @@ function Reset-StyleDirect {
             Write-Host "  Reset only removes what an apply put there; your own profile settings are left alone." -ForegroundColor DarkGray
         }
         if ($holder.DefaultsScheme) {
-            Write-WTDefaultsClearHint -Scheme $holder.DefaultsScheme `
+            Write-WTDefaultsClearHint -Scheme $holder.DefaultsScheme -Settings $settings `
                 -Lead ("profiles.defaults sets colorScheme '{0}', a TerminalStyles style." -f $shownDefaults) `
                 -LeadByHand ("profiles.defaults sets colorScheme '{0}'." -f $shownDefaults)
         }
@@ -2222,7 +2235,7 @@ function Reset-StyleDirect {
                     (ConvertTo-VisibleText -Text $inheritedScheme -SingleLine), $shownTarget) -ForegroundColor Yellow
         # After the record step above: the command it names has to work on its
         # own next time, with only what outlives this one.
-        Write-WTDefaultsClearHint -Scheme $inheritedScheme -Lead 'so it keeps that palette.'
+        Write-WTDefaultsClearHint -Scheme $inheritedScheme -Settings $settings -Lead 'so it keeps that palette.'
     }
     switch ($promptState) {
         'removed' { Write-Host "  Open a new tab to restore your default prompt." -ForegroundColor DarkGray }

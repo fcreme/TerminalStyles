@@ -341,24 +341,24 @@ function Test-StyleDeleteReachesDefaults {
     # so: `-Target defaults` can be typed where there is no such block, or for a
     # style that sits on one profile. Never throws, prints nothing.
     #
-    # Two lists, deliberately. -StyleName and -SchemeName (the plan's SchemeName
-    # is $null when this release's record is there to vouch) are what the
-    # holder is told is OURS. -ThemeScheme is the colorScheme the style's
-    # theme.json sets, read ungated: it only says whether the scheme the holder
-    # found is THIS style's, as Reset-StyleDirect clears a record by it. A copy
-    # of eva with only its colours changed writes eva's scheme; widening the
-    # ownership list with it would let a hand-set 'Campbell' be called ours.
-    param([string]$Target, [Parameter(Mandatory)][string]$StyleName, [string]$SchemeName, [string]$ThemeScheme)
+    # Two lists, deliberately. -StyleName and what the record vouches for
+    # (Get-RecordedStyleSchemeName, as the reset asks it) are what the holder is
+    # told is OURS. -ThemeScheme is the colorScheme the style's theme.json sets,
+    # read ungated: it only says whether the scheme the holder found is THIS
+    # style's, as Reset-StyleDirect clears a record by it. A copy of eva with
+    # only its colours changed writes eva's scheme; widening the ownership list
+    # with it would let a hand-set 'Campbell' be called ours.
+    param([string]$Target, [Parameter(Mandatory)][string]$StyleName, [string]$ThemeScheme)
     try {
         $path = Find-WTSettingsPath -ErrorAction SilentlyContinue
         if (-not $path) { return $false }
         $settings = ConvertFrom-JsoncText ([System.IO.File]::ReadAllText($path, [System.Text.UTF8Encoding]::new($false)))
         if (-not $Target) { $Target = Get-CurrentWTProfileName -Settings $settings }
         if (-not $Target) { return $false }
-        $known = @(@($StyleName, $SchemeName) | Where-Object { $_ })
+        $known = @($StyleName) + @(Get-RecordedStyleSchemeName -Settings $settings)
         $resolved = Resolve-WTProfileTarget -Settings $settings -TargetName $Target
         $held = Get-WTStyleHolder -Settings $settings -ResolvedTarget $resolved -KnownName $known
-        $styleNames = @($known) + @($ThemeScheme | Where-Object { $_ })
+        $styleNames = @(@($StyleName, $ThemeScheme) | Where-Object { $_ })
         if ($held.Holder -eq 'defaults') { return ($styleNames -contains $held.DefaultsScheme) }
         if ($held.Holder -eq 'entry' -and $resolved.IsDefaults) { return ($styleNames -contains $held.EntryScheme) }
         return $false
@@ -427,9 +427,9 @@ function Get-StyleDeletePlan {
 
     # The colorScheme this style's theme.json sets, read now for the same reason:
     # after the move there is no folder to read it from. It is the reset's proof
-    # for a profile an older release styled, and only where a record can't say
-    # otherwise (Test-ThemeSchemeIsProof).
-    if (Test-ThemeSchemeIsProof) { $plan.SchemeName = Get-ThemeSchemeName -StyleDir $dir }
+    # for a profile an older release styled, and only where that release's
+    # record says so (Test-ThemeSchemeIsProof).
+    if (Test-ThemeSchemeIsProof -StyleName $Name) { $plan.SchemeName = Get-ThemeSchemeName -StyleDir $dir }
 
     # WezTerm per-tab mode splits "active" in two. WasActive (above) is what
     # THIS tab wears, and is reconciled by the reset / re-apply as always. What
@@ -447,7 +447,7 @@ function Get-StyleDeletePlan {
     # Where the reset goes: profiles.defaults when that is where the style
     # lives, else the target as given. Windows Terminal only, and not per-tab.
     if ($plan.WasActive -and -not $plan.PerTab -and (Get-TerminalKind) -eq 'WindowsTerminal' -and
-        (Test-StyleDeleteReachesDefaults -Target $Target -StyleName $Name -SchemeName $plan.SchemeName `
+        (Test-StyleDeleteReachesDefaults -Target $Target -StyleName $Name `
             -ThemeScheme (Get-ThemeSchemeName -StyleDir $dir))) {
         $plan.ResetsDefaults = $true
         $plan.ResetTarget = 'defaults'

@@ -779,6 +779,12 @@ Describe 'deleting the active style performs the reset the prompt itemised' {
             [System.IO.File]::WriteAllText($script:fakeSettings,
                 ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
         }
+        # A record as an older release writes it: no schemeByFolder.
+        function script:Set-OlderRecord([string]$Name, [string]$Terminal = 'WindowsTerminal') {
+            [System.IO.File]::WriteAllText((Get-CurrentStyleRecordPath),
+                ('{"name":"' + $Name + '","terminal":"' + $Terminal + '","appliedAt":"2026-01-01T00:00:00.0000000+00:00"}'),
+                [System.Text.UTF8Encoding]::new($false))
+        }
         function script:Restore-ActiveStyleFixture {
             $script:TStylesDataRoot   = $script:savedData
             $script:TStylesModuleRoot = $script:savedModule
@@ -944,6 +950,7 @@ Describe 'a delete that leaves a style on profiles.defaults points only at a com
         It 'says to edit settings.json when only the delete vouched for the name' {
             script:Initialize-ActiveStyleFixture -ThemeScheme 'Mine Scheme' -ProfileScheme 'Mine Scheme' `
                 -Defaults ([pscustomobject]@{ colorScheme = 'Mine Scheme' }) -Schemes @('Mine Scheme')
+            script:Set-OlderRecord 'mine'
             (Get-StyleDeletePlan -Name 'mine' -Target 'PS').WasActive | Should -BeTrue -Because 'otherwise no reset runs'
             $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String
             $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
@@ -956,10 +963,7 @@ Describe 'a delete that leaves a style on profiles.defaults points only at a com
         }
         It 'gives the command when the record outlives the delete and vouches for the name' {
             script:Initialize-ActiveStyleFixture -ProfileScheme 'mine' -Defaults ([pscustomobject]@{ colorScheme = 'mine' })
-            # An older release's record: no schemeByFolder.
-            [System.IO.File]::WriteAllText((Get-CurrentStyleRecordPath),
-                '{"name":"mine","terminal":"WindowsTerminal","appliedAt":"2026-01-01T00:00:00.0000000+00:00"}',
-                [System.Text.UTF8Encoding]::new($false))
+            script:Set-OlderRecord 'mine'
             (Get-StyleDeletePlan -Name 'mine' -Target 'PS').WasActive | Should -BeTrue -Because 'otherwise no reset runs'
             $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String
             $out | Should -Match 'tstyles reset -Target defaults'
@@ -1062,10 +1066,11 @@ Describe 'deleting a shadowing style that lives on profiles.defaults re-applies 
     }
 }
 
-# A style applied before the record existed, or by a release that wrote a
-# scheme name unlike its folder, leaves a profile whose colorScheme is no folder
-# name. Delete reads the style's own theme.json BEFORE the move and carries it
-# to the reset, or the reset cannot tell that profile from one set up by hand.
+# An older release wrote a scheme name unlike the style's folder, which leaves a
+# profile whose colorScheme is no folder name. Delete reads the style's own
+# theme.json BEFORE the move and carries it to the reset, or the reset cannot
+# tell that profile from one set up by hand. Only that release's record says the
+# style put it there.
 Describe 'deleting a style whose colorScheme is not its folder name still resets the profile' {
     InModuleScope TerminalStyles {
         BeforeEach {
@@ -1079,6 +1084,7 @@ Describe 'deleting a style whose colorScheme is not its folder name still resets
         AfterEach { script:Restore-ActiveStyleFixture }
 
         It 'captures the colorScheme before the move and strips the profile with it' {
+            script:Set-OlderRecord 'mine'
             $plan = Get-StyleDeletePlan -Name 'mine'
             $plan.WasActive  | Should -BeTrue -Because 'otherwise no reset runs and this measures nothing'
             $plan.SchemeName | Should -Be 'Mine Scheme'
@@ -1101,14 +1107,108 @@ Describe 'deleting a style whose colorScheme is not its folder name still resets
             $p.colorScheme | Should -Be 'Mine Scheme'
             $p.opacity     | Should -Be 80
         }
+        It 'leaves the profile alone when <Case>' -ForEach @(
+            @{ Case = 'there is no record';                                      Record = '';     Terminal = '';                Defined = $true }
+            @{ Case = 'the older release''s record is from another terminal';     Record = 'mine'; Terminal = 'VSCode';          Defined = $true }
+            @{ Case = 'the older release''s record names another style';          Record = 'eva';  Terminal = 'WindowsTerminal'; Defined = $true }
+            @{ Case = 'settings.json defines no scheme of that name';            Record = 'mine'; Terminal = 'WindowsTerminal'; Defined = $false }
+        ) {
+            if ($Record) { script:Set-OlderRecord $Record $Terminal }
+            if (-not $Defined) {
+                $text = [System.IO.File]::ReadAllText($script:fakeSettings) | ConvertFrom-Json
+                $text.schemes = @([pscustomobject]@{ name = 'Other' })
+                [System.IO.File]::WriteAllText($script:fakeSettings, ($text | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+            }
+            $before = [System.IO.File]::ReadAllText($script:fakeSettings)
+            $before | Should -Match 'Mine Scheme' -Because 'the profile has to carry the scheme the style names'
+            (Get-StyleDeletePlan -Name 'mine').WasActive | Should -BeTrue -Because 'otherwise no reset is asked for'
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String
+            $out | Should -Match 'Deleted mine\.'
+            [System.IO.File]::ReadAllText($script:fakeSettings) | Should -BeExactly $before
+        }
         It 'clears the record of the style it deleted' {
-            # An older release's record: no schemeByFolder.
-            [System.IO.File]::WriteAllText((Get-CurrentStyleRecordPath),
-                '{"name":"mine","terminal":"WindowsTerminal","appliedAt":"2026-01-01T00:00:00.0000000+00:00"}',
-                [System.Text.UTF8Encoding]::new($false))
+            script:Set-OlderRecord 'mine'
             (Get-StyleDeletePlan -Name 'mine').WasActive | Should -BeTrue -Because 'otherwise no reset runs and this measures nothing'
             Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
             Get-CurrentStyleRecord | Should -BeNullOrEmpty
+        }
+    }
+}
+
+# Real commands, one after another, on a settings.json that is really written:
+# each one's records are what the next one believes. Profiles PowerShell (the
+# session's), Windows PowerShell and Ubuntu; styles eva, lain and mine, where
+# only mine is the user's to delete.
+Describe 'a run of real commands' {
+    InModuleScope TerminalStyles {
+        # -ColorScheme is what the style's theme.json sets.
+        function script:Set-RunStyle([string]$Name, [string]$ColorScheme = $Name, [string]$Prompt = "# $Name prompt") {
+            $d = script:New-Style $script:root $Name
+            [System.IO.File]::WriteAllText((Join-Path $d 'scheme.json'), '{"name":"' + $ColorScheme + '"}')
+            [System.IO.File]::WriteAllText((Join-Path $d 'theme.json'), '{"colorScheme":"' + $ColorScheme + '","opacity":70}')
+            [System.IO.File]::WriteAllText((Join-Path $d 'profile.ps1'), $Prompt)
+        }
+        # -PowerShellScheme is a colorScheme set by hand on the PowerShell profile.
+        function script:Set-RunSettings([string]$PowerShellScheme, [string[]]$Schemes = @()) {
+            $ps = [ordered]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'; padding = '4' }
+            if ($PowerShellScheme) { $ps.colorScheme = $PowerShellScheme; $ps.opacity = 80 }
+            $obj = [pscustomobject]@{
+                schemes  = @($Schemes | ForEach-Object { [pscustomobject]@{ name = $_ } })
+                profiles = [pscustomobject]@{ list = @(
+                    [pscustomobject]$ps
+                    [pscustomobject]@{ name = 'Windows PowerShell'; guid = '{w}'; commandline = 'powershell.exe' }
+                    [pscustomobject]@{ name = 'Ubuntu'; guid = '{u}'; source = 'Windows.Terminal.Wsl' }
+                ) }
+            }
+            [System.IO.File]::WriteAllText($script:fakeSettings,
+                ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+        }
+        function script:Read-RunSettings { [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) }
+        # The colorScheme a list profile, or 'defaults', carries now; '' for none.
+        # Throws when there is no such profile, so it cannot read as unstyled.
+        function script:Get-RunScheme([string]$Name) {
+            $profiles = (script:Read-RunSettings | ConvertFrom-Json).profiles
+            $entry = if ($Name -eq 'defaults') { $profiles.defaults } else { $profiles.list | Where-Object name -eq $Name }
+            if ($null -eq $entry) { throw "no profile '$Name' in settings.json" }
+            [string]$entry.colorScheme
+        }
+        function script:Invoke-RunApply([string]$Style, [string]$Target = 'PowerShell', [switch]$KeepPrompt) {
+            Apply-StyleDirect -StyleName $Style -Target $Target -KeepPrompt:$KeepPrompt 6>&1 | Out-Null
+        }
+        function script:Invoke-RunReset([string]$Target) { Reset-StyleDirect -Target $Target 6>&1 | Out-String -Width 500 }
+        # The consent screen and everything after it, as one text.
+        function script:Invoke-RunDelete([string]$Target) {
+            Invoke-TerminalStyleDelete -Name 'mine' -Target $Target -Yes 6>&1 | Out-String -Width 500
+        }
+
+        BeforeEach {
+            script:Initialize-ActiveStyleFixture
+            [System.IO.File]::Delete($script:TStylesCurrent)
+            foreach ($n in 'eva', 'lain', 'mine') { script:Set-RunStyle $n }
+            script:Set-RunSettings
+
+            Mock Get-TerminalKind             { 'WindowsTerminal' }
+            Mock Find-WTSettingsPath          { $script:fakeSettings }
+            Mock Get-CurrentWTProfileName     { 'PowerShell' }
+            Mock Show-UpdateNoticeIfAvailable {}
+            Mock Get-StyleBundledBackground   { $null }
+        }
+        AfterEach { script:Restore-ActiveStyleFixture }
+
+        It 'leaves a hand-set profile alone when a reset took the record and kept the prompt' {
+            script:Set-RunStyle 'mine' 'One Half Dark'
+            # Defined in settings.json, so only the missing record can save it.
+            script:Set-RunSettings -PowerShellScheme 'One Half Dark' -Schemes @('One Half Dark')
+            script:Invoke-RunApply 'lain' 'Windows PowerShell'
+            script:Invoke-RunApply 'mine'
+            script:Invoke-RunApply 'eva' 'Ubuntu'
+            script:Invoke-RunReset 'Ubuntu' | Should -Match "Reset 'Ubuntu'"
+            Get-CurrentStyleRecord | Should -BeNullOrEmpty -Because 'this is the delete with nothing recorded'
+            Get-CurrentStyleName   | Should -Be 'mine'     -Because 'the prompt alone still names it'
+            script:Get-RunScheme 'PowerShell' | Should -Be 'One Half Dark'
+            $before = script:Read-RunSettings
+            script:Invoke-RunDelete | Should -Match 'Deleted mine\.'
+            script:Read-RunSettings | Should -BeExactly $before
         }
     }
 }

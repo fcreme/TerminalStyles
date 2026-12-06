@@ -479,7 +479,7 @@ function Set-CurrentStyleRecord {
             appliedAt = (Get-Date).ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
             # Says this release wrote the record: every colorScheme it put in
             # settings.json is a style folder's name. Test-ThemeSchemeIsProof
-            # reads it; a record without it is an older release's.
+            # reads it; a record without it may be an older release's.
             schemeByFolder = $true
         }
         $json = $record | ConvertTo-Json -Depth 5
@@ -504,16 +504,22 @@ function Get-CurrentStyleRecord {
 }
 
 function Test-ThemeSchemeIsProof {
-    # Could the last apply have written a colorScheme that is not a style
-    # folder's name? $false when there is a record and it says schemeByFolder:
-    # an apply now writes a colorScheme only when it names an installed style,
-    # and otherwise writes nothing to settings.json but still records the style.
-    # A style whose theme.json says `Campbell` is recorded that way, so trusting
-    # that theme.json would strip a profile the user set up by hand with Campbell. $true for a record
-    # an older release wrote, or none, where the theme's own colorScheme is what
-    # the apply put there.
+    # Could an apply of this style have put its theme.json's colorScheme on a
+    # Windows Terminal profile, though no style folder has that name? Only an
+    # older release's could, so $true takes its record: of this very style,
+    # applied in Windows Terminal, without schemeByFolder. This release writes
+    # a colorScheme only when it names an installed style, and otherwise
+    # nothing, but records the style all the same; an apply in another terminal
+    # records it and never writes that settings.json; and no record can mean a
+    # reset cleared it. In each, trusting a theme.json that says `Campbell`
+    # would strip a profile the user set up by hand with Campbell.
+    #
+    # Half of the proof: the caller also asks Test-WTSchemeDefined.
+    param([Parameter(Mandatory)][string]$StyleName)
     $record = Get-CurrentStyleRecord
-    if (-not $record) { return $true }
+    if (-not $record) { return $false }
+    if ([string]$record.name -ne $StyleName) { return $false }
+    if ([string]$record.terminal -ne 'WindowsTerminal') { return $false }
     return -not ($record.PSObject.Properties.Match('schemeByFolder').Count -and $record.schemeByFolder -eq $true)
 }
 
