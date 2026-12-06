@@ -861,7 +861,9 @@ Describe 'deleting a style whose colorScheme is not its folder name still resets
             $plan.SchemeName | Should -Be 'Mine Scheme'
             Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
             $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
-            ($after.profiles.list | Where-Object name -eq 'PS').PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+            $p = $after.profiles.list | Where-Object name -eq 'PS'
+            $p | Should -Not -BeNullOrEmpty
+            $p.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
             @($after.schemes | Where-Object name -eq 'Mine Scheme').Count | Should -Be 0
         }
         It 'leaves the profile alone when this release recorded the apply' {
@@ -871,8 +873,10 @@ Describe 'deleting a style whose colorScheme is not its folder name still resets
             $plan.SchemeName | Should -BeNullOrEmpty
             Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
             $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
-            ($after.profiles.list | Where-Object name -eq 'PS').colorScheme | Should -Be 'Mine Scheme'
-            ($after.profiles.list | Where-Object name -eq 'PS').opacity     | Should -Be 80
+            $p = $after.profiles.list | Where-Object name -eq 'PS'
+            $p | Should -Not -BeNullOrEmpty
+            $p.colorScheme | Should -Be 'Mine Scheme'
+            $p.opacity     | Should -Be 80
         }
     }
 }

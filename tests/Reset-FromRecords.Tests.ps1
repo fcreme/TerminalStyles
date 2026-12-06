@@ -80,6 +80,7 @@ Describe 'reset answers from the tool''s own records' {
                 Reset-StyleDirect -Target 'PowerShell'
                 $script:written | Should -Not -BeNullOrEmpty
                 $p = $script:written.profiles.list | Where-Object name -eq 'PowerShell'
+                $p | Should -Not -BeNullOrEmpty
                 $p.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
                 $p.PSObject.Properties.Match('opacity').Count     | Should -Be 0
                 @($script:written.schemes | Where-Object name -eq 'One Dark').Count | Should -Be 0
@@ -96,7 +97,10 @@ Describe 'reset answers from the tool''s own records' {
                 script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; colorScheme = 'halo'; opacity = 80 }) $null @('halo')
                 Set-CurrentStyleRecord -StyleName 'halo' -Kind 'WindowsTerminal'
                 Reset-StyleDirect -Target 'PowerShell'
-                ($script:written.profiles.list | Where-Object name -eq 'PowerShell').PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+                $script:written | Should -Not -BeNullOrEmpty -Because 'a refused reset writes nothing, and a null profile has no colorScheme either'
+                $p = $script:written.profiles.list | Where-Object name -eq 'PowerShell'
+                $p | Should -Not -BeNullOrEmpty
+                $p.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
             }
             It 'still resets the record''s name when the recorded style''s theme.json does not parse' {
                 $d = script:New-RecordStyle 'halo'
@@ -104,7 +108,10 @@ Describe 'reset answers from the tool''s own records' {
                 script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; colorScheme = 'halo'; opacity = 80 }) $null @('halo')
                 Set-CurrentStyleRecord -StyleName 'halo' -Kind 'WindowsTerminal'
                 { Reset-StyleDirect -Target 'PowerShell' } | Should -Not -Throw
-                ($script:written.profiles.list | Where-Object name -eq 'PowerShell').PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+                $script:written | Should -Not -BeNullOrEmpty -Because 'a refused reset writes nothing, and a null profile has no colorScheme either'
+                $p = $script:written.profiles.list | Where-Object name -eq 'PowerShell'
+                $p | Should -Not -BeNullOrEmpty
+                $p.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
             }
             It 'refuses once the record has moved on, and names the style that sets that colorScheme' {
                 script:New-RecordStyle 'onedark' 'One Dark' | Out-Null

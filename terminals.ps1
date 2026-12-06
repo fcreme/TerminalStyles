@@ -506,9 +506,10 @@ function Get-CurrentStyleRecord {
 function Test-ThemeSchemeIsProof {
     # Could the last apply have written a colorScheme that is not a style
     # folder's name? $false when there is a record and it says schemeByFolder:
-    # since batch 3 a style whose theme.json says `Campbell` writes nothing to
-    # settings.json and is still recorded, so trusting that theme.json would
-    # strip a profile the user set up by hand with Campbell. $true for a record
+    # an apply now writes a colorScheme only when it names an installed style,
+    # and otherwise writes nothing to settings.json but still records the style.
+    # A style whose theme.json says `Campbell` is recorded that way, so trusting
+    # that theme.json would strip a profile the user set up by hand with Campbell. $true for a record
     # an older release wrote, or none, where the theme's own colorScheme is what
     # the apply put there.
     $record = Get-CurrentStyleRecord
