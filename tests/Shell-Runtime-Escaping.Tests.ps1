@@ -567,7 +567,9 @@ Describe 'the generated tstyles-cli.ps1 shim' {
                 Mock Get-HomebrewStableModuleRoot { '/opt/homebrew/opt/terminalstyles/libexec' }
                 Sync-ShellRuntime | Out-Null
                 $cli = [System.IO.File]::ReadAllText((Get-ShellCliPath), [System.Text.UTF8Encoding]::new($false))
-                $cli | Should -Match ([regex]::Escape("Import-Module '/opt/homebrew/opt/terminalstyles/libexec/TerminalStyles.psd1' -DisableNameChecking"))
+                # Join-Path as the helper does: the separator is a backslash on Windows.
+                $manifest = Join-Path '/opt/homebrew/opt/terminalstyles/libexec' 'TerminalStyles.psd1'
+                $cli | Should -Match ([regex]::Escape("Import-Module '$manifest' -DisableNameChecking"))
             } finally { $script:TStylesModuleRoot = $saved }
         }
 
