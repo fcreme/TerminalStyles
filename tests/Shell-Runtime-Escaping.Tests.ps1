@@ -166,7 +166,9 @@ BeforeAll {
     function script:New-ApplySandbox {
         param([string]$Name)
         $root = Join-Path $TestDrive $Name
-        $data = Join-Path $root 'data'
+        # A space in the folder name, as in macOS's own default data root
+        # ("Application Support"): every path the wrapper reads must survive it.
+        $data = Join-Path $root 'data dir'
         $bin  = Join-Path $root 'bin'
         $hm   = Join-Path $root 'home'
         foreach ($d in @($data, $bin, $hm)) {
@@ -174,6 +176,11 @@ BeforeAll {
         }
         Copy-Item -LiteralPath (Join-Path $script:repoRoot 'styles/sober/prompt.sh') `
                   -Destination (Join-Path $data 'current-prompt.sh') -Force
+        # The staged runtime the tests source, as the PowerShell side stages it,
+        # and the record an apply rewrites.
+        Copy-Item -LiteralPath (Join-Path $script:repoRoot 'shell/tstyles.sh') `
+                  -Destination (Join-Path $data 'tstyles.sh') -Force
+        [System.IO.File]::WriteAllText((Join-Path $data 'current-style.json'), "{`"style`":`"sober`"}`n")
         [System.IO.File]::WriteAllText((Join-Path $data 'tstyles-cli.ps1'), '')
         [System.IO.File]::WriteAllText((Join-Path $data 'current-style.osc'),
                                        "$([char]27)]4;0;#000000$([char]7)")
@@ -181,10 +188,21 @@ BeforeAll {
         $stub = @'
 #!/bin/sh
 # Stand-in for tstyles-cli.ps1. The last argument is the subcommand, exactly as
-# the wrapper passes it. Restages the prompt and prints one line; that is all.
+# the wrapper passes it. Restages files and prints one line; that is all.
 for _a in "$@"; do _sub="$_a"; done
 case "$_sub" in
-  eva) cp '__EVA__' "$TSTYLES_DATA/current-prompt.sh"; echo 'Style applied: eva' ;;
+  # An apply: the prompt, and the record's new appliedAt.
+  eva) cp '__EVA__' "$TSTYLES_DATA/current-prompt.sh"
+       echo '{"appliedAt":"eva"}' >> "$TSTYLES_DATA/current-style.json"
+       echo 'Style applied: eva' ;;
+  # An apply of the style already staged: the record changes, the prompt does not.
+  same) echo '{"appliedAt":"same"}' >> "$TSTYLES_DATA/current-style.json"
+        echo 'Style applied: same' ;;
+  # A refresh on a read-only command: the prompt changes, the record does not.
+  refresh) cp '__EVA__' "$TSTYLES_DATA/current-prompt.sh"; echo 'stub ran: refresh' ;;
+  # A newer runtime staged by the module.
+  newruntime) echo 'ts_probe_new() { echo TSPROBE-NEWHELPER; }' >> "$TSTYLES_DATA/tstyles.sh"
+              echo 'stub ran: newruntime' ;;
   *)   echo "stub ran: $_sub" ;;
 esac
 exit 0
@@ -194,6 +212,33 @@ exit 0
         [System.IO.File]::WriteAllText($stubPath, ($stub -replace "`r`n", "`n"))
         & chmod +x $stubPath
         return [pscustomobject]@{ Root = $root; Data = $data; Bin = $bin; Home = $hm }
+    }
+
+    # Run an rc body under a real pty in bash or zsh and return what the
+    # terminal showed. The body starts from the sandbox's data root and stub
+    # pwsh; -Top goes before both (a `set -u`, say). The rc ends in `exit` for
+    # the reason the idempotency test gives.
+    function script:Invoke-RcProbe {
+        param([string]$Shell, $Sandbox, [string]$Body, [string]$Top = '')
+        $rcText = @"
+$Top
+export TSTYLES_DATA='$($Sandbox.Data)'
+PATH='$($Sandbox.Bin)':"`$PATH"
+$Body
+exit
+"@
+        if ($Shell -eq 'bash') {
+            $rc = Join-Path $Sandbox.Root 'rc.sh'
+            [System.IO.File]::WriteAllText($rc, $rcText)
+            # macOS ships bash 3.2, where long options must precede short ones.
+            $exec = "exec bash --init-file '$rc' -i"
+        } else {
+            [System.IO.File]::WriteAllText((Join-Path $Sandbox.Root '.zshrc'), $rcText)
+            # -d suppresses the global rc files, so only the .zshrc above runs.
+            $exec = "ZDOTDIR='$($Sandbox.Root)'; export ZDOTDIR`nexec zsh -d -i"
+        }
+        $w = script:New-PtyWrapper -Dir $Sandbox.Root -Name "w-$Shell" -Exec $exec
+        return script:Invoke-UnderPty -Command $w -LogPath (Join-Path $Sandbox.Root 'log')
     }
 
     # `script` wants a single executable to hand the pty, so wrap the shell and
@@ -328,23 +373,144 @@ ts_cs '187;0;187'
     }
 }
 
-Describe 'the tstyles shell function does not reprint the banner' {
-
-    It 'only re-sources the prompt when the staged prompt actually changed' {
-        # The guard used to be exit-code-only, so every read-only subcommand
-        # (list, current, help) re-sourced current-prompt.sh and reprinted the
-        # style's whole ASCII banner. The comment above it claimed the exit code
-        # prevented exactly that; it never did.
-        $src = [System.IO.File]::ReadAllText($script:runtime, [System.Text.UTF8Encoding]::new($false))
-        $src | Should -Match '_ts_before='
-        $src | Should -Match '_ts_after='
-        $src | Should -Match '\$_ts_before" != "\$_ts_after'
+Describe 'the tstyles wrapper reloads the prompt when it should' -ForEach @(
+    @{ Shell = 'bash'; Skip = -not ($script:HasBash -and $script:HasScript) }
+    @{ Shell = 'zsh';  Skip = -not ($script:HasZsh -and $script:HasScript) }
+) {
+    # Gated on three staged files, not on the prompt alone: the record
+    # (current-style.json) says an apply happened, so it brings the banner; the
+    # prompt alone changing is a refresh and is quiet; the runtime changing is
+    # re-sourced first. Each case runs in bash and in zsh.
+    #
+    # The ambient state is read from the pty, never from the rc's own echo:
+    # `case` on the live prompt variable prints a marker only the behaviour can
+    # produce.
+    BeforeAll {
+        $script:Src = '. "$TSTYLES_DATA/tstyles.sh"'
+        $script:Probe = 'case "${PS1-}" in *PILOT*) echo TSPROBE-SWAPPED ;; *) echo TSPROBE-NOT-SWAPPED ;; esac'
     }
 
-    It 'still re-sources when there is no hashing tool available' {
-        # Failing open matters: a missed prompt swap is worse than a stray banner.
-        $src = [System.IO.File]::ReadAllText($script:runtime, [System.Text.UTF8Encoding]::new($false))
-        $src | Should -Match '-z "\$_ts_before" \] \|\| \[ -z "\$_ts_after"'
+    It '<Shell>: a second source brings the style prompt back without a second banner' -Skip:$Skip {
+        $sb = script:New-ApplySandbox -Name "again-$Shell"
+        Copy-Item (Join-Path $script:repoRoot 'styles/umbrella/prompt.sh') (Join-Path $sb.Data 'current-prompt.sh') -Force
+        $text = script:Invoke-RcProbe -Shell $Shell -Sandbox $sb -Body @"
+$($script:Src)
+PS1='TSPROBE-USERPROMPT'
+[ -n "`${ZSH_VERSION-}" ] && PROMPT='TSPROBE-USERPROMPT'
+$($script:Src)
+case "`${PS1-}" in TSPROBE-USERPROMPT) echo TSPROBE-STILL-USER ;; *) echo TSPROBE-RESTORED ;; esac
+"@
+        ([regex]::Matches($text, 'UMBRELLA CORP')).Count | Should -Be 1
+        $text | Should -Match 'TSPROBE-RESTORED'
+        $text | Should -Not -Match 'TSPROBE-STILL-USER'
+    }
+
+    It '<Shell>: re-applying the style a tab already has reloads its prompt' -Skip:$Skip {
+        $sb = script:New-ApplySandbox -Name "same-$Shell"
+        $text = script:Invoke-RcProbe -Shell $Shell -Sandbox $sb -Body @"
+$($script:Src)
+cp '$($script:repoRoot)/styles/eva/prompt.sh' "`$TSTYLES_DATA/current-prompt.sh"
+tstyles same
+$($script:Probe)
+"@
+        $text | Should -Match 'Style applied: same' -Because 'the stub CLI must be the one that ran'
+        $text | Should -Match 'TSPROBE-SWAPPED'
+    }
+
+    It '<Shell>: a refresh swaps the prompt without printing its banner' -Skip:$Skip {
+        $sb = script:New-ApplySandbox -Name "refresh-$Shell"
+        $text = script:Invoke-RcProbe -Shell $Shell -Sandbox $sb -Body @"
+$($script:Src)
+tstyles refresh
+$($script:Probe)
+"@
+        $text | Should -Match 'stub ran: refresh' -Because 'the stub CLI must be the one that ran'
+        $text | Should -Match 'TSPROBE-SWAPPED'
+        $text | Should -Not -Match 'ANTA BAKA'
+    }
+
+    It '<Shell>: an apply still prints the banner' -Skip:$Skip {
+        $sb = script:New-ApplySandbox -Name "apply-$Shell-banner"
+        $text = script:Invoke-RcProbe -Shell $Shell -Sandbox $sb -Body @"
+$($script:Src)
+tstyles eva
+$($script:Probe)
+"@
+        $text | Should -Match 'ANTA BAKA'
+        $text | Should -Match 'TSPROBE-SWAPPED'
+    }
+
+    It '<Shell>: a changed runtime is re-sourced from inside tstyles' -Skip:$Skip {
+        $sb = script:New-ApplySandbox -Name "newrt-$Shell"
+        $text = script:Invoke-RcProbe -Shell $Shell -Sandbox $sb -Body @"
+$($script:Src)
+tstyles newruntime; ts_probe_new
+"@
+        $text | Should -Match 'TSPROBE-NEWHELPER'
+        $text | Should -Not -Match 'command not found'
+    }
+
+    It '<Shell>: a read-only command reloads nothing' -Skip:$Skip {
+        $sb = script:New-ApplySandbox -Name "list-$Shell"
+        $text = script:Invoke-RcProbe -Shell $Shell -Sandbox $sb -Body @"
+$($script:Src)
+tstyles list
+$($script:Probe)
+"@
+        $text | Should -Match 'stub ran: list' -Because 'the stub CLI must be the one that ran'
+        $text | Should -Not -Match 'ANTA BAKA'
+        $text | Should -Match 'TSPROBE-NOT-SWAPPED' -Because 'sober''s prompt must still be the live one'
+    }
+
+    It '<Shell>: the user''s cat, cksum and uname do not run in the runtime''s place' -Skip:$Skip {
+        $sb = script:New-ApplySandbox -Name "alias-$Shell"
+        $text = script:Invoke-RcProbe -Shell $Shell -Sandbox $sb -Body @"
+alias cat='echo TSPROBE-CAT-RAN'
+cksum() { echo TSPROBE-CKSUM-RAN >> "`$TSTYLES_DATA/../ran"; command cksum "`$@"; }
+uname() { echo TSPROBE-UNAME-RAN >> "`$TSTYLES_DATA/../ran"; command uname "`$@"; }
+$($script:Src)
+tstyles eva
+$($script:Probe)
+"@
+        $text | Should -Match ([regex]::Escape("$([char]27)]4;0;#000000")) -Because 'the palette packet must be replayed'
+        $text | Should -Match 'TSPROBE-SWAPPED'
+        $text | Should -Not -Match 'TSPROBE-CAT-RAN'
+        # A function that only logs and forwards: a runtime that called cksum
+        # through it would still work, so the side effect is the evidence.
+        [System.IO.File]::Exists((Join-Path $sb.Root 'ran')) | Should -BeFalse `
+            -Because 'neither cksum nor uname may be reached through the user''s function'
+    }
+
+    It '<Shell>: the apply reload runs under set -u' -Skip:$Skip {
+        $sb = script:New-ApplySandbox -Name "nounset-$Shell"
+        $text = script:Invoke-RcProbe -Shell $Shell -Sandbox $sb -Top 'set -u' -Body @"
+$($script:Src)
+tstyles eva
+$($script:Probe)
+"@
+        $text | Should -Match 'TSPROBE-SWAPPED'
+        $text | Should -Not -Match 'unbound variable|parameter not set'
+    }
+}
+
+Describe 'the data-root fallback' {
+    It 'ignores a uname function' -Skip:(-not $script:HasBash) {
+        # Ambient uname is a user's to redefine; the function here claims the
+        # OTHER platform, so a runtime that called it would derive the wrong root.
+        $real = (& uname -s | Out-String).Trim()
+        $h = Join-Path $TestDrive 'home-uname'
+        New-Item -ItemType Directory -Path $h -Force | Out-Null
+        $fake = if ($real -eq 'Darwin') { 'Linux' } else { 'Darwin' }
+        $expected = if ($real -eq 'Darwin') { "$h/Library/Application Support/TerminalStyles" }
+                    else { "$h/.local/share/TerminalStyles" }
+        $out = script:Invoke-Shell -Shell 'bash' -Script @"
+unset OSTYPE TSTYLES_DATA XDG_DATA_HOME
+uname() { echo $fake; }
+HOME='$h'
+. '$($script:repoRoot)/shell/tstyles.sh'
+echo "ROOT=`$TSTYLES_DATA"
+"@
+        $out | Should -Match ([regex]::Escape("ROOT=$expected"))
     }
 }
 

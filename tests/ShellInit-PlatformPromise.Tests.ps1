@@ -70,13 +70,20 @@ Describe 'shell-init promises a styled tab exactly where the two halves agree' {
 
             # The data root the SHELL half derives, asked of the shell half.
             # HOME is set inside the generated script rather than in this
-            # process, and `uname` is shadowed by a function, which is what
-            # lets a macOS runner measure the MSYS answer.
+            # process, and `uname` is shadowed by an executable first on PATH,
+            # which is what lets a macOS runner measure the MSYS answer. Not a
+            # shell function: the runtime calls `command uname`, so that a
+            # user's own function cannot pick the data root.
             function script:Get-ShellDataRoot {
                 param([string]$Uname, [string]$HomeDir)
+                $fakeBin = Join-Path $TestDrive "bin-$Uname"
+                New-Item -ItemType Directory -Path $fakeBin -Force | Out-Null
+                $fake = Join-Path $fakeBin 'uname'
+                [System.IO.File]::WriteAllText($fake, "#!/bin/sh`nprintf '%s\n' '$Uname'`n")
+                & chmod +x $fake
                 $lines = @(
                     "HOME='$HomeDir'"
-                    "uname() { printf '%s\n' '$Uname'; }"
+                    "PATH='$fakeBin':`"`$PATH`""
                     'unset TSTYLES_DATA OSTYPE'
                     ". '$(Join-Path (Join-Path $script:repoRoot 'shell') 'tstyles.sh')' >/dev/null 2>&1"
                     'printf "%s\n" "$TSTYLES_DATA"'

@@ -38,7 +38,10 @@
 # --- Data root -------------------------------------------------------------
 # Mirrors Get-TStylesDataRoot in tstyles.ps1 -- keep in sync.
 if [ -z "${TSTYLES_DATA-}" ]; then
-    case "${OSTYPE:-$(uname -s)}" in
+    # `command` skips the user's aliases and functions: a `uname` of their own must
+    # not choose the data root. (OSTYPE is set by bash and zsh; this is the
+    # fallback for a POSIX sh.)
+    case "${OSTYPE:-$(command uname -s)}" in
         darwin*|Darwin) TSTYLES_DATA="$HOME/Library/Application Support/TerminalStyles" ;;
         *)      TSTYLES_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/TerminalStyles" ;;
     esac
@@ -279,7 +282,7 @@ ts_load() {
     # never displays the prompt this would set.
     [ -t 1 ] || return 0
 
-    # Once per shell. shell-init registers the same loader into BOTH ~/.bashrc
+    # Once per shell: the palette and the banner. shell-init registers the same loader into BOTH ~/.bashrc
     # and ~/.bash_profile -- .bash_profile because macOS Terminal.app starts
     # bash as a login shell and never reads .bashrc. But the widespread
     # convention is for .bash_profile to source .bashrc, and then both fire:
@@ -287,7 +290,13 @@ ts_load() {
     # TWICE on every new window. Set after the interactivity check, so a
     # non-interactive shell that returned above does not poison a later
     # interactive load in the same process.
+    #
+    # A second load still puts the style's prompt back, quietly. The first load
+    # may have been followed by something that replaced PS1/PROMPT (a framework
+    # the user's rc loads after this block, say), and sourcing the runtime again
+    # is how they ask for the style back. No banner: it was printed already.
     if [ -n "${_ts_loaded-}" ]; then
+        ts_prompt_load >/dev/null
         return 0
     fi
     _ts_loaded=1
@@ -300,12 +309,43 @@ ts_load() {
         if [ -n "${WEZTERM_PANE-}" ] && [ -e "$TSTYLES_DATA/wezterm-pertab" ]; then
             :
         else
-            cat "$TSTYLES_DATA/current-style.osc"
+            # `command` skips the user's `cat` alias or function: this runs in
+            # their shell on every new tab, and whatever they made `cat` into
+            # is not a file reader.
+            command cat "$TSTYLES_DATA/current-style.osc"
         fi
     fi
 
     # 2. Prompt + banner.
     ts_prompt_load
+}
+
+# --- Change detection for the wrapper ---------------------------------------
+# _ts_sums sets _ts_sum_rt, _ts_sum_pr and _ts_sum_rec to "<crc> <size>" for the
+# staged runtime, prompt and apply record, each empty when its file is missing
+# or cksum is not there. One cksum call, not one per file: it runs twice on
+# every `tstyles` command.
+#
+# `command` skips a `cksum` the user defined or aliased. cksum is POSIX, so it
+# is on every macOS and Linux where shasum or md5sum may not be; only a change
+# matters here, not the algorithm. The path is the
+# REST of each output line, so the data root's space (macOS's "Application
+# Support") survives. Each file is matched by its name's suffix, not by its
+# position, since a missing file drops its line.
+_ts_sums() {
+    _ts_sum_rt=''
+    _ts_sum_pr=''
+    _ts_sum_rec=''
+    while read -r _ts_k _ts_z _ts_f; do
+        case "$_ts_f" in
+            */tstyles.sh) _ts_sum_rt="$_ts_k $_ts_z" ;;
+            */current-prompt.sh) _ts_sum_pr="$_ts_k $_ts_z" ;;
+            */current-style.json) _ts_sum_rec="$_ts_k $_ts_z" ;;
+        esac
+    done <<_TS_SUMS_EOF_
+$(command cksum "$TSTYLES_DATA/tstyles.sh" "$TSTYLES_DATA/current-prompt.sh" "$TSTYLES_DATA/current-style.json" 2>/dev/null)
+_TS_SUMS_EOF_
+    unset _ts_k _ts_z _ts_f
 }
 
 # --- The `tstyles` command for non-PowerShell shells ------------------------
@@ -325,14 +365,14 @@ tstyles() {
         # much as on macOS -- the data root a few lines up derives an XDG path
         # for exactly that host, and then this line told them to run Homebrew.
         #
-        # `uname -s` again rather than a variable from the data-root branch:
+        # `command uname -s` again rather than a variable from the data-root branch:
         # that branch runs only when TSTYLES_DATA is unset (the documented
         # sandbox seam), so there is nothing to reuse. It stays INSIDE this
         # branch on purpose. Hoisting it to file scope would put a subprocess
         # in every interactive shell start, which this file's header exists to
         # avoid; here it is a cold path, reached once, when the CLI cannot run
         # at all.
-        case "$(uname -s)" in
+        case "$(command uname -s)" in
             Darwin)
                 printf 'tstyles: PowerShell not found. Install it with: brew install powershell\n' >&2
                 ;;
@@ -347,44 +387,55 @@ tstyles() {
         return 1
     fi
 
-    # Fingerprint the staged prompt before the call so we can tell an apply
-    # (which rewrites it) from a read-only subcommand (which does not).
-    _ts_before=''
-    if [ -r "$TSTYLES_DATA/current-prompt.sh" ]; then
-        if command -v shasum >/dev/null 2>&1; then
-            _ts_before=$(shasum "$TSTYLES_DATA/current-prompt.sh" 2>/dev/null)
-        elif command -v md5sum >/dev/null 2>&1; then
-            _ts_before=$(md5sum "$TSTYLES_DATA/current-prompt.sh" 2>/dev/null)
-        fi
-    fi
+    # Fingerprint the three staged files before the call, so we can tell what
+    # the call did to them (see the reload rules below).
+    _ts_sums
+    _ts_b_rt=$_ts_sum_rt
+    _ts_b_pr=$_ts_sum_pr
+    _ts_b_rec=$_ts_sum_rec
 
     "$_ts_exe" -NoProfile -File "$TSTYLES_DATA/tstyles-cli.ps1" "$@"
     _ts_rc=$?
 
-    # Re-apply the staged prompt in this shell, so `tstyles eva` recolors the
-    # window AND swaps the prompt without waiting for a new tab.
+    # Bring this shell up to date with what the call staged, so `tstyles eva`
+    # recolors the window AND swaps the prompt without waiting for a new tab.
+    # Nothing is reloaded unless a staged file changed: every read-only
+    # subcommand -- list, current, help, font with no argument -- also exits 0,
+    # and re-sourcing the prompt reprints the style's whole ASCII banner, so
+    # `tstyles list` painted one above the listing every single time.
     #
-    # Gated on the staged prompt actually CHANGING, not merely on exit code 0.
-    # Every read-only subcommand -- list, current, help, font with no argument --
-    # also exits 0, and re-sourcing reprints the style's whole ASCII banner. So
-    # `tstyles list` painted a banner above the listing every single time. The
-    # comment here used to say that was what the exit-code check prevented; it
-    # never did.
-    if [ $_ts_rc -eq 0 ] && [ -r "$TSTYLES_DATA/current-prompt.sh" ]; then
-        _ts_after=''
-        if command -v shasum >/dev/null 2>&1; then
-            _ts_after=$(shasum "$TSTYLES_DATA/current-prompt.sh" 2>/dev/null)
-        elif command -v md5sum >/dev/null 2>&1; then
-            _ts_after=$(md5sum "$TSTYLES_DATA/current-prompt.sh" 2>/dev/null)
-        fi
-        # No hashing tool: fall back to the old behaviour rather than never
-        # re-sourcing, since a missed prompt swap is worse than a stray banner.
-        if [ -z "$_ts_before" ] || [ -z "$_ts_after" ] || [ "$_ts_before" != "$_ts_after" ]; then
+    # Three files, three meanings:
+    #   tstyles.sh          a newer runtime was staged (a module update). Source
+    #                       it first, so what follows runs the new code.
+    #   current-style.json  an apply happened. Its record is rewritten on every
+    #                       apply, including a re-apply of the style this shell
+    #                       already wears, so the prompt file alone cannot say.
+    #                       Reload WITH the banner: the apply is the event.
+    #   current-prompt.sh   changed without a new record: something refreshed the
+    #                       staged prompt (another tab's apply, a read-only
+    #                       command restaging it). Swap the prompt, quietly.
+    if [ $_ts_rc -eq 0 ]; then
+        _ts_sums
+        if [ -z "$_ts_b_rt$_ts_b_pr$_ts_b_rec$_ts_sum_rt$_ts_sum_pr$_ts_sum_rec" ]; then
+            # No cksum, or no staged file: fall back to the old behaviour rather
+            # than never re-sourcing, since a missed prompt swap is worse than a
+            # stray banner.
             ts_prompt_load
+        else
+            if [ -n "$_ts_sum_rt" ] && [ "$_ts_sum_rt" != "$_ts_b_rt" ]; then
+                . "$TSTYLES_DATA/tstyles.sh"
+            fi
+            if [ "$_ts_sum_rec" != "$_ts_b_rec" ]; then
+                ts_prompt_load
+            elif [ "$_ts_sum_pr" != "$_ts_b_pr" ]; then
+                ts_prompt_load >/dev/null
+            fi
         fi
-        unset _ts_before _ts_after
     fi
-    return $_ts_rc
+    # The exit status has to outlive its own variable; "$@" is no longer needed.
+    set -- "$_ts_rc"
+    unset _ts_exe _ts_c _ts_rc _ts_b_rt _ts_b_pr _ts_b_rec _ts_sum_rt _ts_sum_pr _ts_sum_rec
+    return "$1"
 }
 
 # Load last, once every helper above and the `tstyles` function exist: a style's
