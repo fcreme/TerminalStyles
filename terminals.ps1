@@ -456,8 +456,9 @@ function Test-StyledHost {
 function Get-CurrentStyleRecordPath {
     # Where the "which style is applied" record lives. Every apply writes it,
     # on Windows Terminal too (Apply-StyleDirect, the picker, apply.ps1):
-    # Get-CurrentStyleName falls back to it when current-style.ps1 has nothing
-    # to byte-compare (-KeepPrompt, or a style with no profile.ps1). Off
+    # Get-CurrentStyleName asks it first, and is left with only it when
+    # current-style.ps1 has nothing to byte-compare (-KeepPrompt, or a style
+    # with no profile.ps1). Off
     # Windows Terminal it is also what the startup re-emit reads to restore
     # colors in a new tab.
     Join-Path $script:TStylesDataRoot 'current-style.json'

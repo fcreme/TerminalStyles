@@ -1089,7 +1089,7 @@ function Set-CurrentStylePrompt {
     -KeepPrompt, or for a style that ships no profile.ps1, the previous style's
     file is removed: the loader sits at the end of $PROFILE, so a stale file
     loads that style's banner and prompt over Oh My Posh or Starship in every
-    new tab, and Get-CurrentStyleName byte-matches it before the record. The
+    new tab, and Get-CurrentStyleName byte-matches it when the record does not settle it. The
     guard belongs on the copy, not around this call -- apply.ps1's inline copy
     put it on the outer `if` and skipped the removal with it.
 
@@ -1514,9 +1514,10 @@ function Apply-StyleDirect {
         $promptResult = Set-CurrentStylePrompt -StyleDir $styleDir -KeepPrompt:$KeepPrompt
     }
 
-    # Record the choice. Get-CurrentStyleName answers by byte-comparing
-    # current-style.ps1 against each style's profile.ps1, and falls back to this
-    # record when there is nothing to compare -- which is exactly the case for a
+    # Record the choice. Get-CurrentStyleName asks this record first, and
+    # byte-compares current-style.ps1 against each style's profile.ps1 only when
+    # the loaded prompt is not the recorded style's. It is also the only answer
+    # when there is nothing to compare -- exactly the case for a
     # style that ships no profile.ps1, and for -KeepPrompt. Without it the
     # branch above DELETES current-style.ps1 and nothing else remembers, so
     # `tstyles current` printed "(no bundled style currently active)", `tstyles
