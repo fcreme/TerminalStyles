@@ -481,6 +481,35 @@ $($script:Probe)
             -Because 'neither cksum nor uname may be reached through the user''s function'
     }
 
+    It '<Shell>: a user IFS of newline does not turn a read-only command into a reload' -Skip:$Skip {
+        # The wrapper parses cksum's output with `read`, which splits on the
+        # AMBIENT IFS. With IFS set to a newline by the user's rc the sums came
+        # back empty, the fail-open branch fired, and every command reloaded
+        # the prompt with its banner. umbrella is staged so a reload is visible
+        # as a second banner.
+        $sb = script:New-ApplySandbox -Name "ifs-list-$Shell"
+        Copy-Item (Join-Path $script:repoRoot 'styles/umbrella/prompt.sh') (Join-Path $sb.Data 'current-prompt.sh') -Force
+        $text = script:Invoke-RcProbe -Shell $Shell -Sandbox $sb -Body @"
+IFS=`$'\n'
+$($script:Src)
+tstyles list
+"@
+        $text | Should -Match 'stub ran: list' -Because 'the stub CLI must be the one that ran'
+        ([regex]::Matches($text, 'UMBRELLA CORP')).Count | Should -Be 1
+    }
+
+    It '<Shell>: an apply under a user IFS of newline still swaps the prompt' -Skip:$Skip {
+        $sb = script:New-ApplySandbox -Name "ifs-apply-$Shell"
+        $text = script:Invoke-RcProbe -Shell $Shell -Sandbox $sb -Body @"
+IFS=`$'\n'
+$($script:Src)
+tstyles eva
+$($script:Probe)
+"@
+        $text | Should -Match 'ANTA BAKA'
+        $text | Should -Match 'TSPROBE-SWAPPED'
+    }
+
     It '<Shell>: the apply reload runs under set -u' -Skip:$Skip {
         $sb = script:New-ApplySandbox -Name "nounset-$Shell"
         $text = script:Invoke-RcProbe -Shell $Shell -Sandbox $sb -Top 'set -u' -Body @"

@@ -336,7 +336,11 @@ _ts_sums() {
     _ts_sum_rt=''
     _ts_sum_pr=''
     _ts_sum_rec=''
-    while read -r _ts_k _ts_z _ts_f; do
+    # IFS=' ' on the read itself: this runs in the user's shell, and an rc that
+    # sets IFS to a newline (a common idiom) would make `read` leave the whole
+    # line in the first name, every sum empty, and the fail-open reload fire on
+    # every command. The assignment prefix is scoped to `read`, so nothing leaks.
+    while IFS=' ' read -r _ts_k _ts_z _ts_f; do
         case "$_ts_f" in
             */tstyles.sh) _ts_sum_rt="$_ts_k $_ts_z" ;;
             */current-prompt.sh) _ts_sum_pr="$_ts_k $_ts_z" ;;
