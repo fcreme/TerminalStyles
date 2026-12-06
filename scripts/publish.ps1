@@ -185,12 +185,12 @@ Write-Host "  Smoke test: staged module imports and every shipped function resol
 # where a conversion would happen.
 $crlfOffenders = @(
     Get-ChildItem -LiteralPath $stageRoot -Recurse -File |
-    Where-Object { $_.Extension -in '.sh', '.js' } |
+    Where-Object { $_.Extension -in '.sh', '.js', '.ps1', '.psm1', '.psd1' } |
     Where-Object { [System.IO.File]::ReadAllBytes($_.FullName) -contains 13 } |
     ForEach-Object { $_.FullName.Substring($stageRoot.Length).TrimStart('/', '\') }
 )
 if ($crlfOffenders.Count -gt 0) {
-    throw ("Staged shell files carry a carriage return, which zsh and bash read as part of " +
+    throw ("Staged shell and PowerShell files carry a carriage return, which zsh and bash read as part of " +
            "the token: " + ($crlfOffenders -join ', ') + ". Nothing was published.")
 }
 $shCount = @(Get-ChildItem -LiteralPath $stageRoot -Recurse -File |
@@ -199,7 +199,7 @@ if ($shCount -lt 10) {
     throw ("Only $shCount .sh files staged -- the runtime plus one prompt.sh per style is more " +
            "than ten, so the check above was looking at almost nothing. Nothing was published.")
 }
-Write-Host "  Line endings: $shCount shell files staged, none carrying a carriage return." -ForegroundColor DarkGray
+Write-Host "  Line endings: $shCount .sh files staged; no shell and PowerShell files carry a carriage return." -ForegroundColor DarkGray
 
 Write-Host ''
 Write-Host "Staged TerminalStyles $($manifest.Version) at:" -ForegroundColor Cyan

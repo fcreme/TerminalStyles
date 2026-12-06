@@ -386,6 +386,24 @@ Describe 'the loader block quotes the path safely' {
             $block | Should -Not -Match '\[ -r "'
         }
 
+        It 'has no carriage return even when terminals.ps1 was checked out with CRLF' {
+            # A Windows checkout without eol=lf turns the here-string's newlines
+            # into CRLF, and the block lands in ~/.zshrc with a CR on every line.
+            # Simulated by parsing a CRLF copy of the source and running its
+            # Get-ShellLoaderBlock.
+            $src = [System.IO.File]::ReadAllText((Join-Path (Split-Path $PSScriptRoot -Parent) 'terminals.ps1')).Replace("`n", "`r`n")
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
+            $fn = $ast.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq 'Get-ShellLoaderBlock' }, $true)
+            $fn | Should -Not -BeNullOrEmpty
+            $fn.Extent.Text | Should -Match "`r`n" -Because 'the simulated function must itself be CRLF or this measures nothing'
+            # Defined and called in a child scope of a script block bound to the
+            # module, so it sees the module's helpers and nothing leaks out.
+            $sb = (Get-Module TerminalStyles).NewBoundScriptBlock([scriptblock]::Create($fn.Extent.Text + "`r`nGet-ShellLoaderBlock"))
+            $block = & $sb
+            $block | Should -Match 'TerminalStyles BEGIN' -Because 'an empty result would satisfy the check below vacuously'
+            $block | Should -Not -Match "`r"
+        }
+
         It 'closes and reopens around an apostrophe, the one char it cannot carry' {
             $src = (Get-Command Get-ShellLoaderBlock).ScriptBlock.ToString()
             $src | Should -Match "Replace\(" -Because 'an apostrophe in the path needs escaping'
@@ -1148,6 +1166,53 @@ Describe 'Sync-ShellRuntime says WHICH staging failure happened' {
             $said | Should -Match ([regex]::Escape($script:data)) `
                 -Because 'the directory that refused the write is the one the user has to fix'
             $said | Should -Match 'denied' -Because 'the reason the write failed is the actionable half'
+        }
+    }
+}
+
+
+Describe 'Find-ShellLoaderBlockWithCR' {
+    InModuleScope TerminalStyles {
+        BeforeAll {
+            $script:utf8 = [System.Text.UTF8Encoding]::new($false)
+            $script:blk = "# ===== TerminalStyles BEGIN =====`nif [ -r '/x/tstyles.sh' ]; then . '/x/tstyles.sh'; fi`n# ===== TerminalStyles END =====`n"
+        }
+
+        It 'names a file whose block has CRLF line endings' {
+            $rc = Join-Path $TestDrive 'crlf-block.zshrc'
+            [System.IO.File]::WriteAllText($rc, "export A=1`n" + $script:blk.Replace("`n", "`r`n"), $script:utf8)
+            @(Find-ShellLoaderBlockWithCR -Path $rc) | Should -BeExactly @($rc)
+        }
+
+        It 'ignores CRLF outside the block' {
+            $rc = Join-Path $TestDrive 'crlf-user.zshrc'
+            [System.IO.File]::WriteAllText($rc, "export A=1`r`nexport B=2`r`n" + $script:blk + "alias x=y`r`n", $script:utf8)
+            @(Find-ShellLoaderBlockWithCR -Path $rc).Count | Should -Be 0
+        }
+
+        It 'ignores a file with no block, and a missing file' {
+            $rc = Join-Path $TestDrive 'plain.zshrc'
+            [System.IO.File]::WriteAllText($rc, "export A=1`r`n", $script:utf8)
+            @(Find-ShellLoaderBlockWithCR -Path $rc, (Join-Path $TestDrive 'nope')).Count | Should -Be 0
+        }
+
+        It 'returns only the offending paths out of several' {
+            $bad = Join-Path $TestDrive 'bad.zshrc'
+            $good = Join-Path $TestDrive 'good.zshrc'
+            [System.IO.File]::WriteAllText($bad, $script:blk.Replace("`n", "`r`n"), $script:utf8)
+            [System.IO.File]::WriteAllText($good, $script:blk, $script:utf8)
+            @(Find-ShellLoaderBlockWithCR -Path $good, $bad) | Should -BeExactly @($bad)
+        }
+
+        It 'writes nothing' {
+            $rc = Join-Path $TestDrive 'ro.zshrc'
+            [System.IO.File]::WriteAllText($rc, $script:blk.Replace("`n", "`r`n"), $script:utf8)
+            [System.IO.File]::SetLastWriteTimeUtc($rc, [datetime]'2020-01-01T00:00:00Z')
+            $bytes = [System.IO.File]::ReadAllBytes($rc)
+            $when = [System.IO.File]::GetLastWriteTimeUtc($rc)
+            $null = Find-ShellLoaderBlockWithCR -Path $rc
+            [System.IO.File]::ReadAllBytes($rc) | Should -BeExactly $bytes
+            [System.IO.File]::GetLastWriteTimeUtc($rc) | Should -Be $when
         }
     }
 }

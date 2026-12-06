@@ -999,12 +999,18 @@ function Get-ShellLoaderBlock {
     # every shell forever. Single quotes make every byte literal; an embedded
     # apostrophe is closed, escaped and reopened, which is the only character
     # single quotes cannot carry.
+    #
+    # Written LF-only whatever this file was checked out with. A here-string
+    # takes its newlines from the source file, so a Windows checkout that
+    # converted terminals.ps1 to CRLF (.gitattributes pins *.ps1 to LF now)
+    # wrote a carriage return on every line of the block into ~/.zshrc, and zsh
+    # and bash read a CR as part of the token: `fi^M` is not `fi`.
     $runtime = (Get-ShellRuntimePath).Replace("'", "'\''")
     return @"
 # ===== TerminalStyles BEGIN =====
 if [ -r '$runtime' ]; then . '$runtime'; fi
 # ===== TerminalStyles END =====
-"@
+"@ -replace "`r`n", "`n" -replace "`r", "`n"
 }
 
 function Get-ShellRcCandidate {
@@ -1478,6 +1484,29 @@ function Save-FirstTouchBackup {
     } catch { return $null }
 }
 
+function Get-ShellLoaderSpanPattern {
+    # The BEGIN..END span of the loader block, as a regex for use with the
+    # Singleline option. The one copy: Register-ShellLoader refreshes with it and
+    # Find-ShellLoaderBlockWithCR looks inside the same span.
+    #
+    # The span is TEMPERED -- it may not cross a second BEGIN -- and that is
+    # the whole of what keeps this path from eating the user's own lines.
+    # `BEGIN .*? END` under Singleline is lazy in the END, not in the BEGIN:
+    # the match still starts at the FIRST BEGIN in the file and runs to the
+    # first END anywhere after it. So an rc file carrying a stray or
+    # duplicated BEGIN -- a hand edit, a merged dotfile, an interrupted
+    # write, the inputs Unregister-ShellLoader's docstring already names --
+    # had every line between that marker and the real block's END replaced
+    # by this three-line block. With no way back: Register-ShellLoader's
+    # first-touch rule skips a file that already carries a BEGIN, so the one path that can
+    # destroy content the user wrote was the one path that never took a
+    # copy. Refusing to cross a BEGIN makes the match fail at the stray
+    # marker and start again at the real one, which is the block we own.
+    $begin = '# ===== TerminalStyles BEGIN ====='
+    $end   = '# ===== TerminalStyles END ====='
+    return [regex]::Escape($begin) + '(?:(?!' + [regex]::Escape($begin) + ')[\s\S])*?' + [regex]::Escape($end)
+}
+
 function Register-ShellLoader {
     # Add (or refresh) the loader block in one rc file. Returns the action taken
     # so the caller can report it: 'added', 'updated', 'unchanged', 'skipped',
@@ -1546,20 +1575,8 @@ function Register-ShellLoader {
     $block = ConvertTo-RcFileText -Text $block -Encoding $enc
 
     if ($content -match [regex]::Escape($begin)) {
-        # The span is TEMPERED -- it may not cross a second BEGIN -- and that is
-        # the whole of what keeps this path from eating the user's own lines.
-        # `BEGIN .*? END` under Singleline is lazy in the END, not in the BEGIN:
-        # the match still starts at the FIRST BEGIN in the file and runs to the
-        # first END anywhere after it. So an rc file carrying a stray or
-        # duplicated BEGIN -- a hand edit, a merged dotfile, an interrupted
-        # write, the inputs Unregister-ShellLoader's docstring already names --
-        # had every line between that marker and the real block's END replaced
-        # by this three-line block. With no way back: the first-touch rule below
-        # skips a file that already carries a BEGIN, so the one path that can
-        # destroy content the user wrote was the one path that never took a
-        # copy. Refusing to cross a BEGIN makes the match fail at the stray
-        # marker and start again at the real one, which is the block we own.
-        $pattern = [regex]::Escape($begin) + '(?:(?!' + [regex]::Escape($begin) + ')[\s\S])*?' + [regex]::Escape($end)
+        # The span is TEMPERED; Get-ShellLoaderSpanPattern says why.
+        $pattern = Get-ShellLoaderSpanPattern
         # A BEGIN with no END to close it. Everything below assumes the span
         # exists: the Replace would match nothing, write the identical bytes
         # back and report 'updated'. Checked before the -Force branch, because
@@ -1640,6 +1657,34 @@ function Test-ShellLoaderPresent {
     return $content.Contains('# ===== TerminalStyles BEGIN =====')
 }
 
+function Find-ShellLoaderBlockWithCR {
+    <#
+    .SYNOPSIS
+    The rc files whose TerminalStyles block carries a carriage return. Reads;
+    never writes.
+
+    .DESCRIPTION
+    A block written from a CRLF checkout of terminals.ps1 has a CR on every
+    line, which zsh and bash read as part of the token, so the file dies where
+    the loader is sourced. Writing the block LF-only stops new ones; this finds
+    the ones already there. CRs elsewhere in the file are the user's own and do
+    not count: only the BEGIN..END span Register-ShellLoader refreshes is looked
+    at (Get-ShellLoaderSpanPattern).
+
+    Read through Read-RcFileText, as Register-ShellLoader reads the file. A
+    missing or unreadable file is skipped without a word: nothing can be said
+    about what it holds, and the caller names what it found.
+    #>
+    param([Parameter(Mandatory)][string[]]$Path)
+    $pattern = Get-ShellLoaderSpanPattern
+    foreach ($p in $Path) {
+        if (-not (Test-Path -LiteralPath $p)) { continue }
+        try { $text = (Read-RcFileText -Path $p).Text } catch { continue }
+        $m = [regex]::Match($text, $pattern, 'Singleline')
+        if ($m.Success -and $m.Value.Contains("`r")) { $p }
+    }
+}
+
 function Get-UninstallShellRcTarget {
     <#
     .SYNOPSIS
@@ -1671,9 +1716,7 @@ function Remove-ShellLoaderBlockText {
     # anchored at the first BEGIN would swallow everything up to the first END,
     # so a stray BEGIN above a real block cost the user's own lines.
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Text)
-    $begin = '# ===== TerminalStyles BEGIN ====='
-    $end   = '# ===== TerminalStyles END ====='
-    $pattern = '\r?\n?' + [regex]::Escape($begin) + '(?:(?!' + [regex]::Escape($begin) + ')[\s\S])*?' + [regex]::Escape($end) + '\r?\n?'
+    $pattern = '\r?\n?' + (Get-ShellLoaderSpanPattern) + '\r?\n?'
     [regex]::Replace($Text, $pattern, "`n", 'Singleline')
 }
 
