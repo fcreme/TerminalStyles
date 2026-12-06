@@ -883,11 +883,11 @@ Describe 'deleting the active style that lives on profiles.defaults resets profi
             Mock Get-TerminalKind { 'AppleTerminal' }
             $plan = Get-StyleDeletePlan -Name 'mine' -Target 'defaults'
             $plan.WasActive | Should -BeTrue -Because 'otherwise the WasActive branch is never read'
-            $plan.PSObject.Properties.Match('ResetsDefaults').Count | Should -Be 1
-            $plan.ResetsDefaults | Should -BeFalse
+            $plan.PSObject.Properties.Match('StyleHolder').Count | Should -Be 1
+            $plan.StyleHolder | Should -BeNullOrEmpty -Because 'there is no Windows Terminal profile to hold it'
             (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String) | Should -Not -Match 'profiles\.defaults'
         }
-        It 'does not name profiles.defaults when the style sits on one profile' {
+        It 'does not say RESET profiles.defaults when the style sits on one profile' {
             $obj = [pscustomobject]@{
                 schemes  = @([pscustomobject]@{ name = 'mine' })
                 profiles = [pscustomobject]@{ list = @([pscustomobject]@{ name = 'PS'; guid = '{x}'; colorScheme = 'mine' }) }
@@ -896,9 +896,10 @@ Describe 'deleting the active style that lives on profiles.defaults resets profi
                 ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
             $plan = Get-StyleDeletePlan -Name 'mine' -Target 'defaults'
             $plan.WasActive | Should -BeTrue -Because 'otherwise the WasActive branch is never read'
-            $plan.PSObject.Properties.Match('ResetsDefaults').Count | Should -Be 1
-            $plan.ResetsDefaults | Should -BeFalse
-            (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String) | Should -Not -Match 'profiles\.defaults'
+            $plan.StyleHolder | Should -Be 'neither'
+            $shown = Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String -Width 500
+            $shown | Should -Not -MatchExactly 'RESET'
+            $shown | Should -Match "No profile is reset: profiles\.defaults does not wear 'mine'"
         }
     }
 }
@@ -930,6 +931,7 @@ Describe 'planning a delete says nothing when settings.json cannot be found' {
             }
             $all.Count | Should -Be 1 -Because 'only the plan comes back; a finder message would be a second object'
             $all[0].WasActive   | Should -BeTrue
+            $all[0].StyleHolder | Should -Be 'unknown'
             $all[0].ResetTarget | Should -Be 'PS'
         }
     }
@@ -997,8 +999,8 @@ Describe 'a copied style on profiles.defaults is found by the colorScheme its th
             $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
             $plan.WasActive   | Should -BeTrue -Because 'otherwise no reset is planned and this measures nothing'
             $plan.SchemeName  | Should -BeNullOrEmpty -Because 'this release''s record gates the theme.json proof off'
-            $plan.ResetsDefaults | Should -BeTrue
-            $plan.ResetTarget    | Should -Be 'defaults'
+            $plan.StyleHolder | Should -Be 'defaults'
+            $plan.ResetTarget | Should -Be 'defaults'
             (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String) | Should -Match 'RESET profiles\.defaults'
 
             $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String
@@ -1014,9 +1016,8 @@ Describe 'a copied style on profiles.defaults is found by the colorScheme its th
             Set-CurrentStyleRecord -StyleName 'mine' -Kind 'WindowsTerminal'
             $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
             $plan.WasActive | Should -BeTrue -Because 'otherwise no reset is planned and this measures nothing'
-            $plan.PSObject.Properties.Match('ResetsDefaults').Count | Should -Be 1
-            $plan.ResetsDefaults | Should -BeFalse
-            $plan.ResetTarget    | Should -Be 'PS'
+            $plan.StyleHolder | Should -Be 'neither'
+            $plan.ResetTarget | Should -Be 'PS'
 
             Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
             $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
@@ -1062,6 +1063,18 @@ Describe 'deleting a shadowing style that lives on profiles.defaults re-applies 
             Invoke-TerminalStyleDelete -Name 'eva' -Target 'PS' -Yes 6>&1 | Out-Null
             Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $StyleName -eq 'eva' -and $Target -eq 'defaults' }
             Should -Invoke Reset-StyleDirect -Times 0 -Exactly
+        }
+        It 're-applies to the target, and leaves the prompt to the apply, when no profile wears it' {
+            [System.IO.File]::WriteAllText($script:fakeSettings,
+                '{"profiles":{"list":[{"name":"PS","guid":"{x}"}]}}', [System.Text.UTF8Encoding]::new($false))
+            $plan = Get-StyleDeletePlan -Name 'eva' -Target 'PS'
+            $plan.WasActive   | Should -BeTrue
+            $plan.StyleHolder | Should -Be 'neither'
+            $out = Invoke-TerminalStyleDelete -Name 'eva' -Target 'PS' -Yes 6>&1 | Out-String -Width 500
+            $out | Should -Match "RE-APPLY the bundled 'eva' now"
+            $out | Should -Not -Match 'No profile is reset'
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $StyleName -eq 'eva' -and $Target -eq 'PS' }
+            Test-Path -LiteralPath $script:TStylesCurrent | Should -BeTrue
         }
     }
 }
@@ -1122,8 +1135,10 @@ Describe 'deleting a style whose colorScheme is not its folder name still resets
             $before = [System.IO.File]::ReadAllText($script:fakeSettings)
             $before | Should -Match 'Mine Scheme' -Because 'the profile has to carry the scheme the style names'
             (Get-StyleDeletePlan -Name 'mine').WasActive | Should -BeTrue -Because 'otherwise no reset is asked for'
-            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String -Width 500
             $out | Should -Match 'Deleted mine\.'
+            $out | Should -Match 'No profile is reset' -Because 'the consent screen may not promise what the delete will not do'
+            $out | Should -Not -MatchExactly 'RESET'
             [System.IO.File]::ReadAllText($script:fakeSettings) | Should -BeExactly $before
         }
         It 'clears the record of the style it deleted' {
@@ -1210,6 +1225,142 @@ Describe 'a run of real commands' {
             script:Invoke-RunDelete | Should -Match 'Deleted mine\.'
             script:Read-RunSettings | Should -BeExactly $before
         }
+
+        # A delete's reset follows the style, and its consent screen says where.
+        It 'resets no profile when the session''s was reset and only Ubuntu still wears the style' {
+            script:Invoke-RunApply 'mine'
+            script:Invoke-RunApply 'mine' 'Ubuntu'
+            script:Invoke-RunReset 'PowerShell' | Should -Match "Reset 'PowerShell'"
+            Get-CurrentStyleName | Should -Be 'mine' -Because 'otherwise the delete has nothing to undo'
+            [System.IO.File]::Exists($script:TStylesCurrent) | Should -BeFalse -Because 'the reset took the prompt'
+            $before = script:Read-RunSettings
+
+            $out = script:Invoke-RunDelete
+            $out | Should -Match "  - No profile is reset: neither 'PowerShell' nor profiles\.defaults wears 'mine'"
+            $out | Should -Not -MatchExactly 'RESET|REMOVE'
+            $out | Should -Not -Match 'carries no TerminalStyles style|restore your default prompt'
+            script:Read-RunSettings | Should -BeExactly $before
+            # The record is left, so the profile that wears the deleted style can be reset.
+            script:Invoke-RunReset 'Ubuntu' | Should -Match "Reset 'Ubuntu' to its unstyled default"
+            script:Get-RunScheme 'Ubuntu' | Should -BeNullOrEmpty
+        }
+        It 'removes the prompt and resets no profile when another PowerShell profile wears the style' {
+            script:Invoke-RunApply 'mine' 'Windows PowerShell'
+            $before = script:Read-RunSettings
+
+            $out = script:Invoke-RunDelete
+            $out | Should -Match "  - REMOVE its prompt from new PowerShell tabs\. No profile is reset: neither 'PowerShell' nor profiles\.defaults wears 'mine'"
+            $out | Should -Not -MatchExactly 'RESET'
+            $out | Should -Not -Match 'carries no TerminalStyles style|prompt stays'
+            [regex]::Matches($out, 'restore your default prompt').Count | Should -Be 1
+            [System.IO.File]::Exists($script:TStylesCurrent) | Should -BeFalse
+            script:Read-RunSettings | Should -BeExactly $before
+        }
+        It 'says so when the prompt it promised to remove cannot be removed' {
+            script:Invoke-RunApply 'mine' 'Windows PowerShell'
+            Mock Remove-Item {}
+            Mock Remove-Item { throw 'access denied' } -ParameterFilter { $LiteralPath -eq $script:TStylesCurrent }
+            $out = script:Invoke-RunDelete
+            $out | Should -Match 'current-style\.ps1 could not be removed: access denied'
+            $out | Should -Not -Match 'Open a new tab to restore'
+        }
+        It 'leaves eva on <EvaOn> and takes the prompt after a reset here' -ForEach @(
+            @{ EvaOn = 'Windows PowerShell' }, @{ EvaOn = 'defaults' }
+        ) {
+            script:Invoke-RunApply 'eva' $EvaOn
+            script:Invoke-RunApply 'mine'
+            script:Invoke-RunReset 'PowerShell' | Out-Null
+            script:Get-RunScheme 'PowerShell' | Should -BeNullOrEmpty
+
+            $out = script:Invoke-RunDelete
+            $out | Should -Match 'Deleted mine\.'
+            $out | Should -Not -MatchExactly 'RESET'
+            $out | Should -Not -Match 'carries no TerminalStyles style|takes its style from'
+            [System.IO.File]::Exists($script:TStylesCurrent) | Should -BeFalse
+            script:Get-RunScheme $EvaOn | Should -Be 'eva'
+        }
+        It 'resets profiles.defaults, not the eva on PowerShell, when the style is on defaults' {
+            script:Invoke-RunApply 'eva'
+            script:Invoke-RunApply 'mine' 'defaults'
+
+            $out = script:Invoke-RunDelete
+            $out | Should -Match '  - RESET profiles\.defaults'
+            $out | Should -Match "Reset 'defaults' to its unstyled default"
+            script:Get-RunScheme 'PowerShell' | Should -Be 'eva'
+            script:Get-RunScheme 'defaults'   | Should -BeNullOrEmpty
+            [System.IO.File]::Exists($script:TStylesCurrent) | Should -BeFalse
+            [regex]::Matches($out, 'restore your default prompt').Count | Should -Be 1
+            $out | Should -Not -Match 'prompt stays'
+            Get-CurrentStyleRecord | Should -BeNullOrEmpty
+        }
+        It 'resets profiles.defaults, not a hand-set PowerShell, when the style is on defaults' {
+            script:Set-RunSettings -PowerShellScheme 'Campbell'
+            script:Invoke-RunApply 'mine' 'defaults'
+
+            $out = script:Invoke-RunDelete
+            $out | Should -Match '  - RESET profiles\.defaults'
+            $out | Should -Match "Reset 'defaults' to its unstyled default"
+            $out | Should -Not -Match 'carries no TerminalStyles style'
+            script:Get-RunScheme 'defaults'   | Should -BeNullOrEmpty
+            script:Get-RunScheme 'PowerShell' | Should -Be 'Campbell'
+            (script:Read-RunSettings | ConvertFrom-Json).profiles.list[0].opacity | Should -Be 80
+            [System.IO.File]::Exists($script:TStylesCurrent) | Should -BeFalse
+        }
+        It 'resets no profile when given <Given>' -ForEach @(
+            @{ Given = 'defaults and there is no defaults block'; Target = 'defaults'; Says = "profiles\.defaults does not wear 'mine'" }
+            @{ Given = 'a profile that is not there';              Target = 'Nope';     Says = "neither 'Nope' nor profiles\.defaults wears 'mine'" }
+        ) {
+            script:Invoke-RunApply 'mine'
+            $before = script:Read-RunSettings
+
+            $out = script:Invoke-RunDelete $Target
+            $out | Should -Match "  - REMOVE its prompt from new PowerShell tabs\. No profile is reset: $Says"
+            $out | Should -Not -Match 'not found'
+            [System.IO.File]::Exists($script:TStylesCurrent) | Should -BeFalse
+            script:Read-RunSettings | Should -BeExactly $before
+        }
+        It 'finds the style on defaults when the target is <Target>' -ForEach @(
+            @{ Target = 'defaults' }, @{ Target = 'Nope' }
+        ) {
+            script:Invoke-RunApply 'mine' 'defaults'
+            (Get-StyleDeletePlan -Name 'mine' -Target $Target).StyleHolder | Should -Be 'defaults'
+        }
+        It 'resets the profile and takes the prompt, said once, when the profile wears the style' {
+            script:Invoke-RunApply 'mine'
+            $out = script:Invoke-RunDelete
+            $out | Should -Match '  - RESET the terminal to its unstyled default'
+            $out | Should -Match "Reset 'PowerShell' to its unstyled default"
+            script:Get-RunScheme 'PowerShell' | Should -BeNullOrEmpty
+            [System.IO.File]::Exists($script:TStylesCurrent) | Should -BeFalse
+            [regex]::Matches($out, 'restore your default prompt').Count | Should -Be 1
+        }
+        It 'takes the prompt when settings.json cannot be found' {
+            script:Invoke-RunApply 'mine'
+            Mock Find-WTSettingsPath {}
+            $out = script:Invoke-RunDelete
+            $out | Should -Match '  - RESET the terminal to its unstyled default'
+            [System.IO.File]::Exists($script:TStylesCurrent) | Should -BeFalse
+            [regex]::Matches($out, 'restore your default prompt').Count | Should -Be 1
+        }
+        It 'takes the prompt when the reset fails on a settings.json that does not parse' {
+            script:Invoke-RunApply 'mine'
+            [System.IO.File]::WriteAllText($script:fakeSettings, '{ broken')
+            (Get-StyleDeletePlan -Name 'mine').StyleHolder | Should -Be 'unknown'
+            { script:Invoke-RunDelete } | Should -Throw '*could not parse*'
+            [System.IO.File]::Exists($script:TStylesCurrent) | Should -BeFalse
+        }
+        It 'does not know where the style sits when no target can be worked out' {
+            script:Invoke-RunApply 'mine'
+            Mock Get-CurrentWTProfileName {}
+            (Get-StyleDeletePlan -Name 'mine').StyleHolder | Should -Be 'unknown'
+        }
+        It 'shows the target without its control characters' {
+            script:Invoke-RunApply 'mine'
+            $esc = [string][char]27
+            $shown = Show-StyleDeletePlan -Plan (Get-StyleDeletePlan -Name 'mine' -Target "No${esc}[31mpe") 6>&1 | Out-String -Width 500
+            $shown | Should -Match "No profile is reset: neither 'No\\x1b\[31mpe'"
+            $shown.Contains($esc) | Should -BeFalse
+        }
     }
 }
 
@@ -1279,6 +1430,7 @@ Describe 'deleting the active style in WezTerm takes it out of the generated mod
 
             $out | Should -Match 'Deleted mine'
             $out | Should -Match 'to its unstyled default'
+            [regex]::Matches($out, 'restore your default prompt').Count | Should -Be 1 -Because 'the reset took the prompt; the delete does not say it again'
             $after = [System.IO.File]::ReadAllText($wez, [System.Text.UTF8Encoding]::new($false))
             $after | Should -Not -Match 'TerminalStyles mine' `
                 -Because 'WezTerm would go on painting a style that no longer exists'

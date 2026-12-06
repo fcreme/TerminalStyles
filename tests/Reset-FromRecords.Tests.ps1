@@ -218,6 +218,13 @@ Describe 'reset answers from the tool''s own records' {
                 script:Get-Out | Should -Match 'New PowerShell tabs still load'
                 script:Get-Out | Should -Not -Match 'Open a new tab to restore'
             }
+            It 'leaves the prompt, and every word about it, to a delete' {
+                Reset-StyleDirect -Target 'PowerShell' -KnownStyleName 'eva'
+                $script:written | Should -Not -BeNullOrEmpty
+                Test-Path -LiteralPath $script:TStylesCurrent | Should -BeTrue
+                script:Get-Out | Should -Match "Reset 'PowerShell'"
+                script:Get-Out | Should -Not -Match 'prompt'
+            }
             It 'keeps the record when another profile still wears its style' {
                 $script:ubuntuProfile.colorScheme = 'eva'
                 script:Write-Settings @($script:pwshProfile, $script:ubuntuProfile) $null @('eva')

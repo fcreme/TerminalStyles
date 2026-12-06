@@ -1772,10 +1772,39 @@ function Test-TerminalStylesSchemeName {
     return (@(Get-AvailableStyles | Where-Object { $_.Name -eq $Name }).Count -gt 0)
 }
 
+function Remove-CurrentStylePrompt {
+    # Take away current-style.ps1, the one prompt every new PowerShell tab
+    # loads. `tstyles reset` and `tstyles delete` both do, on Windows Terminal.
+    # Status is 'removed', 'none' (there was none) or 'failed', with the Reason;
+    # Write-PromptRemovalNote says it.
+    if (-not (Test-Path -LiteralPath $script:TStylesCurrent)) {
+        return [pscustomobject]@{ Status = 'none'; Reason = $null }
+    }
+    try {
+        Remove-Item -LiteralPath $script:TStylesCurrent -Force -ErrorAction Stop
+        return [pscustomobject]@{ Status = 'removed'; Reason = $null }
+    } catch {
+        return [pscustomobject]@{ Status = 'failed'; Reason = $_.Exception.Message }
+    }
+}
+
+function Write-PromptRemovalNote {
+    # What Remove-CurrentStylePrompt did; nothing for 'none'.
+    param([Parameter(Mandatory)]$Result)
+    switch ($Result.Status) {
+        'removed' { Write-Host "  Open a new tab to restore your default prompt." -ForegroundColor DarkGray }
+        'failed' {
+            Write-Host ("  current-style.ps1 could not be removed: {0}" -f
+                        (ConvertTo-VisibleText -Text ([string]$Result.Reason) -SingleLine)) -ForegroundColor Yellow
+            Write-Host "  New PowerShell tabs still load the style's prompt." -ForegroundColor Yellow
+        }
+    }
+}
+
 function Get-WTStyledPromptProfile {
     # Which profile still wears a style this tool wrote and could be loading the
     # style's prompt, or $null. Every PowerShell tab shares one current-style.ps1,
-    # so a reset that does not know better takes it only once this is $null.
+    # so a reset takes it only once this is $null.
     # 'profiles.defaults' when the defaults block carries an owned colorScheme
     # (every profile inherits it); otherwise the name of the first list profile
     # that runs PowerShell and carries one. -KnownName is
@@ -1912,8 +1941,8 @@ function Reset-StyleDirect {
     # default: strip the fields TerminalStyles writes, remove the now-orphan
     # color scheme, and clear current-style.ps1 (restore the user's prompt) --
     # for `tstyles reset`, once no profile that runs PowerShell, nor
-    # profiles.defaults, still wears a style; `tstyles delete` takes it
-    # regardless -- and the style record when it is about what was stripped.
+    # profiles.defaults, still wears a style; `tstyles delete` takes it itself
+    # -- and the style record when it is about what was stripped.
     # Inverse of Apply-StyleDirect. Writes a rolling .bak first.
     #
     # Off Windows Terminal there is no Windows Terminal settings.json to strip:
@@ -1928,7 +1957,8 @@ function Reset-StyleDirect {
     # defines it (Test-WTSchemeDefined). `tstyles delete` is the only user: it
     # reads them while the style is still on disk, and the reset it promised
     # runs after the move. On top of them the record vouches for its own style
-    # (Get-RecordedStyleSchemeName).
+    # (Get-RecordedStyleSchemeName). With -KnownStyleName, on Windows Terminal,
+    # current-style.ps1 and every line about it are left to the caller.
     param([string]$Target, [string]$KnownStyleName, [string]$KnownSchemeName)
 
     Show-UpdateNoticeIfAvailable
@@ -2177,24 +2207,12 @@ function Reset-StyleDirect {
 
     # current-style.ps1 is the one prompt every PowerShell tab loads, so it goes
     # only when no profile that could be loading it is still styled. A delete
-    # knows better: the prompt loaded is the style it just removed.
-    $promptHolder = if ($KnownStyleName) { $null } else {
-        Get-WTStyledPromptProfile -Settings $settings -KnownName $knownNames
-    }
-    $promptState = 'none'
-    $promptReason = $null
-    if (Test-Path -LiteralPath $script:TStylesCurrent) {
-        if ($null -eq $promptHolder) {
-            try {
-                Remove-Item -LiteralPath $script:TStylesCurrent -Force -ErrorAction Stop
-                $promptState = 'removed'
-            } catch {
-                $promptState = 'failed'
-                $promptReason = $_.Exception.Message
-            }
-        } else {
-            $promptState = 'kept'
-        }
+    # takes it itself, whatever this reset did.
+    $promptHolder = $null
+    $promptResult = $null
+    if (-not $KnownStyleName) {
+        $promptHolder = Get-WTStyledPromptProfile -Settings $settings -KnownName $knownNames
+        if ($null -eq $promptHolder) { $promptResult = Remove-CurrentStylePrompt }
     }
 
     # What profiles.defaults still puts on this profile, if anything. It matters
@@ -2237,17 +2255,11 @@ function Reset-StyleDirect {
         # own next time, with only what outlives this one.
         Write-WTDefaultsClearHint -Scheme $inheritedScheme -Settings $settings -Lead 'so it keeps that palette.'
     }
-    switch ($promptState) {
-        'removed' { Write-Host "  Open a new tab to restore your default prompt." -ForegroundColor DarkGray }
-        'failed' {
-            Write-Host ("  current-style.ps1 could not be removed: {0}" -f
-                        (ConvertTo-VisibleText -Text ([string]$promptReason) -SingleLine)) -ForegroundColor Yellow
-            Write-Host "  New PowerShell tabs still load the style's prompt." -ForegroundColor Yellow
-        }
-        'kept' {
-            Write-Host ("  The PowerShell prompt stays: '{0}' still wears a style, and every PowerShell tab shares one prompt." -f
-                        (ConvertTo-VisibleText -Text $promptHolder -SingleLine)) -ForegroundColor DarkGray
-        }
+    if ($promptResult) {
+        Write-PromptRemovalNote -Result $promptResult
+    } elseif ($promptHolder -and (Test-Path -LiteralPath $script:TStylesCurrent)) {
+        Write-Host ("  The PowerShell prompt stays: '{0}' still wears a style, and every PowerShell tab shares one prompt." -f
+                    (ConvertTo-VisibleText -Text $promptHolder -SingleLine)) -ForegroundColor DarkGray
     }
     Write-Host ""
 }

@@ -334,12 +334,17 @@ function Test-PathIsStyleDirChild {
     } catch { return $false }
 }
 
-function Test-StyleDeleteReachesDefaults {
-    # Does the style being deleted sit on profiles.defaults, as this target sees
-    # it? The delete's reset has to go where the style is (Get-WTStyleHolder,
-    # the same question `tstyles reset` asks), and the consent screen has to say
-    # so: `-Target defaults` can be typed where there is no such block, or for a
-    # style that sits on one profile. Never throws, prints nothing.
+function Get-StyleDeleteHolder {
+    # Where the style being deleted sits in Windows Terminal's settings.json, as
+    # this target sees it. The consent screen and the delete both follow this
+    # one answer. Never throws, prints nothing. Holder is:
+    #   'entry'     the target profile's own colorScheme is the style's, and ours
+    #   'defaults'  profiles.defaults' is, and the target's own is not; or the
+    #               target is defaults itself, and carries it
+    #   'neither'   settings.json was read, and neither holds it
+    #   'unknown'   it could not be read, or no target could be worked out
+    # Target is the target's name, worked out when none was given. "Ours" is
+    # Get-WTStyleHolder's answer, the question `tstyles reset` asks.
     #
     # Two lists, deliberately. -StyleName and what the record vouches for
     # (Get-RecordedStyleSchemeName, as the reset asks it) are what the holder is
@@ -349,20 +354,28 @@ function Test-StyleDeleteReachesDefaults {
     # only its colours changed writes eva's scheme; widening the ownership list
     # with it would let a hand-set 'Campbell' be called ours.
     param([string]$Target, [Parameter(Mandatory)][string]$StyleName, [string]$ThemeScheme)
+    $unknown = [pscustomobject]@{ Holder = 'unknown'; Target = $Target }
     try {
         $path = Find-WTSettingsPath -ErrorAction SilentlyContinue
-        if (-not $path) { return $false }
+        if (-not $path) { return $unknown }
         $settings = ConvertFrom-JsoncText ([System.IO.File]::ReadAllText($path, [System.Text.UTF8Encoding]::new($false)))
         if (-not $Target) { $Target = Get-CurrentWTProfileName -Settings $settings }
-        if (-not $Target) { return $false }
+        if (-not $Target) { return $unknown }
         $known = @($StyleName) + @(Get-RecordedStyleSchemeName -Settings $settings)
         $resolved = Resolve-WTProfileTarget -Settings $settings -TargetName $Target
         $held = Get-WTStyleHolder -Settings $settings -ResolvedTarget $resolved -KnownName $known
         $styleNames = @(@($StyleName, $ThemeScheme) | Where-Object { $_ })
-        if ($held.Holder -eq 'defaults') { return ($styleNames -contains $held.DefaultsScheme) }
-        if ($held.Holder -eq 'entry' -and $resolved.IsDefaults) { return ($styleNames -contains $held.EntryScheme) }
-        return $false
-    } catch { return $false }
+        # DefaultsScheme is set only when it is ours; EntryScheme is ours when
+        # the holder is the entry, which for the target defaults is defaults.
+        $holder = if ($held.Holder -eq 'entry' -and $styleNames -contains $held.EntryScheme) {
+            if ($resolved.IsDefaults) { 'defaults' } else { 'entry' }
+        } elseif ($styleNames -contains $held.DefaultsScheme) {
+            'defaults'
+        } else {
+            'neither'
+        }
+        return [pscustomobject]@{ Holder = $holder; Target = $Target }
+    } catch { return $unknown }
 }
 
 function Get-StyleDeletePlan {
@@ -381,7 +394,8 @@ function Get-StyleDeletePlan {
     $plan = [pscustomobject]@{
         Ok = $false; Reason = $null; Name = $Name; Dir = $null; Origin = $null
         IsLink = $false; RevealDir = $null; WasActive = $false; SchemeName = $null
-        PerTab = $false; WasDefault = $false; ResetsDefaults = $false; ResetTarget = $Target
+        PerTab = $false; WasDefault = $false
+        StyleHolder = $null; StyleTarget = $null; LoadsPrompt = $false; ResetTarget = $Target
         Children = @(); KeptCache = $null; KeptProfile = $null
         TrashPath = $null; Consequence = $null; SweepTargets = @()
     }
@@ -444,13 +458,15 @@ function Get-StyleDeletePlan {
         }
     } catch { }
 
-    # Where the reset goes: profiles.defaults when that is where the style
-    # lives, else the target as given. Windows Terminal only, and not per-tab.
-    if ($plan.WasActive -and -not $plan.PerTab -and (Get-TerminalKind) -eq 'WindowsTerminal' -and
-        (Test-StyleDeleteReachesDefaults -Target $Target -StyleName $Name `
-            -ThemeScheme (Get-ThemeSchemeName -StyleDir $dir))) {
-        $plan.ResetsDefaults = $true
-        $plan.ResetTarget = 'defaults'
+    # Where the style sits (Get-StyleDeleteHolder), and so where the reset or
+    # the re-apply goes: profiles.defaults when that holds it, else the target
+    # as given. Windows Terminal only, and not per-tab; $null elsewhere.
+    if ($plan.WasActive -and -not $plan.PerTab -and (Get-TerminalKind) -eq 'WindowsTerminal') {
+        $held = Get-StyleDeleteHolder -Target $Target -StyleName $Name -ThemeScheme (Get-ThemeSchemeName -StyleDir $dir)
+        $plan.StyleHolder = $held.Holder
+        $plan.StyleTarget = $held.Target
+        $plan.LoadsPrompt = [System.IO.File]::Exists($script:TStylesCurrent)
+        if ($plan.StyleHolder -eq 'defaults') { $plan.ResetTarget = 'defaults' }
     }
 
     # After RevealDir on purpose: what a tuned child keeps depends on whether
@@ -623,10 +639,19 @@ function Show-StyleDeletePlan {
     }
 
     if ($Plan.WasActive) {
-        if ($Plan.ResetsDefaults -and $Plan.RevealDir) {
+        if ($Plan.StyleHolder -eq 'defaults' -and $Plan.RevealDir) {
             Write-Host "  - RE-APPLY the bundled '$($Plan.Name)' to profiles.defaults now, because yours is the active style there" -ForegroundColor Yellow
-        } elseif ($Plan.ResetsDefaults) {
+        } elseif ($Plan.StyleHolder -eq 'defaults') {
             Write-Host "  - RESET profiles.defaults to its unstyled default, because '$($Plan.Name)' is active there -- every profile inheriting it loses the style" -ForegroundColor Yellow
+        } elseif ($Plan.StyleHolder -eq 'neither' -and -not $Plan.RevealDir) {
+            $shownName = ConvertTo-VisibleText -Text $Plan.Name -SingleLine
+            $why = if ($Plan.StyleTarget -eq 'defaults') {
+                "profiles.defaults does not wear '$shownName'"
+            } else {
+                "neither '$(ConvertTo-VisibleText -Text $Plan.StyleTarget -SingleLine)' nor profiles.defaults wears '$shownName'"
+            }
+            $removes = if ($Plan.LoadsPrompt) { 'REMOVE its prompt from new PowerShell tabs. ' } else { '' }
+            Write-Host "  - ${removes}No profile is reset: $why" -ForegroundColor Yellow
         } elseif ($Plan.PerTab -and $Plan.RevealDir) {
             Write-Host "  - RE-APPLY the bundled '$($Plan.Name)' to this WezTerm tab, and new tabs open in it, because yours is the style here" -ForegroundColor Yellow
         } elseif ($Plan.PerTab) {
@@ -1084,7 +1109,16 @@ function Invoke-TerminalStyleDelete {
         if ($plan.RevealDir) {
             Apply-StyleDirect -StyleName $plan.Name -Target $plan.ResetTarget
         } else {
-            Reset-StyleDirect -Target $plan.ResetTarget -KnownStyleName $plan.Name -KnownSchemeName $plan.SchemeName
+            try {
+                if ($plan.StyleHolder -ne 'neither') {
+                    Reset-StyleDirect -Target $plan.ResetTarget -KnownStyleName $plan.Name -KnownSchemeName $plan.SchemeName
+                }
+            } finally {
+                # The prompt goes with the style, whatever the reset did. Only
+                # on Windows Terminal, where the plan looked for the style:
+                # elsewhere the reset takes the prompt.
+                if ($plan.StyleHolder) { Write-PromptRemovalNote -Result (Remove-CurrentStylePrompt) }
+            }
         }
     } elseif ($plan.WasDefault) {
         # Only the default new tabs open in. Not Reset-StyleDirect: this tab
