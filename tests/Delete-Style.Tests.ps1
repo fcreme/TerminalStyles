@@ -1134,7 +1134,9 @@ Describe 'deleting a style whose colorScheme is not its folder name still resets
             }
             $before = [System.IO.File]::ReadAllText($script:fakeSettings)
             $before | Should -Match 'Mine Scheme' -Because 'the profile has to carry the scheme the style names'
-            (Get-StyleDeletePlan -Name 'mine').WasActive | Should -BeTrue -Because 'otherwise no reset is asked for'
+            $plan = Get-StyleDeletePlan -Name 'mine'
+            $plan.WasActive | Should -BeTrue -Because 'otherwise no reset is asked for'
+            if ($Defined) { $plan.SchemeName | Should -BeNullOrEmpty -Because 'this record is no proof, wherever the style sits' }
             $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String -Width 500
             $out | Should -Match 'Deleted mine\.'
             $out | Should -Match 'No profile is reset' -Because 'the consent screen may not promise what the delete will not do'
@@ -1264,20 +1266,36 @@ Describe 'a run of real commands' {
             $out | Should -Match 'current-style\.ps1 could not be removed: access denied'
             $out | Should -Not -Match 'Open a new tab to restore'
         }
-        It 'leaves eva on <EvaOn> and takes the prompt after a reset here' -ForEach @(
+        It 'has nothing to undo, with eva on <EvaOn>, once a reset here took the style and its prompt' -ForEach @(
             @{ EvaOn = 'Windows PowerShell' }, @{ EvaOn = 'defaults' }
         ) {
             script:Invoke-RunApply 'eva' $EvaOn
             script:Invoke-RunApply 'mine'
             script:Invoke-RunReset 'PowerShell' | Out-Null
             script:Get-RunScheme 'PowerShell' | Should -BeNullOrEmpty
+            [System.IO.File]::Exists($script:TStylesCurrent) | Should -BeFalse
+            (Get-StyleDeletePlan -Name 'mine').WasActive | Should -BeFalse
 
             $out = script:Invoke-RunDelete
             $out | Should -Match 'Deleted mine\.'
-            $out | Should -Not -MatchExactly 'RESET'
-            $out | Should -Not -Match 'carries no TerminalStyles style|takes its style from'
-            [System.IO.File]::Exists($script:TStylesCurrent) | Should -BeFalse
+            $out | Should -Not -MatchExactly 'RESET|REMOVE|No profile is reset'
             script:Get-RunScheme $EvaOn | Should -Be 'eva'
+        }
+        It 'leaves the eva on profiles.defaults when the delete targets <Aimed>' -ForEach @(
+            @{ Aimed = 'this tab''s profile'; Target = '';         Says = "neither 'PowerShell' nor profiles\.defaults wears 'mine'" }
+            @{ Aimed = 'defaults';           Target = 'defaults'; Says = "profiles\.defaults does not wear 'mine'" }
+        ) {
+            script:Invoke-RunApply 'eva' 'defaults'
+            script:Invoke-RunApply 'mine' 'Windows PowerShell'
+            (Get-StyleDeletePlan -Name 'mine' -Target $Target).WasActive | Should -BeTrue -Because 'otherwise nothing looks for the style'
+            script:Get-RunScheme 'defaults' | Should -Be 'eva'
+            $before = script:Read-RunSettings
+
+            $out = script:Invoke-RunDelete $Target
+            $out | Should -Match "No profile is reset: $Says"
+            $out | Should -Not -MatchExactly 'RESET'
+            script:Get-RunScheme 'defaults' | Should -Be 'eva'
+            script:Read-RunSettings | Should -BeExactly $before
         }
         It 'resets profiles.defaults, not the eva on PowerShell, when the style is on defaults' {
             script:Invoke-RunApply 'eva'
@@ -1373,6 +1391,17 @@ Describe 'a run of real commands' {
             $out | Should -Not -Match 'prompt stays'
             [System.IO.File]::Exists($script:TStylesCurrent) | Should -BeFalse
             Get-CurrentStyleName | Should -BeNullOrEmpty
+            script:Get-RunScheme 'Windows PowerShell' | Should -Be 'eva'
+        }
+        It 'takes the prompt of the style it strips when the record is about another profile''s' {
+            script:Invoke-RunApply 'eva' 'Windows PowerShell' -KeepPrompt
+            script:Invoke-RunApply 'mine'
+            script:Invoke-RunApply 'lain' 'Ubuntu'
+            (Get-CurrentStyleRecord).name | Should -Be 'lain' -Because 'only the folder of the stripped style can name the prompt'
+            [System.IO.File]::ReadAllText($script:TStylesCurrent) | Should -Be '# mine prompt'
+
+            script:Invoke-RunReset 'PowerShell' | Should -Match 'Open a new tab to restore your default prompt'
+            [System.IO.File]::Exists($script:TStylesCurrent) | Should -BeFalse
             script:Get-RunScheme 'Windows PowerShell' | Should -Be 'eva'
         }
         It 'takes the prompt of the recorded style when that style''s theme.json names the scheme it strips' {
