@@ -739,7 +739,13 @@ Describe 'the trash stamp is written in the calendar the sweep reads' {
 # before the marker is consulted, so the OSC reset always fired there.
 Describe 'deleting the active style performs the reset the prompt itemised' {
     InModuleScope TerminalStyles {
-        BeforeEach {
+        # The set-up every "delete the active style, then reset" Describe shares.
+        # -ThemeScheme writes a theme.json with that colorScheme into `mine`;
+        # -ProfileScheme is what profile PS carries (none when empty);
+        # -Defaults is the profiles.defaults block (none when $null);
+        # -Schemes is the schemes array of settings.json.
+        function script:Initialize-ActiveStyleFixture {
+            param([string]$ThemeScheme, [string]$ProfileScheme = 'mine', $Defaults = $null, [string[]]$Schemes = @('mine'))
             $script:savedData    = $script:TStylesDataRoot
             $script:savedModule  = $script:TStylesModuleRoot
             $script:savedCurrent = $script:TStylesCurrent
@@ -751,6 +757,9 @@ Describe 'deleting the active style performs the reset the prompt itemised' {
 
             script:New-Style $script:root 'eva' | Out-Null
             $script:mineDir = script:New-Style $script:root 'mine' -Tuned
+            if ($ThemeScheme) {
+                [System.IO.File]::WriteAllText((Join-Path $script:mineDir 'theme.json'), '{"colorScheme":"' + $ThemeScheme + '"}')
+            }
             # WasActive is a byte-compare of current-style.ps1 against each
             # style's profile.ps1, so the style needs one and it has to match.
             [System.IO.File]::WriteAllText((Join-Path $script:mineDir 'profile.ps1'), '# mine prompt')
@@ -758,27 +767,33 @@ Describe 'deleting the active style performs the reset the prompt itemised' {
             [System.IO.File]::WriteAllText((Join-Path $script:root '.installed-files'), "styles/eva`n")
 
             $script:fakeSettings = Join-Path $script:root 'settings.json'
+            $ps = [ordered]@{ name = 'PS'; guid = '{x}'; opacity = 80; useAcrylic = $true }
+            if ($ProfileScheme) { $ps.colorScheme = $ProfileScheme }
+            $profilesBlock = [ordered]@{}
+            if ($null -ne $Defaults) { $profilesBlock.defaults = $Defaults }
+            $profilesBlock.list = @([pscustomobject]$ps)
             $obj = [pscustomobject]@{
-                schemes  = @([pscustomobject]@{ name = 'mine' })
-                profiles = [pscustomobject]@{
-                    list = @([pscustomobject]@{
-                        name = 'PS'; guid = '{x}'; colorScheme = 'mine'; opacity = 80; useAcrylic = $true
-                    })
-                }
+                schemes  = @($Schemes | ForEach-Object { [pscustomobject]@{ name = $_ } })
+                profiles = [pscustomobject]$profilesBlock
             }
             [System.IO.File]::WriteAllText($script:fakeSettings,
                 ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+        }
+        function script:Restore-ActiveStyleFixture {
+            $script:TStylesDataRoot   = $script:savedData
+            $script:TStylesModuleRoot = $script:savedModule
+            $script:TStylesCurrent    = $script:savedCurrent
+        }
+
+        BeforeEach {
+            script:Initialize-ActiveStyleFixture
 
             Mock Get-TerminalKind             { 'WindowsTerminal' }
             Mock Find-WTSettingsPath          { $script:fakeSettings }
             Mock Get-CurrentWTProfileName     { 'PS' }
             Mock Show-UpdateNoticeIfAvailable {}
         }
-        AfterEach {
-            $script:TStylesDataRoot   = $script:savedData
-            $script:TStylesModuleRoot = $script:savedModule
-            $script:TStylesCurrent    = $script:savedCurrent
-        }
+        AfterEach { script:Restore-ActiveStyleFixture }
 
         It 'strips the profile the style it just deleted was applied to' {
             $plan = Get-StyleDeletePlan -Name 'mine'
@@ -815,45 +830,14 @@ Describe 'deleting the active style performs the reset the prompt itemised' {
 Describe 'deleting a style whose colorScheme is not its folder name still resets the profile' {
     InModuleScope TerminalStyles {
         BeforeEach {
-            $script:savedData    = $script:TStylesDataRoot
-            $script:savedModule  = $script:TStylesModuleRoot
-            $script:savedCurrent = $script:TStylesCurrent
-
-            $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
-            $script:TStylesDataRoot   = $script:root
-            $script:TStylesModuleRoot = $script:root
-            $script:TStylesCurrent    = Join-Path $script:root 'current-style.ps1'
-
-            script:New-Style $script:root 'eva' | Out-Null
-            $script:mineDir = script:New-Style $script:root 'mine' -Tuned
-            [System.IO.File]::WriteAllText((Join-Path $script:mineDir 'theme.json'), '{"colorScheme":"Mine Scheme"}')
-            [System.IO.File]::WriteAllText((Join-Path $script:mineDir 'profile.ps1'), '# mine prompt')
-            [System.IO.File]::WriteAllText($script:TStylesCurrent, '# mine prompt')
-            [System.IO.File]::WriteAllText((Join-Path $script:root '.installed-files'), "styles/eva`n")
-
-            $script:fakeSettings = Join-Path $script:root 'settings.json'
-            $obj = [pscustomobject]@{
-                schemes  = @([pscustomobject]@{ name = 'Mine Scheme' })
-                profiles = [pscustomobject]@{
-                    list = @([pscustomobject]@{
-                        name = 'PS'; guid = '{x}'; colorScheme = 'Mine Scheme'; opacity = 80; useAcrylic = $true
-                    })
-                }
-            }
-            [System.IO.File]::WriteAllText($script:fakeSettings,
-                ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+            script:Initialize-ActiveStyleFixture -ThemeScheme 'Mine Scheme' -ProfileScheme 'Mine Scheme' -Schemes @('Mine Scheme')
 
             Mock Get-TerminalKind             { 'WindowsTerminal' }
             Mock Find-WTSettingsPath          { $script:fakeSettings }
             Mock Get-CurrentWTProfileName     { 'PS' }
             Mock Show-UpdateNoticeIfAvailable {}
-            Mock Invoke-StagedCopiesRefresh   { 'skipped' }
         }
-        AfterEach {
-            $script:TStylesDataRoot   = $script:savedData
-            $script:TStylesModuleRoot = $script:savedModule
-            $script:TStylesCurrent    = $script:savedCurrent
-        }
+        AfterEach { script:Restore-ActiveStyleFixture }
 
         It 'captures the colorScheme before the move and strips the profile with it' {
             $plan = Get-StyleDeletePlan -Name 'mine'

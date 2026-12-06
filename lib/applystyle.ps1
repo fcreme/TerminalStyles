@@ -1743,8 +1743,9 @@ function Test-TerminalStylesSchemeName {
     # (whose colorScheme the profile falls back to the moment the entry's is
     # stripped). An apply writes nothing to a profile unless it writes a
     # colorScheme this answers yes for -- Select-StyleThemeFields asks it before
-    # the merge writes a key -- so there is no way to be styled by this tool and
-    # not carry it.
+    # the merge writes a key -- so a profile this release styled carries a name
+    # that is a folder's. An older release's may not; -KnownName is how reset
+    # recognises those.
     #
     # -KnownName is the names a CALLER vouches for beyond the installed folders.
     # Reset passes what the record and `tstyles delete` can prove, because a
@@ -1902,13 +1903,13 @@ function Reset-StyleDirect {
     # ships none. Reset simply never asked the question.
     #
     # colorScheme naming one of our styles is the marker, because an apply writes
-    # nothing to a profile without it (Select-StyleThemeFields): there is no way
-    # to be styled by this tool and not carry it. "Naming one of our styles" is
-    # a folder's name, the creator's preview, or a name the record or the caller
-    # vouches for (the known names below): a release before this one wrote the
-    # theme's own colorScheme, which need not be its folder's name. A profile
-    # without it is one we never touched, and the honest answer is to change
-    # nothing rather than guess. This runs BEFORE the backup
+    # nothing to a profile without it (Select-StyleThemeFields). "Naming one of
+    # our styles" is a folder's name, the creator's preview, or a name the
+    # record or the caller vouches for (the known names below): a release before
+    # this one wrote the theme's own colorScheme, which need not be its folder's
+    # name. A profile with none of those is, as far as the tool can prove, one
+    # it never touched, and the honest answer is to change nothing rather than
+    # guess. This runs BEFORE the backup
     # on purpose -- see Save-SettingsBackup below, whose rolling .bak is the
     # user's only undo and must not be spent on a call that writes nothing.
     #

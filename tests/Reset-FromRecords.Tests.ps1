@@ -106,7 +106,9 @@ Describe 'reset answers from the tool''s own records' {
                 $d = script:New-RecordStyle 'halo'
                 [System.IO.File]::WriteAllText((Join-Path $d 'theme.json'), '{ broken')
                 script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; colorScheme = 'halo'; opacity = 80 }) $null @('halo')
-                Set-CurrentStyleRecord -StyleName 'halo' -Kind 'WindowsTerminal'
+                # An old record, so the theme.json IS read: a record this release
+                # wrote never opens it, and the test would measure nothing.
+                script:Set-OldRecord 'halo'
                 { Reset-StyleDirect -Target 'PowerShell' } | Should -Not -Throw
                 $script:written | Should -Not -BeNullOrEmpty -Because 'a refused reset writes nothing, and a null profile has no colorScheme either'
                 $p = $script:written.profiles.list | Where-Object name -eq 'PowerShell'
@@ -116,6 +118,9 @@ Describe 'reset answers from the tool''s own records' {
             It 'refuses once the record has moved on, and names the style that sets that colorScheme' {
                 script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
                 script:New-RecordStyle 'plain' | Out-Null
+                # Sorts before 'onedark', so the search meets it first and has to skip it.
+                $broken = script:New-RecordStyle 'a-broken'
+                [System.IO.File]::WriteAllText((Join-Path $broken 'theme.json'), '{ broken')
                 script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; colorScheme = 'One Dark'; opacity = 80 }) $null @('One Dark')
                 Set-CurrentStyleRecord -StyleName 'plain' -Kind 'WindowsTerminal'
                 Reset-StyleDirect -Target 'PowerShell'
