@@ -143,8 +143,10 @@ function Get-TerminalStyleHelpData {
         [pscustomobject]@{
             Name = 'reset'; Usage = 'reset [-Target <name>]'; Summary = 'Revert a profile to its unstyled default'
             Detail = @("Strips the colors, cursor, font, opacity, and background a style added",
-                       "to the target profile, and restores your own prompt. The inverse of",
-                       "applying a style.",
+                       "to the target profile. The inverse of applying a style.",
+                       "",
+                       "Your own prompt comes back once no profile that runs PowerShell is",
+                       "still styled, because every PowerShell tab shares one prompt.",
                        "",
                        "-Target takes 'defaults' as well as a profile name: that is Windows",
                        "Terminal's profiles.defaults, which every profile inherits from, so",

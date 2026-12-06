@@ -820,6 +820,22 @@ Describe 'deleting the active style performs the reset the prompt itemised' {
             $out | Should -Not -Match 'not a style this tool wrote'
             $out | Should -Not -Match 'nothing was changed'
         }
+
+        It 'takes the deleted style''s prompt though another PowerShell profile wears a style' {
+            $obj = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+            $other = [pscustomobject]@{ name = 'Other'; guid = '{o}'; commandline = 'pwsh.exe'; colorScheme = 'eva' }
+            $obj.profiles.list = @($obj.profiles.list) + $other
+            [System.IO.File]::WriteAllText($script:fakeSettings,
+                ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+            (Get-StyleDeletePlan -Name 'mine').WasActive | Should -BeTrue -Because 'otherwise no reset runs and this measures nothing'
+
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String
+
+            Test-Path -LiteralPath $script:TStylesCurrent | Should -BeFalse
+            $after = [System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+            ($after.profiles.list | Where-Object name -eq 'Other').colorScheme | Should -Be 'eva'
+            $out | Should -Not -Match 'prompt stays'
+        }
     }
 }
 
@@ -861,6 +877,15 @@ Describe 'deleting a style whose colorScheme is not its folder name still resets
             $p | Should -Not -BeNullOrEmpty
             $p.colorScheme | Should -Be 'Mine Scheme'
             $p.opacity     | Should -Be 80
+        }
+        It 'clears the record of the style it deleted' {
+            # An older release's record: no schemeByFolder.
+            [System.IO.File]::WriteAllText((Get-CurrentStyleRecordPath),
+                '{"name":"mine","terminal":"WindowsTerminal","appliedAt":"2026-01-01T00:00:00.0000000+00:00"}',
+                [System.Text.UTF8Encoding]::new($false))
+            (Get-StyleDeletePlan -Name 'mine').WasActive | Should -BeTrue -Because 'otherwise no reset runs and this measures nothing'
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
+            Get-CurrentStyleRecord | Should -BeNullOrEmpty
         }
     }
 }

@@ -142,5 +142,112 @@ Describe 'reset answers from the tool''s own records' {
                 Test-TerminalStylesSchemeName -Name 'One Dark' | Should -BeFalse
             }
         }
+
+        Describe 'reset takes the prompt and the record only when they are its own' {
+            BeforeEach {
+                script:New-RecordStyle 'eva'  | Out-Null
+                script:New-RecordStyle 'rain' | Out-Null
+                [System.IO.File]::WriteAllText($script:TStylesCurrent, '# eva prompt')
+                $script:pwshProfile   = [pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'; colorScheme = 'eva' }
+                $script:ubuntuProfile = [pscustomobject]@{ name = 'Ubuntu'; guid = '{u}'; source = 'Windows.Terminal.Wsl'; colorScheme = 'rain' }
+                script:Write-Settings @($script:pwshProfile, $script:ubuntuProfile) $null @('eva', 'rain')
+            }
+            It 'keeps the PowerShell prompt when it resets a profile that does not run PowerShell' {
+                Reset-StyleDirect -Target 'Ubuntu'
+                $script:written | Should -Not -BeNullOrEmpty
+                Test-Path -LiteralPath $script:TStylesCurrent | Should -BeTrue
+                script:Get-Out | Should -Match ([regex]::Escape("The PowerShell prompt stays: 'PowerShell'"))
+                script:Get-Out | Should -Not -Match 'restore your default prompt'
+            }
+            It 'removes the prompt once no styled profile runs PowerShell' {
+                Reset-StyleDirect -Target 'PowerShell'
+                $script:written | Should -Not -BeNullOrEmpty
+                Test-Path -LiteralPath $script:TStylesCurrent | Should -BeFalse
+                script:Get-Out | Should -Match 'Open a new tab to restore your default prompt'
+            }
+            It 'keeps the prompt while profiles.defaults carries a style' {
+                $ps = [pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'; colorScheme = 'rain' }
+                script:Write-Settings @($ps) @{ colorScheme = 'eva' } @('eva', 'rain')
+                Reset-StyleDirect -Target 'PowerShell'
+                $script:written | Should -Not -BeNullOrEmpty
+                Test-Path -LiteralPath $script:TStylesCurrent | Should -BeTrue
+                script:Get-Out | Should -Match 'The PowerShell prompt stays: ''profiles\.defaults'''
+            }
+            It 'says nothing about a prompt when none is loaded' {
+                Remove-Item -LiteralPath $script:TStylesCurrent -Force
+                Reset-StyleDirect -Target 'PowerShell'
+                $script:written | Should -Not -BeNullOrEmpty
+                script:Get-Out | Should -Not -Match 'restore your default prompt'
+                script:Get-Out | Should -Not -Match 'prompt stays'
+            }
+            It 'says so when the prompt cannot be removed' {
+                Mock Remove-Item {}
+                Mock Remove-Item { throw 'access denied' } -ParameterFilter { $LiteralPath -eq $script:TStylesCurrent }
+                Reset-StyleDirect -Target 'PowerShell'
+                $script:written | Should -Not -BeNullOrEmpty
+                script:Get-Out | Should -Match 'current-style\.ps1 could not be removed: access denied'
+                script:Get-Out | Should -Match 'New PowerShell tabs still load'
+                script:Get-Out | Should -Not -Match 'Open a new tab to restore'
+            }
+            It 'keeps the record when another profile still wears its style' {
+                $script:ubuntuProfile.colorScheme = 'eva'
+                script:Write-Settings @($script:pwshProfile, $script:ubuntuProfile) $null @('eva')
+                Set-CurrentStyleRecord -StyleName 'eva' -Kind 'WindowsTerminal'
+                Reset-StyleDirect -Target 'Ubuntu'
+                $script:written | Should -Not -BeNullOrEmpty
+                (Get-CurrentStyleRecord).name | Should -Be 'eva'
+            }
+            It 'keeps the record when it names a different style' {
+                Set-CurrentStyleRecord -StyleName 'eva' -Kind 'WindowsTerminal'
+                Reset-StyleDirect -Target 'Ubuntu'
+                $script:written | Should -Not -BeNullOrEmpty
+                (Get-CurrentStyleRecord).name | Should -Be 'eva'
+            }
+            It 'clears the record when it names the stripped style and nothing else wears it' {
+                Set-CurrentStyleRecord -StyleName 'rain' -Kind 'WindowsTerminal'
+                Reset-StyleDirect -Target 'Ubuntu'
+                $script:written | Should -Not -BeNullOrEmpty
+                Get-CurrentStyleRecord | Should -BeNullOrEmpty
+            }
+            It 'leaves tstyles current naming the style PowerShell wears after Ubuntu is reset' {
+                Set-CurrentStyleRecord -StyleName 'rain' -Kind 'WindowsTerminal'
+                Reset-StyleDirect -Target 'Ubuntu'
+                $script:written | Should -Not -BeNullOrEmpty
+                Get-CurrentStyleName | Should -Be 'eva'
+            }
+            It 'reads a legacy flat-array settings.json' {
+                [System.IO.File]::WriteAllText($script:fakeSettings,
+                    '{"schemes":[{"name":"eva"}],"profiles":[{"name":"PowerShell","guid":"{p}","commandline":"pwsh.exe","colorScheme":"eva"}]}',
+                    [System.Text.UTF8Encoding]::new($false))
+                Set-CurrentStyleRecord -StyleName 'eva' -Kind 'WindowsTerminal'
+                Reset-StyleDirect -Target 'PowerShell'
+                $script:written | Should -Not -BeNullOrEmpty
+                Test-Path -LiteralPath $script:TStylesCurrent | Should -BeFalse
+                Get-CurrentStyleRecord | Should -BeNullOrEmpty
+            }
+            It 'skips a null in profiles.list' {
+                [System.IO.File]::WriteAllText($script:fakeSettings,
+                    '{"schemes":[{"name":"eva"},{"name":"rain"}],"profiles":{"list":[null,{"name":"PowerShell","guid":"{p}","commandline":"pwsh.exe","colorScheme":"eva"},{"name":"Ubuntu","guid":"{u}","source":"Windows.Terminal.Wsl","colorScheme":"rain"}]}}',
+                    [System.Text.UTF8Encoding]::new($false))
+                { Reset-StyleDirect -Target 'Ubuntu' } | Should -Not -Throw
+                $script:written | Should -Not -BeNullOrEmpty
+                Test-Path -LiteralPath $script:TStylesCurrent | Should -BeTrue
+            }
+            It 'keeps the record that vouches for a scheme another holder still wears, so the command it points at works' {
+                script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
+                $ps = [pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'; colorScheme = 'One Dark' }
+                script:Write-Settings @($ps) @{ colorScheme = 'One Dark'; opacity = 80 } @('One Dark')
+                script:Set-OldRecord 'onedark'
+                Reset-StyleDirect -Target 'PowerShell'
+                $script:written | Should -Not -BeNullOrEmpty
+                script:Get-Out | Should -Match 'tstyles reset -Target defaults'
+                (Get-CurrentStyleRecord).name | Should -Be 'onedark'
+                $script:written = $null
+                Reset-StyleDirect -Target 'defaults'
+                $script:written | Should -Not -BeNullOrEmpty
+                $script:written.profiles.PSObject.Properties.Match('defaults').Count | Should -Be 1
+                $script:written.profiles.defaults.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+            }
+        }
     }
 }

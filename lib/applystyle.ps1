@@ -1772,6 +1772,30 @@ function Test-TerminalStylesSchemeName {
     return (@(Get-AvailableStyles | Where-Object { $_.Name -eq $Name }).Count -gt 0)
 }
 
+function Get-WTStyledPromptProfile {
+    # Which profile still wears a style this tool wrote and could be loading the
+    # style's prompt, or $null. Every PowerShell tab shares one current-style.ps1,
+    # so reset may only take it once this is $null. 'profiles.defaults' when the
+    # defaults block carries an owned colorScheme (every profile inherits it);
+    # otherwise the name of the first list profile that runs PowerShell and
+    # carries one. -KnownName is Test-TerminalStylesSchemeName's.
+    param([AllowNull()]$Settings, [string[]]$KnownName)
+    $shape = Get-WTProfileShape -Settings $Settings
+    $owned = { param($Entry)
+        $Entry.PSObject.Properties.Match('colorScheme').Count -gt 0 -and
+        (Test-TerminalStylesSchemeName -Name ([string]$Entry.colorScheme) -KnownName $KnownName)
+    }
+    if ($null -ne $shape.Defaults -and (& $owned $shape.Defaults)) { return 'profiles.defaults' }
+    foreach ($entry in @($shape.List)) {
+        if ((Test-WTProfileRunsPowerShell -Entry $entry) -and (& $owned $entry)) {
+            $name = [string]$entry.name
+            if ($name) { return $name }
+            return '(unnamed profile)'
+        }
+    }
+    return $null
+}
+
 function Get-ThemeSchemeName {
     # The colorScheme a style folder's theme.json sets, or $null when the file
     # is absent, does not parse, or holds no non-empty string there. Never
@@ -1819,7 +1843,9 @@ function Find-StyleBySchemeName {
 function Reset-StyleDirect {
     # `tstyles reset [-Target <name>]` -- revert a WT profile to its unstyled
     # default: strip the fields TerminalStyles writes, remove the now-orphan
-    # color scheme, and clear current-style.ps1 (restore the user's prompt).
+    # color scheme, and clear current-style.ps1 (restore the user's prompt) once
+    # no profile that runs PowerShell, nor profiles.defaults, still wears a
+    # style, and the style record when it is about what was stripped.
     # Inverse of Apply-StyleDirect. Writes a rolling .bak first.
     #
     # Off Windows Terminal there is no Windows Terminal settings.json to strip:
@@ -1922,7 +1948,11 @@ function Reset-StyleDirect {
     # not a style this tool wrote" four lines under "Deleted <name>." Resetting
     # BEFORE the move would leave the terminal unstyled if the move then
     # throws, so the caller carries its proof across instead.
-    $knownNames = @(@($KnownStyleName, $KnownSchemeName) + @(Get-RecordedStyleSchemeName) |
+    # Read once, before the strip: the record is also what decides below whether
+    # this reset may clear it.
+    $recordedNames = @(Get-RecordedStyleSchemeName)
+    $recordedStyle = Get-CurrentStyleRecord
+    $knownNames = @(@($KnownStyleName, $KnownSchemeName) + $recordedNames |
         Where-Object { $_ })
     $styledByUs = Test-TerminalStylesSchemeName -Name $schemeName -KnownName $knownNames
     if (-not $styledByUs) {
@@ -2003,26 +2033,26 @@ function Reset-StyleDirect {
     }
 
     # Remove the orphan scheme unless another profile still references it.
-    if ($schemeName -and $settings.PSObject.Properties.Match('schemes').Count) {
-        # "Every profile that could still reference this scheme" has to mean the
-        # same set the resolver targets, or the sweep deletes a scheme something
-        # still uses. Through the shared shape for that reason: a direct read of
-        # .list finds nothing on the legacy flat-array form, where the profiles
-        # are the array itself -- and those profiles are now resolvable, so
-        # reset can reach them. The defaults block through the shape's
-        # Defaults, not the key: `"defaults": null` put a $null among the
-        # profiles and the colorScheme test threw on it.
-        $shape = Get-WTProfileShape -Settings $settings
-        $allProfiles = @()
-        if ($null -ne $shape.Defaults) { $allProfiles += $shape.Defaults }
-        $allProfiles += @($shape.List)
-        $stillUsed = @($allProfiles | Where-Object {
-            $_.PSObject.Properties.Match('colorScheme').Count -and $_.colorScheme -eq $schemeName
-        }).Count -gt 0
-        if (-not $stillUsed) {
-            # The same null filter as the merge's upsert.
-            $settings.schemes = @($settings.schemes | Where-Object { $null -ne $_ -and $_.name -ne $schemeName })
-        }
+    #
+    # "Every profile that could still reference this scheme" has to mean the
+    # same set the resolver targets, or the sweep deletes a scheme something
+    # still uses. Through the shared shape for that reason: a direct read of
+    # .list finds nothing on the legacy flat-array form, where the profiles
+    # are the array itself -- and those profiles are now resolvable, so
+    # reset can reach them. The defaults block through the shape's
+    # Defaults, not the key: `"defaults": null` put a $null among the
+    # profiles and the colorScheme test threw on it. Asked on every reset,
+    # not only when schemes exists: the record below needs the answer too.
+    $shape = Get-WTProfileShape -Settings $settings
+    $allProfiles = @()
+    if ($null -ne $shape.Defaults) { $allProfiles += $shape.Defaults }
+    $allProfiles += @($shape.List)
+    $stillUsed = @($allProfiles | Where-Object {
+        $_.PSObject.Properties.Match('colorScheme').Count -and $_.colorScheme -eq $schemeName
+    }).Count -gt 0
+    if ($schemeName -and -not $stillUsed -and $settings.PSObject.Properties.Match('schemes').Count) {
+        # The same null filter as the merge's upsert.
+        $settings.schemes = @($settings.schemes | Where-Object { $null -ne $_ -and $_.name -ne $schemeName })
     }
 
     # Only when something actually changed. A reset on a profile that was never
@@ -2038,11 +2068,39 @@ function Reset-StyleDirect {
     # fields from settings.json and left the record standing, so `tstyles
     # current` would name a style that is no longer applied -- trading one wrong
     # answer for the opposite one. The non-WT reset above has always done this.
-    Clear-CurrentStyleRecord
+    #
+    # Only when the record is about what was just stripped and nothing else
+    # wears it: resetting Ubuntu must not erase the record of the style
+    # PowerShell still wears. The record vouches for the stripped scheme when
+    # it names it, or -- delete has moved the style, so its theme.json can no
+    # longer be read -- when it names the style the caller is deleting.
+    $recordVouches = ($recordedNames -contains $schemeName) -or
+        ($recordedStyle -and $KnownStyleName -and
+         [string]$recordedStyle.name -eq $KnownStyleName -and $schemeName -eq $KnownSchemeName)
+    if ($recordVouches -and -not $stillUsed) {
+        Clear-CurrentStyleRecord
+    }
 
-    # Clear the active style's prompt so the user's own prompt returns.
+    # current-style.ps1 is the one prompt every PowerShell tab loads, so it goes
+    # only when no profile that could be loading it is still styled. A delete
+    # knows better: the prompt loaded is the style it just removed.
+    $promptHolder = if ($KnownStyleName) { $null } else {
+        Get-WTStyledPromptProfile -Settings $settings -KnownName $knownNames
+    }
+    $promptState = 'none'
+    $promptReason = $null
     if (Test-Path -LiteralPath $script:TStylesCurrent) {
-        Remove-Item -LiteralPath $script:TStylesCurrent -Force
+        if ($null -eq $promptHolder) {
+            try {
+                Remove-Item -LiteralPath $script:TStylesCurrent -Force -ErrorAction Stop
+                $promptState = 'removed'
+            } catch {
+                $promptState = 'failed'
+                $promptReason = $_.Exception.Message
+            }
+        } else {
+            $promptState = 'kept'
+        }
     }
 
     # What profiles.defaults still puts on this profile, if anything. Asked
@@ -2089,7 +2147,18 @@ function Reset-StyleDirect {
         Write-Host "  so it keeps that palette. Clear it for every profile with:" -ForegroundColor Yellow
         Write-Host "    tstyles reset -Target defaults" -ForegroundColor Cyan
     }
-    Write-Host "  Open a new tab to restore your default prompt." -ForegroundColor DarkGray
+    switch ($promptState) {
+        'removed' { Write-Host "  Open a new tab to restore your default prompt." -ForegroundColor DarkGray }
+        'failed' {
+            Write-Host ("  current-style.ps1 could not be removed: {0}" -f
+                        (ConvertTo-VisibleText -Text ([string]$promptReason) -SingleLine)) -ForegroundColor Yellow
+            Write-Host "  New PowerShell tabs still load the style's prompt." -ForegroundColor Yellow
+        }
+        'kept' {
+            Write-Host ("  The PowerShell prompt stays: '{0}' still wears a style, and every PowerShell tab shares one prompt." -f
+                        (ConvertTo-VisibleText -Text $promptHolder -SingleLine)) -ForegroundColor DarkGray
+        }
+    }
     Write-Host ""
 }
 
