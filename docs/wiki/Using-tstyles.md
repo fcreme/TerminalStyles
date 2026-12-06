@@ -209,8 +209,11 @@ tstyles reset -Target defaults # the block every profile inherits from
 
 This strips the colors, cursor, font, opacity, and background a style added,
 removes the now-unused color scheme, and restores your own prompt (open a new
-tab to see it) once no profile that runs PowerShell is still styled, because
-every PowerShell tab shares one prompt. It's the inverse of applying a style, and writes a
+tab to see it). In Windows Terminal that happens once no profile that runs
+PowerShell, and not `profiles.defaults`, is still styled, because every
+PowerShell tab shares one prompt; the reset says when the prompt stays. In any
+other terminal the style's prompt is removed whatever Windows Terminal still
+wears. It's the inverse of applying a style, and writes a
 `settings.json.bak` first — that last part is Windows Terminal only. In a VS
 Code-family terminal whose editor you let TerminalStyles save styles to, the
 reset also takes the style back out of that editor's `settings.json`, from its

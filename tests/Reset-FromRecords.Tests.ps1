@@ -215,6 +215,29 @@ Describe 'reset answers from the tool''s own records' {
                 $script:written | Should -Not -BeNullOrEmpty
                 Get-CurrentStyleName | Should -Be 'eva'
             }
+            It 'clears the record of a copy whose theme.json still names the original''s colorScheme' {
+                # A copy of eva with only its colours changed: the apply writes
+                # 'eva' and records 'mine'.
+                $d = script:New-RecordStyle 'mine'
+                [System.IO.File]::WriteAllText((Join-Path $d 'theme.json'), '{"colorScheme":"eva"}')
+                [System.IO.File]::WriteAllText((Join-Path $d 'profile.ps1'), '# eva prompt')
+                script:Write-Settings @($script:pwshProfile) $null @('eva')
+                Set-CurrentStyleRecord -StyleName 'mine' -Kind 'WindowsTerminal'
+                Get-CurrentStyleName | Should -Be 'mine' -Because 'otherwise the record is not what this measures'
+                Reset-StyleDirect -Target 'PowerShell'
+                $script:written | Should -Not -BeNullOrEmpty
+                Get-CurrentStyleRecord | Should -BeNullOrEmpty
+                Get-CurrentStyleName   | Should -BeNullOrEmpty
+            }
+            It 'clears an older release''s record when nothing else wears the scheme its theme.json sets' {
+                script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
+                $ps = [pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'; colorScheme = 'One Dark' }
+                script:Write-Settings @($ps) $null @('One Dark')
+                script:Set-OldRecord 'onedark'
+                Reset-StyleDirect -Target 'PowerShell'
+                $script:written | Should -Not -BeNullOrEmpty
+                Get-CurrentStyleRecord | Should -BeNullOrEmpty
+            }
             It 'reads a legacy flat-array settings.json' {
                 [System.IO.File]::WriteAllText($script:fakeSettings,
                     '{"schemes":[{"name":"eva"}],"profiles":[{"name":"PowerShell","guid":"{p}","commandline":"pwsh.exe","colorScheme":"eva"}]}',

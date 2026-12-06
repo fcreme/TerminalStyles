@@ -1775,10 +1775,11 @@ function Test-TerminalStylesSchemeName {
 function Get-WTStyledPromptProfile {
     # Which profile still wears a style this tool wrote and could be loading the
     # style's prompt, or $null. Every PowerShell tab shares one current-style.ps1,
-    # so reset may only take it once this is $null. 'profiles.defaults' when the
-    # defaults block carries an owned colorScheme (every profile inherits it);
-    # otherwise the name of the first list profile that runs PowerShell and
-    # carries one. -KnownName is Test-TerminalStylesSchemeName's.
+    # so a reset that does not know better takes it only once this is $null.
+    # 'profiles.defaults' when the defaults block carries an owned colorScheme
+    # (every profile inherits it); otherwise the name of the first list profile
+    # that runs PowerShell and carries one. -KnownName is
+    # Test-TerminalStylesSchemeName's.
     param([AllowNull()]$Settings, [string[]]$KnownName)
     $shape = Get-WTProfileShape -Settings $Settings
     $owned = { param($Entry)
@@ -1843,9 +1844,10 @@ function Find-StyleBySchemeName {
 function Reset-StyleDirect {
     # `tstyles reset [-Target <name>]` -- revert a WT profile to its unstyled
     # default: strip the fields TerminalStyles writes, remove the now-orphan
-    # color scheme, and clear current-style.ps1 (restore the user's prompt) once
-    # no profile that runs PowerShell, nor profiles.defaults, still wears a
-    # style, and the style record when it is about what was stripped.
+    # color scheme, and clear current-style.ps1 (restore the user's prompt) --
+    # for `tstyles reset`, once no profile that runs PowerShell, nor
+    # profiles.defaults, still wears a style; `tstyles delete` takes it
+    # regardless -- and the style record when it is about what was stripped.
     # Inverse of Apply-StyleDirect. Writes a rolling .bak first.
     #
     # Off Windows Terminal there is no Windows Terminal settings.json to strip:
@@ -1948,10 +1950,19 @@ function Reset-StyleDirect {
     # not a style this tool wrote" four lines under "Deleted <name>." Resetting
     # BEFORE the move would leave the terminal unstyled if the move then
     # throws, so the caller carries its proof across instead.
+    #
     # Read once, before the strip: the record is also what decides below whether
-    # this reset may clear it.
+    # this reset may clear it. $knownNames stays gated (a record this release
+    # wrote does not vouch for its theme.json's colorScheme). The clear decision
+    # is not: a copy of eva with only its colours changed records 'mine' and
+    # writes 'eva', and ownership of that scheme was settled above.
     $recordedNames = @(Get-RecordedStyleSchemeName)
     $recordedStyle = Get-CurrentStyleRecord
+    $recordedThemeScheme = $null
+    if ($recordedStyle) {
+        $recordedDir = Get-StyleDir -StyleName ([string]$recordedStyle.name)
+        if ($recordedDir) { $recordedThemeScheme = Get-ThemeSchemeName -StyleDir $recordedDir }
+    }
     $knownNames = @(@($KnownStyleName, $KnownSchemeName) + $recordedNames |
         Where-Object { $_ })
     $styledByUs = Test-TerminalStylesSchemeName -Name $schemeName -KnownName $knownNames
@@ -2071,10 +2082,12 @@ function Reset-StyleDirect {
     #
     # Only when the record is about what was just stripped and nothing else
     # wears it: resetting Ubuntu must not erase the record of the style
-    # PowerShell still wears. The record vouches for the stripped scheme when
-    # it names it, or -- delete has moved the style, so its theme.json can no
-    # longer be read -- when it names the style the caller is deleting.
+    # PowerShell still wears. The record is about the stripped scheme when it
+    # names it, or the recorded style's theme.json sets it, or -- delete has
+    # moved the style, so its theme.json can no longer be read -- when it names
+    # the style the caller is deleting.
     $recordVouches = ($recordedNames -contains $schemeName) -or
+        ($recordedThemeScheme -and $recordedThemeScheme -eq $schemeName) -or
         ($recordedStyle -and $KnownStyleName -and
          [string]$recordedStyle.name -eq $KnownStyleName -and $schemeName -eq $KnownSchemeName)
     if ($recordVouches -and -not $stillUsed) {
