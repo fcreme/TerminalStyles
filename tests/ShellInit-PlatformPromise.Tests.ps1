@@ -16,8 +16,8 @@
 #     current-style.json and nothing else.
 #   * shell/tstyles.sh has no MINGW/MSYS/CYGWIN arm: `grep -nE
 #     'MINGW|MSYS|CYGWIN|LOCALAPPDATA|AppData' shell/tstyles.sh` matches
-#     nothing, and under a `uname` stub returning MINGW64_NT-10.0, MSYS_NT-10.0
-#     or CYGWIN_NT-10.0 it resolves TSTYLES_DATA to
+#     nothing, and under the OSTYPE a Git Bash really has (`msys`) it resolves
+#     TSTYLES_DATA to
 #     $HOME/.local/share/TerminalStyles -- while the PowerShell side answers
 #     %LOCALAPPDATA%\TerminalStyles.
 #   * shell-init does not merely edit rc files there, it INVENTS them: with
@@ -46,17 +46,14 @@ BeforeDiscovery {
     $repoRoot = Split-Path $PSScriptRoot -Parent
     Import-Module (Join-Path $repoRoot 'TerminalStyles.psd1') -Force -DisableNameChecking *> $null
 
-    # Decided HERE, at discovery: a -Skip reading a variable set in BeforeAll
-    # gets $null, which is falsy, so the test would neither run nor report as
-    # skipped -- it would silently pass.
-    #
-    # Unix only, and a `bash` on PATH is not sufficient: the Windows runners
-    # ship Git Bash, which would pick this up and then be handed
-    # Windows-shaped paths (a single-quoted C:\a\b is a string of escapes to
-    # bash).
-    $script:NoShellHost = -not (
-        ($PSVersionTable.PSVersion.Major -ge 6) -and -not $IsWindows -and
-        [bool](Get-Command bash -ErrorAction SilentlyContinue))
+    # Decided HERE, at discovery, and published as a GLOBAL: the -Skip below
+    # sits inside InModuleScope, where `$script:` is the MODULE's scope, not this
+    # file's, so a `$script:` flag set here reads as $null there (falsy) and the
+    # test is never skipped. A -Skip reading a variable set in BeforeAll has the
+    # same problem. The test needs only a `bash` to run the generated script in:
+    # it sets OSTYPE itself and fakes no executable, so Git Bash on a Windows
+    # runner is as good a host as any.
+    $global:TStylesPlatformPromiseNoBash = -not [bool](Get-Command bash -ErrorAction SilentlyContinue)
 }
 BeforeAll {
     $repoRoot = Split-Path $PSScriptRoot -Parent
@@ -70,25 +67,21 @@ Describe 'shell-init promises a styled tab exactly where the two halves agree' {
 
             # The data root the SHELL half derives, asked of the shell half.
             # HOME is set inside the generated script rather than in this
-            # process, and `uname` is shadowed by an executable first on PATH,
-            # which is what lets a macOS runner measure the MSYS answer. Not a
-            # shell function: the runtime calls `command uname`, so that a
-            # user's own function cannot pick the data root.
+            # process. shell/tstyles.sh reads `${OSTYPE:-$(command uname -s)}`
+            # and bash and zsh always set OSTYPE, so the script sets it to what
+            # a real bash has on that platform; nothing is faked on PATH and
+            # the measurement is the same on every runner. XDG_DATA_HOME is
+            # unset too, so the machine's own does not choose the Linux root.
             function script:Get-ShellDataRoot {
-                param([string]$Uname, [string]$HomeDir)
-                $fakeBin = Join-Path $TestDrive "bin-$Uname"
-                New-Item -ItemType Directory -Path $fakeBin -Force | Out-Null
-                $fake = Join-Path $fakeBin 'uname'
-                [System.IO.File]::WriteAllText($fake, "#!/bin/sh`nprintf '%s\n' '$Uname'`n")
-                & chmod +x $fake
+                param([string]$OsType, [string]$HomeDir)
                 $lines = @(
                     "HOME='$HomeDir'"
-                    "PATH='$fakeBin':`"`$PATH`""
-                    'unset TSTYLES_DATA OSTYPE'
+                    "OSTYPE='$OsType'"
+                    'unset TSTYLES_DATA XDG_DATA_HOME'
                     ". '$(Join-Path (Join-Path $script:repoRoot 'shell') 'tstyles.sh')' >/dev/null 2>&1"
                     'printf "%s\n" "$TSTYLES_DATA"'
                 )
-                $sf = Join-Path $TestDrive "root-$Uname.sh"
+                $sf = Join-Path $TestDrive "root-$OsType.sh"
                 [System.IO.File]::WriteAllText($sf, ($lines -join "`n"),
                     [System.Text.UTF8Encoding]::new($false))
                 return ((& bash --noprofile --norc $sf 2>$null) | Select-Object -Last 1)
@@ -100,15 +93,15 @@ Describe 'shell-init promises a styled tab exactly where the two halves agree' {
             $script:StyledTabPromise = 'comes up in the applied style'
         }
 
-        It 'the help promises a styled tab on <Platform> iff the runtime looks where the apply stages' -Skip:$script:NoShellHost -ForEach @(
-            @{ Platform = 'MacOS';   Uname = 'Darwin' }
-            @{ Platform = 'Linux';   Uname = 'Linux' }
-            @{ Platform = 'Windows'; Uname = 'MINGW64_NT-10.0-22631' }
+        It 'the help promises a styled tab on <Platform> iff the runtime looks where the apply stages' -Skip:$global:TStylesPlatformPromiseNoBash -ForEach @(
+            @{ Platform = 'MacOS';   OsType = 'darwin25' }
+            @{ Platform = 'Linux';   OsType = 'linux-gnu' }
+            @{ Platform = 'Windows'; OsType = 'msys' }
         ) {
             $sandbox = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
             New-Item -ItemType Directory -Path $sandbox -Force | Out-Null
 
-            $shellRoot = script:Get-ShellDataRoot -Uname $Uname -HomeDir $sandbox
+            $shellRoot = script:Get-ShellDataRoot -OsType $OsType -HomeDir $sandbox
             $shellRoot | Should -Not -BeNullOrEmpty `
                 -Because 'the runtime must report a data root, or nothing here is measured'
 
@@ -130,14 +123,14 @@ Describe 'shell-init promises a styled tab exactly where the two halves agree' {
                 "'$psRoot'; the help may promise a styled tab only where those are the same place")
         }
 
-        It 'the Windows topic names both of the paths that disagree' -Skip:$script:NoShellHost {
+        It 'the Windows topic names both of the paths that disagree' -Skip:$global:TStylesPlatformPromiseNoBash {
             # Not a word-grep on a hand-typed phrase: the shell-side path is the
             # MEASURED one, so an MSYS arm added to shell/tstyles.sh later makes
             # this fail rather than leaving a stale explanation standing.
             $sandbox = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
             New-Item -ItemType Directory -Path $sandbox -Force | Out-Null
 
-            $shellRoot = script:Get-ShellDataRoot -Uname 'MSYS_NT-10.0' -HomeDir $sandbox
+            $shellRoot = script:Get-ShellDataRoot -OsType 'msys' -HomeDir $sandbox
             $tail = $shellRoot.Substring($sandbox.Length).TrimStart('/')
             $tail | Should -Not -BeNullOrEmpty
 
