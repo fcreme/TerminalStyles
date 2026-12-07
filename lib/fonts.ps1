@@ -339,6 +339,9 @@ function Resolve-FontPackage {
     if (-not $archive) {
         New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
         $archive = Join-Path $cacheDir 'download.bin'
+        # TLS 1.2 for this download: on 5.1 the session default can leave it
+        # out, and the host refuses anything older.
+        $restoreTls = Enable-Tls12
         $prev = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
         try {
             # -TimeoutSec, like every other fetch in the project. A font
@@ -347,7 +350,10 @@ function Resolve-FontPackage {
             # `tstyles font` with no way to tell it from a slow link.
             Invoke-WebRequest -Uri $Font.url -OutFile $archive -UseBasicParsing `
                 -TimeoutSec 120 -ErrorAction Stop
-        } finally { $ProgressPreference = $prev }
+        } finally {
+            $ProgressPreference = $prev
+            Restore-SecurityProtocol -Previous $restoreTls
+        }
     }
     if (-not (Test-Path -LiteralPath $archive) -or (Get-Item -LiteralPath $archive).Length -eq 0) {
         throw "Font download for '$($Font.name)' was empty or missing."

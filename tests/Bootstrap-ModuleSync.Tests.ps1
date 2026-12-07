@@ -162,7 +162,8 @@ Describe 'install.ps1 duplicates the module faithfully' {
         foreach ($n in 'Get-TStylesPlatform', 'Get-TStylesDataRoot', 'Get-PowerShellEngineCandidate',
                        'Get-ProfileFileEncoding', 'Read-ProfileFileText', 'Test-PathIsSymlink',
                        'Get-StyleContentHash', 'Get-InstalledStyleHash', 'Test-StyleDirectoryIsUsers',
-                       'Initialize-ReplaceTemp', 'ConvertTo-ProfileFileText') {
+                       'Initialize-ReplaceTemp', 'ConvertTo-ProfileFileText',
+                       'Resolve-PowerShellEnginePath', 'Invoke-FreshPowerShell', 'Test-PolicyResolved') {
             $script:SharedFns | Should -Contain $n -Because (
                 "$n is duplicated into install.ps1 and this file is what compares the two copies")
         }

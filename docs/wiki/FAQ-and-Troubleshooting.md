@@ -6,7 +6,15 @@ Each answer is short and links to the page that covers it in full.
 
 The module is loaded by your `$PROFILE`. Run `tstyles register` once: it adds
 the `Import-Module` line to the `$PROFILE` of each PowerShell engine on your
-PATH, after a confirm prompt. See [Install](Install.md#install).
+PATH, after a confirm prompt. It skips an engine that isn't installed; one
+that couldn't load TerminalStyles it skips too, saying what to run there.
+See [Install](Install.md#install).
+
+### `Install-PSResource` is not recognized
+
+Windows PowerShell 5.1, the one that comes with Windows, does not come with it.
+Use the one-line installer there. See
+[Alternate: bootstrap installer](Install.md#alternate-bootstrap-installer).
 
 ### A new shell prints `UnauthorizedAccess` on startup
 

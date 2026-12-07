@@ -143,7 +143,7 @@ kbd{
 @media (max-width:820px){.install{grid-template-columns:1fr}}
 .cmd{
   border:1px solid var(--line);border-radius:10px;background:var(--panel);
-  padding:16px 18px;
+  padding:16px 18px;min-width:0;
 }
 .cmd h3{font-size:var(--step--1);font-family:var(--mono);font-weight:700;
   letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin-bottom:10px}
@@ -151,7 +151,9 @@ kbd{
   margin:0;font-family:var(--mono);font-size:13px;line-height:1.75;
   overflow-x:auto;color:var(--fg);
 }
-.cmd .p{color:var(--accent)}
+.cmd .p{color:var(--accent);-webkit-user-select:none;user-select:none}
+.cmd .when{margin:14px 0 4px;font-size:var(--step--1);color:var(--fg)}
+.cmd h3 + .when{margin-top:0}
 .cmd p{margin:10px 0 0;font-size:var(--step--1);color:var(--dim)}
 
 /* ---- sections ---- */
@@ -265,11 +267,15 @@ footer .sp{margin-left:auto}
     <div class="install">
       <div class="cmd">
         <h3>Install</h3>
+        <p class="when">PowerShell 7, on Windows, macOS or Linux</p>
 <pre><span class="p">PS&gt;</span> Install-PSResource -Name TerminalStyles
 <span class="p">PS&gt;</span> Import-Module TerminalStyles -DisableNameChecking
 <span class="p">PS&gt;</span> tstyles</pre>
-        <p>PowerShell 7 or Windows PowerShell 5.1. <code>tstyles register</code> adds the
-           import to your profile so it loads in every new tab.</p>
+        <p class="when">Windows PowerShell 5.1, the one that comes with Windows</p>
+<pre><span class="p">PS&gt;</span> iwr -useb https://raw.githubusercontent.com/fcreme/TerminalStyles/main/install.ps1 | iex
+<span class="p">PS&gt;</span> tstyles</pre>
+        <p>The one-line installer loads it in every new tab. On PowerShell 7,
+           <code>tstyles register</code> does.</p>
       </div>
       <div class="cmd">
         <h3>Keep your own prompt</h3>

@@ -328,6 +328,9 @@ function Update-CachedBackground {
         try { $localEtag = "$(($markerText | ConvertFrom-Json).etag)" } catch { }
     }
 
+    # TLS 1.2 on for these requests: on 5.1 the session default can leave it
+    # out, and every request then failed into the 'unreachable' marker.
+    $restoreTls = Enable-Tls12
     $prevProgress = $ProgressPreference
     $ProgressPreference = 'SilentlyContinue'
     try {
@@ -374,6 +377,7 @@ function Update-CachedBackground {
         return $CachePath
     } finally {
         $ProgressPreference = $prevProgress
+        Restore-SecurityProtocol -Previous $restoreTls
     }
 }
 
@@ -459,6 +463,9 @@ function Get-StyleBundledBackground {
         New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
     }
     $remoteBase = "https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/$styleName"
+    # Same TLS 1.2 reason as Update-CachedBackground: without it every attempt
+    # here failed as unreachable and was remembered.
+    $restoreTls = Enable-Tls12
     $prevProgress = $ProgressPreference
     $ProgressPreference = 'SilentlyContinue'
     # Did the server actually answer "not there" every time? One unreachable
@@ -527,6 +534,7 @@ function Get-StyleBundledBackground {
         }
     } finally {
         $ProgressPreference = $prevProgress
+        Restore-SecurityProtocol -Previous $restoreTls
     }
 
     # Nothing fetched. Record WHY, so the marker can expire on the right clock:

@@ -341,6 +341,9 @@ function Get-TerminalStyleHelpData {
                        "",
                        ("On {0} the engines looked for are: {1}." -f $Platform, ($engineLabels -join ', ')),
                        "An engine that is not installed is skipped, not written to.",
+                       "So is one whose new windows could not load TerminalStyles (no copy of",
+                       "the module for it, or an execution policy that would not run it):",
+                       "register says why and what to run there.",
                        "Where two engines share one `$PROFILE it is written once.")
             Keys = @(); Examples = @('tstyles register')
         }
