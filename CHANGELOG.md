@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`tstyles register` skips a PowerShell that could not load TerminalStyles.** On Windows the two engines have separate module folders, so registering from one wrote `Import-Module TerminalStyles` into the profile of the other when it had no copy of the module, or ran no scripts, and every new window there opened on a red error. Register now asks each engine, in the launch that gives its `$PROFILE`, for its execution policy and, when the loader is written by name, whether it can find the module. One that cannot is skipped, `-Force` included, with the reason and the command to run there (`Install-Module TerminalStyles -Scope CurrentUser`, `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`); a profile that already carries the block is left as it is, and the notice says so. When nothing was written because of this it says `Nothing was changed.`, and the closing line names the engines that will load it.
 
+- **Background and font downloads turn TLS 1.2 on, and the font offer says when nothing installed.** On Windows PowerShell 5.1 the session's default can leave TLS 1.2 out and every host refuses anything older, so each background download failed silently and was remembered as unreachable, and the first-run font offer installed nothing and still printed "Done." They now call `Enable-Tls12` around their requests and put the setting back, as the update path already did; the picker keeps it on until its background job has stopped and hands the job `Enable-Tls12` as text, since `Start-Job` is a separate process with its own setting. The font offer prints "None of the fonts could be installed" when every attempt failed.
+
 ## [0.10.1] - 2026-12-07
 
 ### Security

@@ -207,9 +207,10 @@ function Enable-Tls12 {
     # changed. Windows PowerShell 5.1 only: pwsh does not read
     # ServicePointManager at all.
     #
-    # Every host the update path talks to -- api.github.com,
-    # raw.githubusercontent.com, the PowerShell Gallery -- refuses anything
-    # older, and on .NET Framework the default SecurityProtocol can leave it
+    # Every host TerminalStyles downloads from -- api.github.com,
+    # raw.githubusercontent.com, the PowerShell Gallery, the font hosts --
+    # refuses anything older (the update path, background images and fonts all
+    # call this), and on .NET Framework the default SecurityProtocol can leave it
     # out. install.ps1 opens the same door for its own downloads and shuts it
     # after; Restore-SecurityProtocol is the other half, so a tstyles command
     # leaves the session's setting as it found it.

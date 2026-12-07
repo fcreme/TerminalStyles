@@ -1251,17 +1251,29 @@ function Invoke-FontFirstRunPrompt {
     if ("$ans" -match '^(?i)y') {
         try {
             $catalog = @(Get-FontCatalog)
+            # An installed font counts as neither: "Done." is true if anything
+            # installed or nothing needed to, and false only when every
+            # attempt failed (on 5.1 without TLS 1.2 they all did, and it
+            # still said Done).
+            $installedCount = 0
+            $failedCount = 0
             foreach ($f in $catalog) {
                 if (Test-FontInstalled -Family $f.family) { continue }
                 Write-Host "  Installing $($f.name)..." -ForegroundColor Cyan
                 try {
                     $files = Resolve-FontPackage -Font $f
                     [void](Install-Font -FontFiles $files)
+                    $installedCount++
                 } catch {
+                    $failedCount++
                     Write-Host "    Skipped $($f.name): $_" -ForegroundColor DarkGray
                 }
             }
-            Write-Host "Done. Pick fonts anytime with 'tstyles tune' or 'tstyles font'." -ForegroundColor Green
+            if ($failedCount -gt 0 -and $installedCount -eq 0) {
+                Write-Host "None of the fonts could be installed. Try again anytime with 'tstyles font'." -ForegroundColor Yellow
+            } else {
+                Write-Host "Done. Pick fonts anytime with 'tstyles tune' or 'tstyles font'." -ForegroundColor Green
+            }
         } catch {
             Write-Host "Font setup failed: $_" -ForegroundColor Red
         }

@@ -1712,6 +1712,7 @@ function Invoke-TerminalStyle {
         }
     }
     $prefetchJob = $null
+    $restoreTls = $null
     if ($missingPaths.Count -gt 0) {
         # Prefer Start-ThreadJob if available -- it's ~10x faster to start
         # than Start-Job (pwsh 7 ships it; WinPS 5.1 has it only if the
@@ -1721,9 +1722,17 @@ function Invoke-TerminalStyle {
         } else {
             'Start-Job'
         }
+        # TLS 1.2 on for as long as the job lives. A thread job shares this
+        # process's setting, so a download that put it back would cut the job
+        # off; and while it is on, the downloads' own calls change nothing.
+        $restoreTls = Enable-Tls12
         $prefetchJob = & $jobStarter -ScriptBlock {
-            param($Paths, $DataRoot)
+            param($Paths, $DataRoot, $EnableTls12)
             $ProgressPreference = 'SilentlyContinue'
+            # Start-Job is another process with its own setting and none of the
+            # module's functions, so Enable-Tls12 arrives as text. The result
+            # is discarded: the picker puts the setting back, not the job.
+            try { $null = & ([scriptblock]::Create($EnableTls12)) } catch { }
             foreach ($styleDir in $Paths) {
                 $styleName = Split-Path -Leaf $styleDir
                 # Write into the per-user CACHE dir -- the same location
@@ -1828,7 +1837,7 @@ function Invoke-TerminalStyle {
                     } catch { }
                 }
             }
-        } -ArgumentList $missingPaths, $script:TStylesDataRoot
+        } -ArgumentList $missingPaths, $script:TStylesDataRoot, ${function:Enable-Tls12}.ToString()
     }
 
     # Memoization: cache the final JSON string per style index. Only cache
@@ -2623,6 +2632,8 @@ function Invoke-TerminalStyle {
             Stop-Job -Job $prefetchJob -ErrorAction SilentlyContinue
             Remove-Job -Job $prefetchJob -Force -ErrorAction SilentlyContinue
         }
+        # After the job has stopped, and also when it never started.
+        Restore-SecurityProtocol -Previous $restoreTls
     }
 }
 
