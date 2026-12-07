@@ -86,6 +86,16 @@ Describe '.gitattributes is what keeps them that way' {
         }
     }
 
+    It 'pins eol=lf for PowerShell sources' {
+        # Get-ShellLoaderBlock is a here-string: its newlines are the source
+        # file's, so a CRLF checkout of terminals.ps1 writes CRs into the user's rc file.
+        $attrs = [System.IO.File]::ReadAllText($script:attrPath, [System.Text.UTF8Encoding]::new($false))
+        foreach ($ext in 'ps1', 'psm1', 'psd1') {
+            $attrs | Should -Match "(?m)^\*\.$ext\s+text\s+eol=lf" `
+                -Because "a CRLF .$ext checkout puts carriage returns into here-strings written to rc files"
+        }
+    }
+
     It 'covers every tracked shell file, not just the ones that exist today' {
         # A new style adds a prompt.sh, and a rule listing files by name would
         # not cover it. The rule is by extension for that reason; this checks no

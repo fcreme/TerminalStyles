@@ -17,6 +17,12 @@
 *.sh  text eol=lf
 *.js  text eol=lf
 
+# PowerShell sources too: Get-ShellLoaderBlock is a here-string, which takes its
+# newlines from the file, so a CRLF checkout of terminals.ps1 wrote CRs into rc files.
+*.ps1  text eol=lf
+*.psm1 text eol=lf
+*.psd1 text eol=lf
+
 # The scheme and theme files are read by ConvertFrom-Json, which does not care,
 # but the picker's byte-exact settings.json restore does -- and a test compares
 # rendered prompt output between the zsh and PowerShell halves of a style, which

@@ -225,6 +225,7 @@ Describe 'an ambiguous profile name is reported, not resolved in silence' {
             # interactive-console guard, so the call returns without reaching
             # the keyboard loop.
             $script:TStylesModuleRoot = $TestDrive
+            Mock Invoke-StagedCopiesRefresh { 'skipped' }  # the module root is no checkout here; the real refresh would read the real rc files
             $script:TStylesDataRoot   = $TestDrive
 
             $styleDir = Join-Path $TestDrive 'styles/amb4'

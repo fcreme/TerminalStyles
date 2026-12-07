@@ -1126,6 +1126,9 @@ function Set-CurrentStylePrompt {
         $verb = if ($status -eq 'installed') { 'replaced' } else { 'removed' }
         return [pscustomobject]@{ Status = 'failed'; Reason = ('could not be {0}: {1}' -f $verb, $_.Exception.Message) }
     }
+    # 'none' counts: the file is absent, which is what this style's copy is.
+    # Recorded so a refresh can tell "never staged" from "staged as nothing".
+    Update-StagedStamp -Group pwsh -StyleName (Split-Path -Leaf $StyleDir) -KeepPrompt:$KeepPrompt
     return [pscustomobject]@{ Status = $status; Reason = $null }
 }
 

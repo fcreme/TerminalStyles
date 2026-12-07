@@ -238,6 +238,10 @@ if (-not (Test-Path -LiteralPath $script:TStylesDataRoot)) {
     New-Item -ItemType Directory -Path $script:TStylesDataRoot -Force | Out-Null
 }
 $script:TStylesCurrent = Join-Path $script:TStylesDataRoot 'current-style.ps1'
+# Set by Invoke-StagedCopiesRefresh when it fails, so that an apply in the same
+# session does not stamp the running release over copies the refresh left old
+# (Update-StagedStamp reads it). Lives here because lib/ files only define functions.
+$script:TStylesStagedRefreshFailed = $false
 
 # Profile fields TerminalStyles writes onto a Windows Terminal profile entry.
 # Single source of truth shared by Merge-StyleIntoSettings (apply) and
@@ -1037,6 +1041,25 @@ function Invoke-TerminalStyle {
 
     $bgProvided = $PSBoundParameters.ContainsKey('BackgroundImage')
 
+    # Bring copies staged by an older release up to this one (spec section 2).
+    # Not for update/uninstall/shell-remove: the first replaces the module under
+    # us, the other two take the copies away.
+    #
+    # What the refresh says (the rc-file line, the failure notice) is captured
+    # with 6>&1 into $refreshRecord, which always exists, and printed at once (on
+    # stderr when stdout is captured: Show-StagedRefreshRecord). The picker's
+    # Clear-Host and the tuner's and creator's screens also clear the scrollback,
+    # and the refresh speaks once per upgrade, so those paths print the record
+    # again where they would have erased it ($showPendingUpdate, and after the
+    # tune and create calls below). The status string is filtered out: it is not
+    # output.
+    $refreshRecord = @()
+    if (-not $Update -and $Arg -notin @('update', 'uninstall', 'shell-remove')) {
+        $refreshRecord = @(Invoke-StagedCopiesRefresh 6>&1 |
+            Where-Object { $_ -is [System.Management.Automation.InformationRecord] })
+        Show-StagedRefreshRecord -Record $refreshRecord
+    }
+
     # --- Subcommand dispatch ---
     if ($Update -or $Arg -eq 'update')   { Invoke-TerminalStylesUpdate -Force:$Force; return }
     if ($Arg -eq 'font')                 { Invoke-TerminalStyleFont -Name $SubArg -Target $Target; return }
@@ -1057,7 +1080,11 @@ function Invoke-TerminalStyle {
         $resetTarget = if ($Target) { $Target } else { $SubArg }
         Reset-StyleDirect -Target $resetTarget; return
     }
-    if ($Arg -eq 'tune')                 { Invoke-TerminalStyleTune -StyleName $SubArg; return }
+    if ($Arg -eq 'tune')                 {
+        Invoke-TerminalStyleTune -StyleName $SubArg
+        Write-HostRecord -Record $refreshRecord
+        return
+    }
     if ($Arg -eq 'create')               {
         # The creator asks for everything on its pages. A name, -Target or
         # -BackgroundImage given here would be silently ignored, so it is
@@ -1068,7 +1095,9 @@ function Invoke-TerminalStyle {
             Write-Host "  tstyles create takes no arguments: run tstyles create, and choose the image, colours, prompt and name on its pages. Nothing was changed." -ForegroundColor Yellow
             return
         }
-        Invoke-TerminalStyleCreate; return
+        Invoke-TerminalStyleCreate
+        Write-HostRecord -Record $refreshRecord
+        return
     }
     if ($Arg -eq 'submit')               {
         # Only the name: a -Target or -BackgroundImage would be silently
@@ -1502,9 +1531,12 @@ function Invoke-TerminalStyle {
     # console guards for exactly this reason.
     #
     # Held rather than printed because the picker Clear-Host's before drawing
-    # its menu; $showPendingUpdate below is what prints it, on BOTH exits.
+    # its menu; $showPendingUpdate below is what prints it, on BOTH exits. It
+    # also replays what the staged-copies refresh said at the top of this
+    # function, which that Clear-Host erased along with the scrollback.
     $pendingUpdate = Test-UpdateAvailable
     $showPendingUpdate = {
+        Write-HostRecord -Record $refreshRecord
         if ($pendingUpdate) {
             Write-Host ("  Update available ({0} -> {1}). Run: tstyles update" -f
                         $pendingUpdate.Installed, $pendingUpdate.Remote) -ForegroundColor Yellow

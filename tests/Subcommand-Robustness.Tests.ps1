@@ -123,6 +123,7 @@ Describe 'tstyles list survives a broken style' {
         BeforeEach {
             $script:TStylesDataRoot   = $TestDrive
             $script:TStylesModuleRoot = $TestDrive
+            Mock Invoke-StagedCopiesRefresh { 'skipped' }  # the module root is no checkout here; the real refresh would read the real rc files
             Mock Show-UpdateNoticeIfAvailable {}
             Mock Get-CurrentStyleName { $null }
 
@@ -197,6 +198,12 @@ Describe 'a broken current-style.ps1 does not dump a parser error into every tab
 
 Describe 'tstyles reset honours a profile name given positionally' {
     InModuleScope TerminalStyles {
+        BeforeEach {
+            # An earlier Describe leaves $script:TStylesModuleRoot on a TestDrive,
+            # which is no checkout, so the real refresh would run here and read
+            # the real rc files.
+            Mock Invoke-StagedCopiesRefresh { 'skipped' }
+        }
 
         It 'passes the positional name through as the target' {
             # `tstyles reset Ubuntu` puts "Ubuntu" in $SubArg, the second
@@ -322,6 +329,7 @@ Describe 'applying by name reaches the styles the tool itself creates' {
             $script:savedModule = $script:TStylesModuleRoot
             $script:TStylesDataRoot   = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
             $script:TStylesModuleRoot = $script:TStylesDataRoot
+            Mock Invoke-StagedCopiesRefresh { 'skipped' }  # the module root is no checkout here; the real refresh would read the real rc files
             foreach ($n in 'eva', '.wip') {
                 $d = Join-Path (Join-Path $script:TStylesDataRoot 'styles') $n
                 New-Item -ItemType Directory -Path $d -Force | Out-Null

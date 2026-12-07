@@ -65,6 +65,7 @@ Describe 'a Windows Terminal marker inherited from a parent process' {
             $script:inheritRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Path $script:inheritRoot -Force | Out-Null
             $script:TStylesModuleRoot = $script:inheritRoot
+            Mock Invoke-StagedCopiesRefresh { 'skipped' }  # the module root is no checkout here; the real refresh would read the real rc files
             $script:TStylesDataRoot   = $script:inheritRoot
             $script:TStylesCurrent    = Join-Path $script:inheritRoot 'current-style.ps1'
 

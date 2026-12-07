@@ -68,6 +68,36 @@ function Get-PackageManagerCommand {
     }
 }
 
+function Get-ModuleImportTarget {
+    # What a generated file should hand to Import-Module, decided once for the
+    # $PROFILE loader `register` writes and the tstyles-cli.ps1 shim the zsh/bash
+    # `tstyles` function runs. They were two copies of the rule, and the shim's
+    # knew only Bootstrap: a Homebrew copy is not on pwsh's module path either,
+    # so `tstyles` from zsh/bash found no module on a Homebrew install.
+    #
+    #   Bootstrap  the manifest path -- not on the module path.
+    #   Homebrew   the manifest under opt/, which survives `brew upgrade`.
+    #   otherwise  the name -- Scoop and PSResourceGet copies are on the module
+    #              path, and by name the highest installed version loads.
+    #
+    # Returns Kind = 'Path' or 'Name' and the Value. Quoting stays with each
+    # caller: register keeps the double-quoted form install.ps1 mirrors, the
+    # shim single-quotes and doubles apostrophes.
+    [CmdletBinding()]
+    param()
+    switch (Get-TerminalStylesInstallKind) {
+        'Bootstrap' {
+            return [pscustomobject]@{ Kind = 'Path'; Value = (Join-Path $script:TStylesModuleRoot 'TerminalStyles.psd1') }
+        }
+        'Homebrew' {
+            return [pscustomobject]@{ Kind = 'Path'; Value = (Join-Path (Get-HomebrewStableModuleRoot -ModuleRoot $script:TStylesModuleRoot) 'TerminalStyles.psd1') }
+        }
+        default {
+            return [pscustomobject]@{ Kind = 'Name'; Value = 'TerminalStyles' }
+        }
+    }
+}
+
 function Get-HomebrewStableModuleRoot {
     # A Homebrew copy loads from a versioned Cellar folder, which the next
     # `brew upgrade` deletes. Its opt/ link points at whichever version is
@@ -598,17 +628,13 @@ function Invoke-TerminalStylesRegister {
     # folder the next `brew upgrade` deletes. A Scoop copy IS on the module
     # path -- Scoop adds its modules folder to PSModulePath -- so it takes the
     # by-name form below.
-    $installKind = Get-TerminalStylesInstallKind
-    $loaderImport = if ($installKind -eq 'Bootstrap') {
-        if ((Get-TStylesPlatform) -eq 'Windows') {
-            'Import-Module "$env:LOCALAPPDATA\TerminalStyles\TerminalStyles.psd1" -DisableNameChecking'
-        } else {
-            'Import-Module "{0}" -DisableNameChecking' -f (Join-Path $script:TStylesModuleRoot 'TerminalStyles.psd1')
-        }
-    } elseif ($installKind -eq 'Homebrew') {
-        'Import-Module "{0}" -DisableNameChecking' -f (Join-Path (Get-HomebrewStableModuleRoot -ModuleRoot $script:TStylesModuleRoot) 'TerminalStyles.psd1')
-    } else {
+    $importTarget = Get-ModuleImportTarget
+    $loaderImport = if ($importTarget.Kind -eq 'Name') {
         'Import-Module TerminalStyles -DisableNameChecking'
+    } elseif ((Get-TerminalStylesInstallKind) -eq 'Bootstrap' -and (Get-TStylesPlatform) -eq 'Windows') {
+        'Import-Module "$env:LOCALAPPDATA\TerminalStyles\TerminalStyles.psd1" -DisableNameChecking'
+    } else {
+        'Import-Module "{0}" -DisableNameChecking' -f $importTarget.Value
     }
 
     $loaderBody  = @"

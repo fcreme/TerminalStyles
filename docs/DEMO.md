@@ -199,8 +199,8 @@ tstyles reset
 Small and fully reversible, listed so you can audit it:
 
 - **Snapshots** `current-style.json`, `current-style.ps1`, `current-style.osc`,
-  and `current-prompt.sh` into `<data-root>/.demo-backup/`, recording which were
-  absent so `-Restore` deletes rather than resurrects them.
+  `current-prompt.sh` and `staged.json` into `<data-root>/.demo-backup/`,
+  recording which were absent so `-Restore` deletes rather than resurrects them.
 - **Moves** `<data-root>/styles/` to `styles.demo-parked/` and back. A move within
   one parent — reversible, and it never touches a style's contents. Pass
   `-KeepUserStyles` to skip it.
