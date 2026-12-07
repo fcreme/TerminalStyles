@@ -152,6 +152,27 @@ Describe 'the picker''s prefetch job' {
             $script:flagBefore.Count | Should -BeGreaterThan 0
             $script:flagBefore[0] | Should -BeTrue
         }
+
+        It 'a real job can run it' -Skip:($PSVersionTable.PSEdition -ne 'Desktop') {
+            # Start-Job is another process, which is where this matters. The text
+            # it is handed first takes TLS 1.2 away and swaps the download for a
+            # recorder, so the job reaches no network.
+            $seen = Join-Path $TestDrive 'seen.txt'
+            $code = @"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls
+& { $($script:kept.Args[2]) }
+function global:Invoke-WebRequest {
+    [System.IO.File]::AppendAllText('$seen', "`$([Net.ServicePointManager]::SecurityProtocol);")
+    throw 'offline'
+}
+"@
+            $job = Start-Job -ScriptBlock $script:kept.Script -ArgumentList $script:kept.Args[0], $script:kept.Args[1], $code
+            try     { $null = Wait-Job -Job $job -Timeout 60 }
+            finally { Remove-Job -Job $job -Force }
+
+            [System.IO.File]::Exists($seen) | Should -BeTrue -Because 'the job has to reach its first request'
+            @([System.IO.File]::ReadAllText($seen) -split ';')[0] | Should -Match 'Tls12'
+        }
     }
 }
 
