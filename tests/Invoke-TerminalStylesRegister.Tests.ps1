@@ -856,6 +856,9 @@ if ($Command -match 'MODULE=' -and '__MODULES__') { 'MODULE=__MODULES__' }
             @{ Case = 'that runs no scripts'; Pol = 'Restricted'; Mods = '1'
                Reason = "it doesn't run scripts (execution policy: Restricted)."
                Commands = @('Set-ExecutionPolicy -Scope CurrentUser RemoteSigned') }
+            @{ Case = 'that only runs signed ones'; Pol = 'AllSigned'; Mods = '1'
+               Reason = 'it only runs signed scripts (execution policy: AllSigned).'
+               Commands = @('Set-ExecutionPolicy -Scope CurrentUser RemoteSigned') }
             @{ Case = 'with both problems'; Pol = 'Restricted'; Mods = '0'
                Reason = "TerminalStyles isn't installed for it, and it doesn't run scripts (execution policy: Restricted)."
                Commands = @('Set-ExecutionPolicy -Scope CurrentUser RemoteSigned',
@@ -922,9 +925,47 @@ if ($Command -match 'MODULE=' -and '__MODULES__') { 'MODULE=__MODULES__' }
 
             $out = Invoke-TerminalStylesRegister -Yes 6>&1 | Out-String -Width 500
 
-            $out | Should -Match 'already loads TerminalStyles'
+            $out | Should -Match "Skipping Windows PowerShell 5\.1: TerminalStyles isn't installed for it\."
+            $out | Should -Match 'Its profile is already set up to load TerminalStyles\. If its windows open on an error, run this there:'
             $out | Should -Not -Match 'Already registered'
             $out | Should -Not -Match 'register again'
+            [System.IO.File]::ReadAllBytes($five.ProfilePath) | Should -Be $bytes
+        }
+
+        It 'says when a skipped profile loads it a different way: <Case>' -ForEach @(
+            @{ Case = 'no module'; Pol = 'RemoteSigned'; Mods = '0'; Ask = 'run this there'
+               Reason = 'its profile is set up to load TerminalStyles a different way.'
+               Commands = @('Install-Module TerminalStyles -Scope CurrentUser') }
+            @{ Case = 'no scripts'; Pol = 'Restricted'; Mods = '1'; Ask = 'run this there'
+               Reason = "it doesn't run scripts (execution policy: Restricted)."
+               Commands = @('Set-ExecutionPolicy -Scope CurrentUser RemoteSigned') }
+            @{ Case = 'neither'; Pol = 'Restricted'; Mods = '0'; Ask = 'run these there'
+               Reason = "its profile is set up to load TerminalStyles a different way, and it doesn't run scripts (execution policy: Restricted)."
+               Commands = @('Set-ExecutionPolicy -Scope CurrentUser RemoteSigned',
+                            'Install-Module TerminalStyles -Scope CurrentUser') }
+        ) {
+            # The one-line installer's block, in register's own markers. It loads
+            # its copy by path, so an engine with no module on its module path
+            # may be working. If that copy is gone, the commands alone are not
+            # enough: register has to run again, to write the by-name line.
+            $seven = script:New-Engine -Name 'seven'
+            $five  = script:New-Engine -Name 'five' -Policy $Pol -Modules $Mods
+            script:Use-Engines $seven $five
+            [System.IO.File]::WriteAllText($five.ProfilePath,
+                "$script:begin`r`n" +
+                'Import-Module "$env:LOCALAPPDATA\TerminalStyles\TerminalStyles.psd1" -DisableNameChecking' +
+                "`r`n# ===== TerminalStyles END =====`r`n",
+                [System.Text.UTF8Encoding]::new($false))
+            $bytes = [System.IO.File]::ReadAllBytes($five.ProfilePath)
+
+            $out = Invoke-TerminalStylesRegister -Yes 6>&1 | Out-String -Width 500
+
+            $out | Should -Match ('(?m)^  Skipping Windows PowerShell 5\.1: ' + [regex]::Escape($Reason) + '\r?\n' +
+                "  Nothing there was changed\. If its windows open on an error, $Ask, then tstyles register again:\r?$")
+            $cmds = @([regex]::Matches($out, '(?m)^ +((?:Set-ExecutionPolicy|Install-Module) .*?)\s*$') |
+                ForEach-Object { $_.Groups[1].Value })
+            $cmds | Should -Be $Commands
+            $out | Should -Not -Match "isn't installed"
             [System.IO.File]::ReadAllBytes($five.ProfilePath) | Should -Be $bytes
         }
 

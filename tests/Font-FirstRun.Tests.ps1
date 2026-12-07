@@ -72,8 +72,18 @@ Describe 'Invoke-FontFirstRunPrompt' {
                 New-Item -ItemType Directory -Path $script:root -Force | Out-Null
                 $script:TStylesDataRoot = $script:root
                 $script:said = @()
+                $script:asked = @()
                 Mock Test-InteractiveConsole { $true }
-                Mock Read-Host { 'y' }
+                # Keeps the last line on the screen each time it asked, and
+                # whether the one-time question was already spent.
+                Mock Read-Host {
+                    $script:asked += [pscustomobject]@{
+                        Prompt   = "$Prompt"
+                        LastLine = "$($script:said | Select-Object -Last 1)"
+                        Spent    = [System.IO.File]::Exists((Join-Path $script:root '.fonts-prompted'))
+                    }
+                    'y'
+                }
                 Mock Get-FontCatalog {
                     @(
                         [pscustomobject]@{ name = 'FontA'; family = 'Font A' }
@@ -100,6 +110,22 @@ Describe 'Invoke-FontFirstRunPrompt' {
                 Test-Path -LiteralPath (Join-Path $script:root '.fonts-prompted') | Should -BeTrue
             }
 
+            It 'holds the screen when <Case>, with the question already spent' -ForEach @(
+                @{ Case = 'every font fails';       Throws = 'Resolve-FontPackage'; Says = 'None of the fonts could be installed' }
+                @{ Case = 'the setup itself fails'; Throws = 'Get-FontCatalog';     Says = 'Font setup failed' }
+            ) {
+                # The picker clears the screen next. Spent first, so Ctrl+C at
+                # the pause does not bring the question back.
+                Mock $Throws { throw 'offline' }
+
+                Invoke-FontFirstRunPrompt
+
+                $script:asked.Count | Should -Be 2 -Because 'the question, then the pause'
+                $script:asked[1].Prompt   | Should -Match 'Press Enter'
+                $script:asked[1].LastLine | Should -Match $Says -Because 'that is the line to read'
+                $script:asked[1].Spent    | Should -BeTrue
+            }
+
             It 'says Done when one installed and one did not' {
                 Mock Resolve-FontPackage { if ($Font.name -eq 'FontA') { 'a.ttf' } else { throw 'offline' } }
 
@@ -108,6 +134,7 @@ Describe 'Invoke-FontFirstRunPrompt' {
                 $text = ($script:said -join "`n")
                 $text | Should -Match 'Done\.'
                 $text | Should -Not -Match 'None of the fonts'
+                Should -Invoke Read-Host -Times 1 -Exactly -Scope It -Because 'it goes straight on to the picker'
             }
 
             It 'says Done when every font was already there' {
@@ -118,6 +145,7 @@ Describe 'Invoke-FontFirstRunPrompt' {
 
                 Should -Invoke Resolve-FontPackage -Times 0 -Exactly -Scope It
                 ($script:said -join "`n") | Should -Match 'Done\.'
+                Should -Invoke Read-Host -Times 1 -Exactly -Scope It -Because 'it goes straight on to the picker'
             }
         }
     }

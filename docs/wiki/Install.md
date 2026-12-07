@@ -19,12 +19,11 @@ iwr -useb https://raw.githubusercontent.com/fcreme/TerminalStyles/main/install.p
 That one-line installer loads TerminalStyles in every new tab by itself. After
 the PowerShell 7 commands, add the `Import-Module` line to your `$PROFILE` for
 the same, or run `tstyles register` once and it does that for you, with a
-confirm prompt first. It writes to the `$PROFILE` of each
-PowerShell engine it finds on your PATH — on Windows that is pwsh 7 and
-Windows PowerShell 5.1; on macOS and Linux, `pwsh` and `pwsh-preview` —
-skips one that isn't installed or couldn't load TerminalStyles, saying what
-to run there, and writes once where two of them share one file. The prompt
-names each file first. Then:
+confirm prompt first. It writes to the `$PROFILE` of each PowerShell engine it
+finds on your PATH — on Windows that is pwsh 7 and Windows PowerShell 5.1; on
+macOS and Linux, `pwsh` and `pwsh-preview` — and writes once where two of them
+share one file. One that couldn't load TerminalStyles it skips, saying what to
+run there. The prompt names each file first. Then:
 
 ```powershell
 tstyles
@@ -95,6 +94,5 @@ The installer asks to fix this for you. To do it manually:
 Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
 ```
 
-(GPO-locked machine policy can override `CurrentUser`. If the install
-shows that, ask your admin or run an elevated `Set-ExecutionPolicy` at
-`LocalMachine` scope.)
+(A Group Policy can override `CurrentUser`. If the installer says one
+may be, ask your administrator.)

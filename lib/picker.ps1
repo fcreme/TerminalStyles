@@ -1247,6 +1247,7 @@ function Invoke-FontFirstRunPrompt {
         return
     }
 
+    $hold = $false
     $ans = Read-Host "Install a set of recommended coding fonts now? [y/N]"
     if ("$ans" -match '^(?i)y') {
         try {
@@ -1271,11 +1272,13 @@ function Invoke-FontFirstRunPrompt {
             }
             if ($failedCount -gt 0 -and $installedCount -eq 0) {
                 Write-Host "None of the fonts could be installed. Try again anytime with 'tstyles font'." -ForegroundColor Yellow
+                $hold = $true
             } else {
                 Write-Host "Done. Pick fonts anytime with 'tstyles tune' or 'tstyles font'." -ForegroundColor Green
             }
         } catch {
             Write-Host "Font setup failed: $_" -ForegroundColor Red
+            $hold = $true
         }
     }
 
@@ -1286,4 +1289,9 @@ function Invoke-FontFirstRunPrompt {
         }
         [System.IO.File]::WriteAllText($marker, '', [System.Text.UTF8Encoding]::new($false))
     } catch { }
+
+    # A failure waits to be read: the picker's Clear-Host comes next, and this
+    # offer is made once. Last, after the marker, so Ctrl+C here does not bring
+    # the question back.
+    if ($hold) { [void](Read-Host '  Press Enter to go on') }
 }

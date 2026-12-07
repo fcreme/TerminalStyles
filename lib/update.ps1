@@ -573,13 +573,24 @@ function Write-RegisterSkip {
     # Says why register left an engine alone and what to run there. The check
     # runs without the engine's profile, which may itself add the module's
     # folder, so a file that already carries our block gets a conditional.
+    #
+    # A block that is not the one this run would write (Stale) has its own arm.
+    # The one-line installer's has the same markers and loads its copy by path,
+    # so that engine can work with nothing on its module path. Where it does
+    # not, register has to run again too, to replace that block.
     param([Parameter(Mandatory)][object]$Target)
     $reasons = @($Target.CannotLoad | Where-Object { $_ })
-    $noModule  = $reasons -contains 'module'
-    $noScripts = $reasons -contains 'scripts'
+    $noModule   = $reasons -contains 'module'
+    $noScripts  = $reasons -contains 'scripts'
+    $hasBlock   = $Target.HasLoader -and -not $Target.Unreadable
+    $otherBlock = $hasBlock -and $Target.Stale
     $why = @()
-    if ($noModule)  { $why += "TerminalStyles isn't installed for it" }
-    if ($noScripts) { $why += ("it doesn't run scripts (execution policy: {0})" -f $Target.Policy) }
+    if ($noModule -and $otherBlock) { $why += 'its profile is set up to load TerminalStyles a different way' }
+    elseif ($noModule)              { $why += "TerminalStyles isn't installed for it" }
+    if ($noScripts) {
+        $runs = if ($Target.Policy -eq 'AllSigned') { 'it only runs signed scripts' } else { "it doesn't run scripts" }
+        $why += ("{0} (execution policy: {1})" -f $runs, $Target.Policy)
+    }
     $commands = @()
     if ($noScripts) { $commands += 'Set-ExecutionPolicy -Scope CurrentUser RemoteSigned' }
     if ($noModule)  { $commands += 'Install-Module TerminalStyles -Scope CurrentUser' }
@@ -587,9 +598,13 @@ function Write-RegisterSkip {
 
     Write-Host ""
     Write-Host ("  Skipping {0}: {1}." -f $Target.Label, ($why -join ', and ')) -ForegroundColor Yellow
-    if ($Target.HasLoader -and -not $Target.Unreadable) {
-        $ask = if ($many) { 'run these there:' } else { 'run this there:' }
-        Write-Host "  Its profile already loads TerminalStyles. If its windows open on an error, $ask" -ForegroundColor Gray
+    if ($hasBlock) {
+        $ask = if ($many) { 'run these there' } else { 'run this there' }
+        if ($otherBlock) {
+            Write-Host "  Nothing there was changed. If its windows open on an error, $ask, then tstyles register again:" -ForegroundColor Gray
+        } else {
+            Write-Host "  Its profile is already set up to load TerminalStyles. If its windows open on an error, ${ask}:" -ForegroundColor Gray
+        }
     } else {
         $ask = if ($many) { 'Run these in' } else { 'Run this in' }
         Write-Host ("  {0} {1}, then tstyles register again:" -f $ask, $Target.Label) -ForegroundColor Gray
@@ -610,8 +625,8 @@ function Invoke-TerminalStylesRegister {
     #
     # -Targets is an internal/test injection: tests pass a synthetic
     # array of objects with ProfilePath/Exists/HasLoader/Label fields,
-    # bypassing the real engine discovery (which Pester 5 can't cleanly
-    # mock because it goes through the call-operator `& $cmd.Source`).
+    # bypassing the real engine discovery, which launches each engine
+    # through Invoke-FreshPowerShell.
     # Real callers never pass -Targets and get the normal discovery.
     [CmdletBinding()]
     param(
@@ -1277,10 +1292,11 @@ function Get-OtherEngineModuleRoot {
     # Documents\PowerShell\Modules and Windows PowerShell 5.1 in
     # Documents\WindowsPowerShell\Modules, and neither engine's module path has
     # the other's. `register` writes `Import-Module TerminalStyles` by name into
-    # both engines' $PROFILE, so a user of both installs it twice -- and an
-    # uninstall from one engine removed its own copy, stripped both loaders and
-    # signed off "TerminalStyles uninstalled." over the other. Elsewhere pwsh
-    # and pwsh-preview share one folder, and there is no other to look in.
+    # the $PROFILE of each engine that could load it, so a user of both installs
+    # it twice -- and an uninstall from one engine removed its own copy, stripped
+    # both loaders and signed off "TerminalStyles uninstalled." over the other.
+    # Elsewhere pwsh and pwsh-preview share one folder, and there is no other to
+    # look in.
     #
     # MyDocuments is the folder both engines build that path from, so a
     # Documents folder redirected into OneDrive is followed here as it is there.

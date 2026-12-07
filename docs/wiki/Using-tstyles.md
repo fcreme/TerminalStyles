@@ -42,7 +42,7 @@ tstyles delete [name]             # Delete a style you made (bundled styles are 
 tstyles trash                     # List deleted styles, and how long each one has left
 tstyles restore [name]            # Put a deleted style back; never overwrites a live one
 tstyles font [name]               # List coding fonts, or install one and apply it
-tstyles register                  # Auto-add `Import-Module TerminalStyles ...` to each engine's $PROFILE
+tstyles register                  # Auto-add `Import-Module TerminalStyles ...` to the $PROFILE of each engine that can load it
 tstyles shell-init                # Style zsh/bash too: add the loader to ~/.zshrc, ~/.bashrc, ~/.bash_profile
 tstyles shell-remove              # Remove that zsh/bash loader again
 tstyles profiles [-Clean]         # macOS: Terminal.app profiles this tool left behind; -Clean removes the copies it recorded making
