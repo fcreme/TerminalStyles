@@ -88,6 +88,19 @@ if ($Command -eq 'fail') { throw 'the engine failed' }
                 Should -Be '1' -Because 'a plain child inherits the folder, or this test proves nothing'
             Invoke-FreshPowerShell -Path $path -Command $ask | Should -Be '0'
         }
+
+        It 'still searches the folder modules are installed to, in <Exe>' -Skip:($env:OS -ne 'Windows_NT') -ForEach @(
+            @{ Exe = 'pwsh.exe';       Folder = 'PowerShell' }
+            @{ Exe = 'powershell.exe'; Folder = 'WindowsPowerShell' }
+        ) {
+            $path = Resolve-PowerShellEnginePath -Exe $Exe
+            if (-not $path) { Set-ItResult -Skipped -Because "$Exe is not installed"; return }
+            if ([Environment]::GetEnvironmentVariable('PSModulePath', 'User')) {
+                Set-ItResult -Skipped -Because 'this account sets its own module path'; return
+            }
+            $mine = Join-Path (Join-Path ([Environment]::GetFolderPath('MyDocuments')) $Folder) 'Modules'
+            (Invoke-FreshPowerShell -Path $path -Command '$env:PSModulePath') -split ';' | Should -Contain $mine
+        }
     }
 }
 

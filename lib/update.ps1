@@ -939,11 +939,9 @@ $loaderEnd
         # Named when something was left out, so the line is true of what is
         # left: a target already registered counts, one skipped or failed not.
         $closing = 'shell'
-        if ($notRegistered.Count -gt 0 -or $skipped.Count -gt 0) {
-            $remaining = @($targets | Where-Object {
-                $t0 = $_
-                -not (@($skipped + $refused + $failed) | Where-Object { [object]::ReferenceEquals($_, $t0) })
-            } | ForEach-Object { $_.Label })
+        $leftOut = @($skipped + $refused + $failed)
+        if ($leftOut.Count -gt 0) {
+            $remaining = @($targets | Where-Object { $leftOut -notcontains $_ } | ForEach-Object { $_.Label })
             $closing = $remaining -join ' and '
         }
         Write-Host "TerminalStyles will auto-load on every new $closing tab." -ForegroundColor Cyan

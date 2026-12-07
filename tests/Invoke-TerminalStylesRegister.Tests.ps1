@@ -979,6 +979,43 @@ if ($Command -match 'MODULE=' -and '__MODULES__') { 'MODULE=__MODULES__' }
     }
 }
 
+Describe 'a real engine can answer what register asks' {
+    # Every other engine in this file is a stand-in, which answers whatever it
+    # is asked. A question a real one cannot run answers nothing, and then
+    # neither register nor uninstall finds that engine.
+    InModuleScope TerminalStyles {
+        BeforeEach { $script:savedMods = $env:PSModulePath }
+        AfterEach  { $env:PSModulePath = $script:savedMods }
+
+        It 'in <_>' -ForEach @(if ($env:OS -eq 'Windows_NT') { 'pwsh.exe', 'powershell.exe' } else { (Get-Process -Id $PID).Path }) {
+            $script:real = Resolve-PowerShellEnginePath -Exe $_
+            if (-not $script:real) { Set-ItResult -Skipped -Because "$_ is not installed"; return }
+            Mock Get-PowerShellEngineCandidate { [pscustomobject]@{ Exe = $script:real; Label = 'PowerShell' } }
+            # Off Windows the launch keeps this session's module folders, so the
+            # test can decide what the engine finds.
+            Mock Get-TStylesPlatform { 'Linux' }
+            $profilePath = & $script:real -NoProfile -NonInteractive -Command '$PROFILE'
+            $installed   = & $script:real -NoProfile -NonInteractive -Command '@(Get-Module -ListAvailable -Name TerminalStyles).Count'
+
+            $bare = @(Resolve-PowerShellProfileTarget -IncludeMissing)
+            $bare.Count | Should -Be 1 -Because 'uninstall asks this way'
+            $bare[0].ProfilePath | Should -Be $profilePath
+
+            $without = @(Resolve-PowerShellProfileTarget -IncludeMissing -LoaderKind Name)
+            $without[0].ProfilePath | Should -Be $profilePath
+            $without[0].Policy | Should -Not -BeNullOrEmpty
+            ($without[0].CannotLoad -contains 'module') | Should -Be ($installed -eq '0')
+
+            $mods = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            New-Item -ItemType Directory -Path (Join-Path $mods 'TerminalStyles') -Force | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path (Join-Path $mods 'TerminalStyles') 'TerminalStyles.psd1'), "@{ ModuleVersion = '1.0' }")
+            $env:PSModulePath = $mods + [System.IO.Path]::PathSeparator + $script:savedMods
+            $with = @(Resolve-PowerShellProfileTarget -IncludeMissing -LoaderKind Name)
+            $with[0].CannotLoad | Should -Not -Contain 'module'
+        }
+    }
+}
+
 Describe 'register and install.ps1 agree on what a loader line looks like' {
     # install.ps1 is fetched and piped to iex before the module exists, so it
     # cannot dot-source lib/ and the two loader forms are necessarily written
