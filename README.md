@@ -49,17 +49,26 @@ Windows Terminal for now.
 
 ## Install
 
+**PowerShell 7**, on Windows, macOS or Linux:
+
 ```powershell
 Install-PSResource -Name TerminalStyles
 Import-Module TerminalStyles -DisableNameChecking
 ```
 
 On macOS and Linux this needs PowerShell first — `brew install powershell`,
-or see [Requirements](https://github.com/fcreme/TerminalStyles/wiki/Install#requirements). On Windows it is already there.
+or see [Requirements](https://github.com/fcreme/TerminalStyles/wiki/Install#requirements).
 
-Add the `Import-Module` line to your `$PROFILE` so it loads on every
-new shell tab — or run `tstyles register` once and it does that for
-you, with a confirm prompt first. It writes to the `$PROFILE` of each
+**Windows PowerShell 5.1**, the one that comes with Windows:
+
+```powershell
+iwr -useb https://raw.githubusercontent.com/fcreme/TerminalStyles/main/install.ps1 | iex
+```
+
+That one-line installer loads TerminalStyles in every new tab by itself. After
+the PowerShell 7 commands, add the `Import-Module` line to your `$PROFILE` for
+the same, or run `tstyles register` once and it does that for you, with a
+confirm prompt first. It writes to the `$PROFILE` of each
 PowerShell engine it finds on your PATH — on Windows that is pwsh 7 and
 Windows PowerShell 5.1; on macOS and Linux, `pwsh` and `pwsh-preview` —
 skips one that isn't installed or couldn't load TerminalStyles, saying what
@@ -87,8 +96,9 @@ brew install fcreme/terminalstyles/terminalstyles
 Then run `tstyles register` once, as above. For Homebrew, import it by
 path that first time: `pwsh -NoProfile -Command 'Import-Module "$(brew --prefix)/opt/terminalstyles/libexec/TerminalStyles.psd1" -DisableNameChecking; tstyles register'`.
 
-Prefer a one-line installer, or on a shell without PSResourceGet? See the
-[bootstrap installer](https://github.com/fcreme/TerminalStyles/wiki/Install#alternate-bootstrap-installer).
+The one-line installer works in PowerShell 7 too: see the
+[bootstrap installer](https://github.com/fcreme/TerminalStyles/wiki/Install#alternate-bootstrap-installer)
+for what it does.
 
 <table>
   <tr>

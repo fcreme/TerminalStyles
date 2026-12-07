@@ -1,16 +1,25 @@
 ## Install
 
+**PowerShell 7**, on Windows, macOS or Linux:
+
 ```powershell
 Install-PSResource -Name TerminalStyles
 Import-Module TerminalStyles -DisableNameChecking
 ```
 
 On macOS and Linux this needs PowerShell first — `brew install powershell`,
-or see [Requirements](#requirements). On Windows it is already there.
+or see [Requirements](#requirements).
 
-Add the `Import-Module` line to your `$PROFILE` so it loads on every
-new shell tab — or run `tstyles register` once and it does that for
-you, with a confirm prompt first. It writes to the `$PROFILE` of each
+**Windows PowerShell 5.1**, the one that comes with Windows:
+
+```powershell
+iwr -useb https://raw.githubusercontent.com/fcreme/TerminalStyles/main/install.ps1 | iex
+```
+
+That one-line installer loads TerminalStyles in every new tab by itself. After
+the PowerShell 7 commands, add the `Import-Module` line to your `$PROFILE` for
+the same, or run `tstyles register` once and it does that for you, with a
+confirm prompt first. It writes to the `$PROFILE` of each
 PowerShell engine it finds on your PATH — on Windows that is pwsh 7 and
 Windows PowerShell 5.1; on macOS and Linux, `pwsh` and `pwsh-preview` —
 skips one that isn't installed or couldn't load TerminalStyles, saying what
@@ -25,10 +34,9 @@ Arrow keys preview each style live, Enter keeps it, Esc cancels.
 
 ### Alternate: bootstrap installer
 
-For setups without [PSResourceGet](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.psresourceget/)
-(rare on modern Windows; ships natively in pwsh 7.4+), use the
-bootstrap one-liner installer instead. It also auto-registers the
-loader in your `$PROFILE`:
+This is the way to install in Windows PowerShell 5.1, which does not come with
+[PSResourceGet](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.psresourceget/).
+It works in PowerShell 7 too. Run:
 
 ```powershell
 iwr -useb https://raw.githubusercontent.com/fcreme/TerminalStyles/main/install.ps1 | iex
@@ -38,6 +46,11 @@ This downloads to `%LOCALAPPDATA%\TerminalStyles\`, registers a
 loader for every PowerShell engine it finds, and offers to fix
 restrictive execution policies if needed. Once it finishes, run
 `tstyles` immediately in the same tab.
+
+It installs from `main`, so you get changes before they are released.
+
+If it stops on `Could not create SSL/TLS secure channel`, run
+`[Net.ServicePointManager]::SecurityProtocol = 'Tls12'` first, then the installer again.
 
 The bootstrap install and the PSGallery install can coexist —
 whichever your `$PROFILE` loads wins; the other is orphaned silently.

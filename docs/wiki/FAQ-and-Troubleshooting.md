@@ -10,6 +10,12 @@ PATH, after a confirm prompt. It skips an engine that isn't installed; one
 that couldn't load TerminalStyles it skips too, saying what to run there.
 See [Install](Install.md#install).
 
+### `Install-PSResource` is not recognized
+
+Windows PowerShell 5.1, the one that comes with Windows, does not come with it.
+Use the one-line installer there. See
+[Alternate: bootstrap installer](Install.md#alternate-bootstrap-installer).
+
 ### A new shell prints `UnauthorizedAccess` on startup
 
 Your `CurrentUser` execution policy is `Restricted`. Run
