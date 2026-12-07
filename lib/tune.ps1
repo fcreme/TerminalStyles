@@ -466,11 +466,11 @@ function Save-TunedStyle {
     $profileDst = Join-Path $destDir 'profile.ps1'
     if ((@($Plan.Writes) -contains 'profile.ps1') -and (Test-Path -LiteralPath $profileSrc)) {
         # The base's own bytes, plus one line: a per-style marker, so the
-        # materialized profile is byte-distinct from the base's. Without it,
-        # Get-CurrentStyleName -- which compares current-style.ps1 against each
-        # style's profile.ps1 and returns the alphabetically-first match -- would
-        # attribute this tuned style to its base. The marker is an inert comment
-        # (profile is dot-sourced).
+        # materialized profile is byte-distinct from the base's. Without it, where
+        # the style record does not settle it, Get-CurrentStyleName -- which then
+        # compares current-style.ps1 against each style's profile.ps1 and returns
+        # the alphabetically-first match -- could attribute this tuned style to its
+        # base. The marker is an inert comment (profile is dot-sourced).
         #
         # Through Read-RcFileText, and written back with its Encoding, because on an
         # Overwrite the base IS the destination: this reads the whole of a file the

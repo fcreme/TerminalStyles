@@ -881,10 +881,36 @@ function Get-ListedStyleName {
     return $null
 }
 
+function Test-CurrentStylePromptMatch {
+    # $true only when current-style.ps1 and <StyleDir>/profile.ps1 are both
+    # files with identical bytes (case-sensitive). Never throws.
+    [OutputType([bool])]
+    param([Parameter(Mandatory)][string]$StyleDir)
+    try {
+        $sp = Join-Path $StyleDir 'profile.ps1'
+        if (-not [System.IO.File]::Exists($script:TStylesCurrent)) { return $false }
+        if (-not [System.IO.File]::Exists($sp)) { return $false }
+        $a = [System.IO.File]::ReadAllBytes($script:TStylesCurrent)
+        $b = [System.IO.File]::ReadAllBytes($sp)
+        if ($a.Length -ne $b.Length) { return $false }
+        return ([Convert]::ToBase64String($a) -ceq [Convert]::ToBase64String($b))
+    } catch {
+        return $false
+    }
+}
+
 function Get-CurrentStyleName {
-    # Detects which bundled style is currently active by byte-comparing
-    # current-style.ps1 against each style's profile.ps1. Returns $null
-    # if nothing matches (custom profile, no current style, etc).
+    # Answers "which style is applied", in this order:
+    #   1. The record (current-style.json), when it names a style that still
+    #      resolves and the loaded prompt is that style's -- or no prompt is
+    #      loaded (-KeepPrompt leaves current-style.ps1 absent). The record
+    #      knows which style was applied; a byte scan cannot tell two styles
+    #      with the same profile.ps1 apart (a copy with only its colours changed).
+    #   2. A byte-for-byte scan of every style's profile.ps1 against
+    #      current-style.ps1, first match in listing order, for a prompt loaded
+    #      under a record that names another style or none.
+    #   3. The record again, when the loaded prompt matches no style.
+    #   4. $null.
     #
     # In WezTerm per-tab mode each tab wears its own style, and the per-tab
     # record names it, so that answers first: '' is a tab reset to unstyled (no
@@ -899,24 +925,22 @@ function Get-CurrentStyleName {
         }
     }
 
-    if (Test-Path -LiteralPath $script:TStylesCurrent) {
-        $current = [System.IO.File]::ReadAllText($script:TStylesCurrent, [System.Text.UTF8Encoding]::new($false))
+    $record = Get-CurrentStyleRecord
+    $recordDir = $null
+    if ($record -and $record.name) { $recordDir = Get-StyleDir -StyleName ([string]$record.name) }
+    $promptLoaded = [System.IO.File]::Exists($script:TStylesCurrent)
+
+    if ($recordDir -and ((-not $promptLoaded) -or (Test-CurrentStylePromptMatch -StyleDir $recordDir))) {
+        return [string]$record.name
+    }
+
+    if ($promptLoaded) {
         foreach ($style in (Get-AvailableStyles)) {
-            $sp = Join-Path $style.FullName 'profile.ps1'
-            if (-not (Test-Path -LiteralPath $sp)) { continue }
-            $styleContent = [System.IO.File]::ReadAllText($sp, [System.Text.UTF8Encoding]::new($false))
-            if ($current -eq $styleContent) { return $style.Name }
+            if (Test-CurrentStylePromptMatch -StyleDir $style.FullName) { return $style.Name }
         }
     }
 
-    # Fall back to the recorded style. The byte-compare above can't see a style
-    # applied with -KeepPrompt (which deliberately leaves current-style.ps1
-    # absent) -- on OSC-driven terminals that would report "no style" while the
-    # colors are plainly applied. The record knows regardless of the prompt.
-    $record = Get-CurrentStyleRecord
-    if ($record -and $record.name) {
-        if (Get-StyleDir -StyleName $record.name) { return $record.name }
-    }
+    if ($recordDir) { return [string]$record.name }
 
     return $null
 }

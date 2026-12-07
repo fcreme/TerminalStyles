@@ -456,8 +456,9 @@ function Test-StyledHost {
 function Get-CurrentStyleRecordPath {
     # Where the "which style is applied" record lives. Every apply writes it,
     # on Windows Terminal too (Apply-StyleDirect, the picker, apply.ps1):
-    # Get-CurrentStyleName falls back to it when current-style.ps1 has nothing
-    # to byte-compare (-KeepPrompt, or a style with no profile.ps1). Off
+    # Get-CurrentStyleName asks it first, and is left with only it when
+    # current-style.ps1 has nothing to byte-compare (-KeepPrompt, or a style
+    # with no profile.ps1). Off
     # Windows Terminal it is also what the startup re-emit reads to restore
     # colors in a new tab.
     Join-Path $script:TStylesDataRoot 'current-style.json'
@@ -476,6 +477,10 @@ function Set-CurrentStyleRecord {
             name      = $StyleName
             terminal  = $Kind
             appliedAt = (Get-Date).ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+            # Says this release wrote the record: every colorScheme it put in
+            # settings.json is a style folder's name. Test-ThemeSchemeIsProof
+            # reads it; a record without it may be an older release's.
+            schemeByFolder = $true
         }
         $json = $record | ConvertTo-Json -Depth 5
         [System.IO.File]::WriteAllText((Get-CurrentStyleRecordPath), $json, [System.Text.UTF8Encoding]::new($false))
@@ -496,6 +501,26 @@ function Get-CurrentStyleRecord {
     } catch {
         return $null
     }
+}
+
+function Test-ThemeSchemeIsProof {
+    # Could an apply of this style have put its theme.json's colorScheme on a
+    # Windows Terminal profile, though no style folder has that name? Only an
+    # older release's could, so $true takes its record: of this very style,
+    # applied in Windows Terminal, without schemeByFolder. This release writes
+    # a colorScheme only when it names an installed style, and otherwise
+    # nothing, but records the style all the same; an apply in another terminal
+    # records it and never writes that settings.json; and no record can mean a
+    # reset cleared it. In each, trusting a theme.json that says `Campbell`
+    # would strip a profile the user set up by hand with Campbell.
+    #
+    # Half of the proof: the caller also asks Test-WTSchemeDefined.
+    param([Parameter(Mandatory)][string]$StyleName)
+    $record = Get-CurrentStyleRecord
+    if (-not $record) { return $false }
+    if ([string]$record.name -ne $StyleName) { return $false }
+    if ([string]$record.terminal -ne 'WindowsTerminal') { return $false }
+    return -not ($record.PSObject.Properties.Match('schemeByFolder').Count -and $record.schemeByFolder -eq $true)
 }
 
 function Clear-CurrentStyleRecord {

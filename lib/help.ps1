@@ -143,8 +143,14 @@ function Get-TerminalStyleHelpData {
         [pscustomobject]@{
             Name = 'reset'; Usage = 'reset [-Target <name>]'; Summary = 'Revert a profile to its unstyled default'
             Detail = @("Strips the colors, cursor, font, opacity, and background a style added",
-                       "to the target profile, and restores your own prompt. The inverse of",
-                       "applying a style.",
+                       "to the target profile. The inverse of applying a style.",
+                       "",
+                       "On Windows Terminal every PowerShell tab shares one prompt. Your own",
+                       "comes back once no profile that runs PowerShell, and not",
+                       "profiles.defaults, is still styled -- or, if the prompt is the one of",
+                       "the style you reset, once none of them wears that style. The reset",
+                       "says when the style's prompt stays. In any other terminal it is",
+                       "removed whatever Windows Terminal still wears.",
                        "",
                        "-Target takes 'defaults' as well as a profile name: that is Windows",
                        "Terminal's profiles.defaults, which every profile inherits from, so",
@@ -172,7 +178,9 @@ function Get-TerminalStyleHelpData {
                        "removes it from every profile inheriting it, so the command says so.",
                        "An inherited colorScheme is left alone for the same reason it would",
                        "be removed: it belongs to every profile, not the one you named. Reset",
-                       "names it and points at 'tstyles reset -Target defaults'.")
+                       "names it and points at 'tstyles reset -Target defaults'. A profile",
+                       "that sets no colorScheme and takes its style from profiles.defaults",
+                       "is left alone for the same reason, and the command says so.")
             Keys = @(); Examples = @('tstyles reset', "tstyles reset -Target 'Ubuntu'")
         }
         [pscustomobject]@{
@@ -265,6 +273,12 @@ function Get-TerminalStyleHelpData {
                        "does not remove the name -- it reveals the bundled style again. The",
                        "confirmation says which of the two will happen, and names any style",
                        "tuned from this one that loses its adjustments.",
+                       "",
+                       "Deleting the active style also resets it (or re-applies the bundled",
+                       "one). On Windows Terminal that is done to profiles.defaults when the",
+                       "style lives there and not on the profile itself. When it lives on",
+                       "neither, and there is no bundled one, no profile is reset and only its",
+                       "prompt goes. The confirmation says which will happen.",
                        "",
                        "A bundled style you have edited in place -- tuned with Overwrite, or",
                        "replaced by dropping a folder of the same name into your styles dir --",
