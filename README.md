@@ -62,8 +62,8 @@ new shell tab — or run `tstyles register` once and it does that for
 you, with a confirm prompt first. It writes to the `$PROFILE` of each
 PowerShell engine it finds on your PATH — on Windows that is pwsh 7 and
 Windows PowerShell 5.1; on macOS and Linux, `pwsh` and `pwsh-preview` —
-skips one that isn't installed, and writes once where two of them share
-one file. The prompt names each file first. Then:
+skips one that isn't installed or couldn't load TerminalStyles, saying what
+to run there, and writes once where two of them share one file. The prompt names each file first. Then:
 
 ```powershell
 tstyles

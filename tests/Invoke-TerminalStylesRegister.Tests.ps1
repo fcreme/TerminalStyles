@@ -296,7 +296,7 @@ Describe 'register tells the truth about a $PROFILE it could not write' {
             # Order matters: the failing target is FIRST, so a loop that unwinds
             # never reaches the one that would have worked.
             [System.IO.File]::ReadAllText($script:good) | Should -Match 'TerminalStyles BEGIN'
-            $out | Should -Match 'auto-load on every new shell tab'
+            $out | Should -Match 'auto-load on every new PowerShell 7 tab'
             $out | Should -Match 'Not registered in'
         }
 
@@ -305,7 +305,7 @@ Describe 'register tells the truth about a $PROFILE it could not write' {
                 (script:New-Target $script:bad 'Windows PowerShell 5.1')
             ) | Out-String
 
-            $out | Should -Not -Match 'auto-load on every new shell tab' `
+            $out | Should -Not -Match 'will auto-load' `
                 -Because 'no shell tab will load anything'
             $out | Should -Not -Match 'To verify in this session'
         }
@@ -647,7 +647,7 @@ Describe 'register backs up the pristine $PROFILE, once' {
             $out | Should -Match 'by hand'
             $out | Should -Match 'Not registered in'
             $out | Should -Not -Match 'Registered in ' -Because 'nothing was written'
-            $out | Should -Not -Match 'auto-load on every new shell tab'
+            $out | Should -Not -Match 'will auto-load'
 
             [System.IO.File]::ReadAllBytes($script:p) | Should -Be $bytes `
                 -Because 'a file we do not understand is not one to rewrite'
@@ -803,6 +803,178 @@ if ($Command -match 'PROFILE=') {
                 -Because 'one write is one line'
             @(Get-ChildItem -LiteralPath $script:d -Filter 'Microsoft.PowerShell_profile.ps1.bak-*' -Force).Count |
                 Should -Be 1 -Because 'one file, one first touch'
+        }
+    }
+}
+
+Describe 'register leaves alone a PowerShell that could not load TerminalStyles' {
+    # On Windows the two engines have separate module folders, so a loader written
+    # for the engine that has no copy made every new window there open on a red
+    # error. Register asks each engine what a new window would find, and skips
+    # one that could not run the line, saying what to run there.
+    #
+    # The stand-in engines answer only what they are asked; an empty $Policy or
+    # $Modules means that line is never answered.
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:d = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            New-Item -ItemType Directory -Path $script:d -Force | Out-Null
+            $script:begin = '# ===== TerminalStyles BEGIN ====='
+
+            function script:New-Engine {
+                param([string]$Name, [string]$Policy = 'RemoteSigned', [string]$Modules = '1',
+                      [string]$ProfilePath = (Join-Path $script:d "$Name-profile.ps1"))
+                $path = Join-Path $script:d "$Name.ps1"
+                [System.IO.File]::WriteAllText($path, @'
+param([switch]$NoProfile, [switch]$NonInteractive, [string]$Command)
+if ($Command -match 'PROFILE=') { 'PROFILE=__PROFILE__' }
+if ($Command -match 'POLICY=' -and '__POLICY__')  { 'POLICY=__POLICY__' }
+if ($Command -match 'MODULE=' -and '__MODULES__') { 'MODULE=__MODULES__' }
+'@.Replace('__PROFILE__', $ProfilePath).Replace('__POLICY__', $Policy).Replace('__MODULES__', $Modules))
+                [pscustomobject]@{ Exe = $path; ProfilePath = $ProfilePath }
+            }
+            # Mocks live here, not in a helper: one made inside a function is
+            # gone when it returns. They read the variables lazily.
+            Mock Get-PowerShellEngineCandidate {
+                @([pscustomobject]@{ Exe = $script:seven.Exe; Label = 'PowerShell 7' },
+                  [pscustomobject]@{ Exe = $script:five.Exe;  Label = 'Windows PowerShell 5.1' })
+            }
+            Mock Get-ModuleImportTarget { [pscustomobject]@{ Kind = $script:kind; Value = 'TerminalStyles' } }
+            function script:Use-Engines($seven, $five, [string]$Kind = 'Name') {
+                $script:seven = $seven; $script:five = $five; $script:kind = $Kind
+            }
+            function script:Test-Registered([string]$Path) {
+                (Test-Path -LiteralPath $Path) -and
+                    ([System.IO.File]::ReadAllText($Path).Contains($script:begin))
+            }
+        }
+
+        It 'skips one <Case>, and says what to run there' -ForEach @(
+            @{ Case = 'it is not installed for'; Pol = 'RemoteSigned'; Mods = '0'
+               Reason = "TerminalStyles isn't installed for it."
+               Commands = @('Install-Module TerminalStyles -Scope CurrentUser') }
+            @{ Case = 'that runs no scripts'; Pol = 'Restricted'; Mods = '1'
+               Reason = "it doesn't run scripts (execution policy: Restricted)."
+               Commands = @('Set-ExecutionPolicy -Scope CurrentUser RemoteSigned') }
+            @{ Case = 'with both problems'; Pol = 'Restricted'; Mods = '0'
+               Reason = "TerminalStyles isn't installed for it, and it doesn't run scripts (execution policy: Restricted)."
+               Commands = @('Set-ExecutionPolicy -Scope CurrentUser RemoteSigned',
+                            'Install-Module TerminalStyles -Scope CurrentUser') }
+        ) {
+            $seven = script:New-Engine -Name 'seven'
+            $five  = script:New-Engine -Name 'five' -Policy $Pol -Modules $Mods
+            script:Use-Engines $seven $five
+
+            $out = Invoke-TerminalStylesRegister -Yes 6>&1 | Out-String -Width 500
+
+            script:Test-Registered $seven.ProfilePath | Should -BeTrue
+            Test-Path -LiteralPath $five.ProfilePath | Should -BeFalse
+            $out | Should -Match ('Skipping Windows PowerShell 5\.1: ' + [regex]::Escape($Reason))
+            $cmds = @([regex]::Matches($out, '(?m)^ +((?:Set-ExecutionPolicy|Install-Module) .*?)\s*$') |
+                ForEach-Object { $_.Groups[1].Value })
+            $cmds | Should -Be $Commands
+            $out | Should -Match 'auto-load on every new PowerShell 7 tab\.'
+            $out | Should -Not -Match 'Not registered in' -Because 'its own notice already said it'
+        }
+
+        It 'takes <_> as running no scripts' -ForEach 'Restricted', 'AllSigned', 'Undefined' {
+            $seven = script:New-Engine -Name 'seven'
+            $five  = script:New-Engine -Name 'five' -Policy $_
+            script:Use-Engines $seven $five
+
+            $t = @(Resolve-PowerShellProfileTarget -IncludeMissing -LoaderKind Path) |
+                Where-Object { $_.Label -eq 'Windows PowerShell 5.1' }
+
+            @($t.CannotLoad | ForEach-Object { $_ }) | Should -Be @('scripts')
+        }
+
+        It 'does not ask for the module when the loader is a path' {
+            $seven = script:New-Engine -Name 'seven'
+            $five  = script:New-Engine -Name 'five' -Modules '0'
+            script:Use-Engines $seven $five 'Path'
+            Mock Get-TerminalStylesInstallKind { 'Module' }
+
+            Invoke-TerminalStylesRegister -Yes 6>&1 | Out-Null
+
+            script:Test-Registered $seven.ProfilePath | Should -BeTrue
+            script:Test-Registered $five.ProfilePath  | Should -BeTrue
+        }
+
+        It 'does not skip one that did not answer' {
+            $seven = script:New-Engine -Name 'seven'
+            $five  = script:New-Engine -Name 'five' -Policy '' -Modules ''
+            script:Use-Engines $seven $five
+
+            Invoke-TerminalStylesRegister -Yes 6>&1 | Out-Null
+
+            script:Test-Registered $seven.ProfilePath | Should -BeTrue
+            script:Test-Registered $five.ProfilePath  | Should -BeTrue
+        }
+
+        It 'says when a skipped profile already loads it' {
+            $seven = script:New-Engine -Name 'seven'
+            $five  = script:New-Engine -Name 'five' -Modules '0'
+            script:Use-Engines $seven $five
+            [System.IO.File]::WriteAllText($five.ProfilePath,
+                "$script:begin`r`nImport-Module TerminalStyles -DisableNameChecking`r`n# ===== TerminalStyles END =====`r`n",
+                [System.Text.UTF8Encoding]::new($false))
+            $bytes = [System.IO.File]::ReadAllBytes($five.ProfilePath)
+
+            $out = Invoke-TerminalStylesRegister -Yes 6>&1 | Out-String -Width 500
+
+            $out | Should -Match 'already loads TerminalStyles'
+            $out | Should -Not -Match 'Already registered'
+            $out | Should -Not -Match 'register again'
+            [System.IO.File]::ReadAllBytes($five.ProfilePath) | Should -Be $bytes
+        }
+
+        It 'asks for nothing and promises nothing when none can load it' {
+            $seven = script:New-Engine -Name 'seven' -Modules '0'
+            $five  = script:New-Engine -Name 'five' -Modules '0'
+            script:Use-Engines $seven $five
+            Mock Confirm-Action { $true }
+
+            $out = Invoke-TerminalStylesRegister 6>&1 | Out-String -Width 500
+
+            $out | Should -Match 'Nothing was changed\.'
+            $out | Should -Not -Match 'Nothing to do'
+            $out | Should -Not -Match 'auto-load'
+            Should -Invoke Confirm-Action -Times 0 -Exactly
+            Test-Path -LiteralPath $seven.ProfilePath | Should -BeFalse
+            Test-Path -LiteralPath $five.ProfilePath  | Should -BeFalse
+        }
+
+        It '-Force does not bring the line back' {
+            $seven = script:New-Engine -Name 'seven'
+            $five  = script:New-Engine -Name 'five' -Modules '0'
+            script:Use-Engines $seven $five
+
+            Invoke-TerminalStylesRegister -Yes -Force 6>&1 | Out-Null
+
+            Test-Path -LiteralPath $five.ProfilePath | Should -BeFalse
+        }
+
+        It 'writes a profile two engines share when either can load it' {
+            $shared = Join-Path $script:d 'shared-profile.ps1'
+            $seven = script:New-Engine -Name 'seven' -ProfilePath $shared
+            $five  = script:New-Engine -Name 'five' -Modules '0' -ProfilePath $shared
+            script:Use-Engines $seven $five
+
+            $out = Invoke-TerminalStylesRegister -Yes 6>&1 | Out-String -Width 500
+
+            script:Test-Registered $shared | Should -BeTrue
+            $out | Should -Not -Match 'Skipping'
+        }
+
+        It 'uninstall still looks in one register would skip' {
+            $seven = script:New-Engine -Name 'seven'
+            $five  = script:New-Engine -Name 'five' -Modules '0'
+            script:Use-Engines $seven $five
+            [System.IO.File]::WriteAllText($five.ProfilePath, "# mine`r`n", [System.Text.UTF8Encoding]::new($false))
+
+            $paths = @(Get-PowerShellProfileTarget | ForEach-Object { $_.ProfilePath })
+
+            $paths | Should -Contain $five.ProfilePath
         }
     }
 }

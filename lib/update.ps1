@@ -568,13 +568,43 @@ function Invoke-TerminalStylesUpdate {
     }
 }
 
+function Write-RegisterSkip {
+    # Says why register left an engine alone and what to run there. The check
+    # runs without the engine's profile, which may itself add the module's
+    # folder, so a file that already carries our block gets a conditional.
+    param([Parameter(Mandatory)][object]$Target)
+    $reasons = @($Target.CannotLoad | Where-Object { $_ })
+    $noModule  = $reasons -contains 'module'
+    $noScripts = $reasons -contains 'scripts'
+    $why = @()
+    if ($noModule)  { $why += "TerminalStyles isn't installed for it" }
+    if ($noScripts) { $why += ("it doesn't run scripts (execution policy: {0})" -f $Target.Policy) }
+    $commands = @()
+    if ($noScripts) { $commands += 'Set-ExecutionPolicy -Scope CurrentUser RemoteSigned' }
+    if ($noModule)  { $commands += 'Install-Module TerminalStyles -Scope CurrentUser' }
+    $many = ($commands.Count -gt 1)
+
+    Write-Host ""
+    Write-Host ("  Skipping {0}: {1}." -f $Target.Label, ($why -join ', and ')) -ForegroundColor Yellow
+    if ($Target.HasLoader -and -not $Target.Unreadable) {
+        $ask = if ($many) { 'run these there:' } else { 'run this there:' }
+        Write-Host "  Its profile already loads TerminalStyles. If its windows open on an error, $ask" -ForegroundColor Gray
+    } else {
+        $ask = if ($many) { 'Run these in' } else { 'Run this in' }
+        Write-Host ("  {0} {1}, then tstyles register again:" -f $ask, $Target.Label) -ForegroundColor Gray
+    }
+    foreach ($c in $commands) { Write-Host "    $c" -ForegroundColor Cyan }
+}
+
 function Invoke-TerminalStylesRegister {
-    # Adds `Import-Module TerminalStyles -DisableNameChecking` to both
-    # PowerShell engines' $PROFILE files, wrapped in the same
+    # Adds `Import-Module TerminalStyles -DisableNameChecking` to each
+    # PowerShell engine's $PROFILE file, wrapped in the same
     # # ===== TerminalStyles BEGIN ===== / END markers that
     # Invoke-TerminalStylesUninstall knows how to strip.
     #
-    # Idempotent: skips an engine whose $PROFILE already has the block.
+    # Idempotent: skips an engine whose $PROFILE already has the block. Also
+    # skips one that could not run the line, and says what to run there: a
+    # loader no window can run is a red error on every new tab.
     # -Force replaces the existing block (strip + re-add).
     #
     # -Targets is an internal/test injection: tests pass a synthetic
@@ -659,7 +689,7 @@ $loaderEnd
         # Bound, not truthy: `-Targets @()` is a caller asking for an empty list,
         # and reading it as "no targets given" sent a test's empty sandbox
         # straight back to the real engines on the operator's machine.
-        $targets = @(Resolve-PowerShellProfileTarget -IncludeMissing)
+        $targets = @(Resolve-PowerShellProfileTarget -IncludeMissing -LoaderKind $importTarget.Kind)
     } else {
         $targets = @($Targets)
         # For test-injected targets, ensure required fields exist
@@ -667,6 +697,8 @@ $loaderEnd
             if ($null -eq $t.Exists)    { $t | Add-Member -NotePropertyName Exists    -NotePropertyValue (Test-Path -LiteralPath $t.ProfilePath) -Force }
             if ($null -eq $t.HasLoader) { $t | Add-Member -NotePropertyName HasLoader -NotePropertyValue $false -Force }
             if ($null -eq $t.Label)     { $t | Add-Member -NotePropertyName Label     -NotePropertyValue 'PowerShell' -Force }
+            if ($null -eq $t.PSObject.Properties['CannotLoad']) { $t | Add-Member -NotePropertyName CannotLoad -NotePropertyValue @() -Force }
+            if ($null -eq $t.PSObject.Properties['Policy'])     { $t | Add-Member -NotePropertyName Policy     -NotePropertyValue '' -Force }
         }
     }
 
@@ -738,7 +770,15 @@ $loaderEnd
     # Decide what to do per target
     $toWrite = @()
     $refused = @()
+    $skipped = @()
     foreach ($t in $targets) {
+        # First, ahead of the rest: nothing below can make this engine load the
+        # line, and -Force replaces a block, it does not install a module.
+        if (@($t.CannotLoad | Where-Object { $_ }).Count -gt 0) {
+            Write-RegisterSkip -Target $t
+            $skipped += $t
+            continue
+        }
         if ($t.Unreadable) {
             # The message is Read-RcFileText's own, and names the file.
             Write-Host ("  ! {0}" -f $t.Unreadable) -ForegroundColor Red
@@ -770,6 +810,8 @@ $loaderEnd
         # go and fix it.
         if ($refused.Count -gt 0) {
             Write-Host ("Not registered in: {0}" -f (($refused | ForEach-Object { $_.Label }) -join ', ')) -ForegroundColor Red
+        } elseif ($skipped.Count -gt 0) {
+            Write-Host "Nothing was changed." -ForegroundColor Yellow
         } else {
             Write-Host "Nothing to do." -ForegroundColor Yellow
         }
@@ -894,7 +936,17 @@ $loaderEnd
     # Only when something really was written. The promise is about what a new
     # tab will load, and nothing loads out of a file the block never reached.
     if ($failed.Count -lt @($toWrite).Count) {
-        Write-Host "TerminalStyles will auto-load on every new shell tab." -ForegroundColor Cyan
+        # Named when something was left out, so the line is true of what is
+        # left: a target already registered counts, one skipped or failed not.
+        $closing = 'shell'
+        if ($notRegistered.Count -gt 0 -or $skipped.Count -gt 0) {
+            $remaining = @($targets | Where-Object {
+                $t0 = $_
+                -not (@($skipped + $refused + $failed) | Where-Object { [object]::ReferenceEquals($_, $t0) })
+            } | ForEach-Object { $_.Label })
+            $closing = $remaining -join ' and '
+        }
+        Write-Host "TerminalStyles will auto-load on every new $closing tab." -ForegroundColor Cyan
         # Same variable again, with -Force appended rather than spliced in: on a
         # bootstrap install the by-name form this used to print resolves to
         # nothing, so the hint died with a red "no valid module file was found in
@@ -1029,7 +1081,14 @@ function Resolve-PowerShellProfileTarget {
     profile directories (Windows' pair) stay two targets.
     #>
     [CmdletBinding()]
-    param([switch]$IncludeMissing)
+    param(
+        [switch]$IncludeMissing,
+        # What the loader line would need. Asked of each engine in the one
+        # launch that gives its $PROFILE: 'Path' needs the engine to run
+        # scripts, 'Name' needs the module on its module path as well. Omitted,
+        # nothing is asked and CannotLoad stays empty.
+        [ValidateSet('Name', 'Path')][string]$LoaderKind
+    )
 
     $cmp = if ((Get-TStylesPlatform) -eq 'Windows') { [System.StringComparison]::OrdinalIgnoreCase }
            else                                     { [System.StringComparison]::Ordinal }
@@ -1038,12 +1097,28 @@ function Resolve-PowerShellProfileTarget {
     foreach ($e in (Get-PowerShellEngineCandidate)) {
         $enginePath = Resolve-PowerShellEnginePath -Exe $e.Exe
         if (-not $enginePath) { continue }
-        $profilePath = Invoke-FreshPowerShell -Path $enginePath -Command 'Write-Output $PROFILE' 2>$null
+        # One launch, no double quotes: a Windows engine strips them from a
+        # -Command string. Lines it does not recognise are ignored.
+        $question = "Write-Output ('PROFILE='+`$PROFILE)"
+        if ($LoaderKind) { $question += "; Write-Output ('POLICY='+(Get-ExecutionPolicy))" }
+        if ($LoaderKind -eq 'Name') {
+            $question += "; Write-Output ('MODULE='+@(Get-Module -ListAvailable -Name TerminalStyles | Select-Object -First 1).Count)"
+        }
+        $answer = Invoke-FreshPowerShell -Path $enginePath -Command $question 2>$null
+        $profilePath = $null
+        $policy = ''
+        $modules = ''
+        foreach ($line in @($answer)) {
+            $l = "$line".Trim()
+            if     ($l.StartsWith('PROFILE=')) { $profilePath = $l.Substring(8).Trim() }
+            elseif ($l.StartsWith('POLICY='))  { $policy      = $l.Substring(7).Trim() }
+            elseif ($l.StartsWith('MODULE='))  { $modules     = $l.Substring(7).Trim() }
+        }
         if (-not $profilePath) { continue }
-        # Cast before Trim: an engine that answered with more than one line
-        # hands back an array here, which has no .Trim().
-        $profilePath = "$profilePath".Trim()
-        if (-not $profilePath) { continue }
+        # A reason only when the engine said so: a missing answer adds nothing.
+        $cannot = @()
+        if ($policy -and -not (Test-PolicyResolved -Policy $policy)) { $cannot += 'scripts' }
+        if ($modules -eq '0') { $cannot += 'module' }
         $exists = Test-Path -LiteralPath $profilePath
         if (-not $exists -and -not $IncludeMissing) { continue }
 
@@ -1054,6 +1129,9 @@ function Resolve-PowerShellProfileTarget {
         if ($seen) {
             $seen.Labels = @($seen.Labels + $e.Label)
             $seen.Label  = ($seen.Labels -join ' / ')
+            # One file, loaded by both: it is only broken for what both lack.
+            $seen.CannotLoad = @($seen.CannotLoad | Where-Object { $cannot -contains $_ })
+            if (-not $seen.Policy) { $seen.Policy = $policy }
             continue
         }
         $targets += [pscustomobject]@{
@@ -1062,6 +1140,8 @@ function Resolve-PowerShellProfileTarget {
             Labels      = @($e.Label)
             Exists      = $exists
             HasLoader   = $false
+            CannotLoad  = $cannot
+            Policy      = $policy
         }
     }
     @($targets)

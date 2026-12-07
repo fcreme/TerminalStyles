@@ -6,7 +6,8 @@ Each answer is short and links to the page that covers it in full.
 
 The module is loaded by your `$PROFILE`. Run `tstyles register` once: it adds
 the `Import-Module` line to the `$PROFILE` of each PowerShell engine on your
-PATH, after a confirm prompt. See [Install](Install.md#install).
+PATH, after a confirm prompt. It skips an engine that isn't installed or
+couldn't load TerminalStyles, and says what to run there. See [Install](Install.md#install).
 
 ### A new shell prints `UnauthorizedAccess` on startup
 
