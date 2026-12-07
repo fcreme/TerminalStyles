@@ -1340,3 +1340,41 @@ Describe 'the installer banner' {
             -Because "the banner must carry the module's own tagline, not a second literal of it"
     }
 }
+
+Describe 'the installer asks what a new window would find' {
+    BeforeAll {
+        $script:installPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'install.ps1'
+        $TStylesInstallNoRun = $true
+        . $script:installPath
+    }
+
+    BeforeEach {
+        $script:savedPref = $env:PSExecutionPolicyPreference
+        $env:PSExecutionPolicyPreference = 'Bypass'
+        # A stand-in engine that, like a real one, lets an inherited policy win.
+        $script:engine = Join-Path $TestDrive ([guid]::NewGuid().ToString('n') + '.ps1')
+        [System.IO.File]::WriteAllText($script:engine, @'
+param([switch]$NoProfile, [switch]$NonInteractive, [string]$Command)
+$policy = if ($env:PSExecutionPolicyPreference) { $env:PSExecutionPolicyPreference } else { 'Restricted' }
+if ($Command -match 'PROFILE=') { 'PROFILE=/somewhere/profile.ps1'; "POLICY=$policy" } else { $policy }
+'@)
+    }
+    AfterEach {
+        $env:PSExecutionPolicyPreference = $script:savedPref
+    }
+
+    It 'reads a new window''s policy from a session running under Bypass' {
+        (Get-ShellInfo -Exe $script:engine -Label 'Windows PowerShell 5.1').Policy | Should -Be 'Restricted'
+        $env:PSExecutionPolicyPreference | Should -Be 'Bypass'
+    }
+
+    It 'does not call the policy fixed because this session runs under Bypass' {
+        Mock Test-InteractiveConsole { $true }
+        Mock Read-Host { 'y' }
+        $out = Resolve-ExecutionPolicy -Exe $script:engine -Label 'Windows PowerShell 5.1' `
+            -EffectivePolicy 'Restricted' 6>&1 | Out-String -Width 500
+        $out | Should -Match "still 'Restricted'"
+        $out | Should -Not -Match 'Done'
+        $out | Should -Not -Match 'Process-scope' -Because 'the launch no longer carries one'
+    }
+}

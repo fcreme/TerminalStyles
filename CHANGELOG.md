@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The installer and `tstyles register` ask another PowerShell what a new window would find, not what this session has.** A child process inherits the session's `PSExecutionPolicyPreference` and `PSModulePath`, so under `powershell -ExecutionPolicy Bypass -c "iwr ... | iex"` the installer read every engine's policy back as `Bypass`, skipped the offer to fix a `Restricted` one, and left a loader that could not run in the next window. The launch now removes the inherited policy and, on Windows, starts the child with the module folders a new window gets from the registry, then puts both back. On macOS and Linux an alias or function named `pwsh` was found before the program and has no path to launch; the engine is now looked up as a program or script only. The installer's failure note no longer names a Process-scope policy, which the launch cannot carry.
+
 ## [0.10.1] - 2026-12-07
 
 ### Security

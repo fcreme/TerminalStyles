@@ -51,6 +51,57 @@ function Get-PowerShellEngineCandidate {
     )
 }
 
+function Resolve-PowerShellEnginePath {
+    # NOTE: duplicated from tstyles.ps1 -- keep in sync (this is the bootstrap).
+    # The program's full path, or nothing. -CommandType Application, ExternalScript
+    # because an alias or function named `pwsh` (common on macOS) otherwise comes
+    # first and has no path to launch; ExternalScript is for the tests' stand-ins.
+    param([Parameter(Mandatory)][string]$Exe)
+    $cmd = @(Get-Command -Name $Exe -CommandType Application, ExternalScript -ErrorAction SilentlyContinue)[0]
+    if ($cmd) { return $cmd.Source }
+}
+
+function Invoke-FreshPowerShell {
+    # NOTE: duplicated from tstyles.ps1 -- keep in sync (this is the bootstrap).
+    # Runs a command in another engine as a NEW window would start it. A child
+    # inherits this session's PSExecutionPolicyPreference (what `-ExecutionPolicy
+    # Bypass` sets) and PSModulePath, so it would answer for this session and
+    # not for the window the user opens next. Both are put back afterwards.
+    #
+    # PSModulePath is only rebuilt on Windows, from the registry values a new
+    # window starts with. Elsewhere there is no such source to rebuild from.
+    #
+    # Continue, because on Windows PowerShell 5.1 a redirected stderr line is an
+    # error record, and under the caller's Stop it would end the caller.
+    #
+    # -Platform is a test seam; real callers omit it.
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Command,
+        [string]$Platform = (Get-TStylesPlatform)
+    )
+    $ErrorActionPreference = 'Continue'
+    $savedPolicy  = $env:PSExecutionPolicyPreference
+    $savedModules = $env:PSModulePath
+    try {
+        # Through Env:, not SetEnvironmentVariable($null): .NET 9 stores the
+        # empty string that arrives as an empty variable instead of removing it.
+        Remove-Item -Path 'Env:PSExecutionPolicyPreference' -ErrorAction SilentlyContinue
+        if ($Platform -eq 'Windows') {
+            $fresh = [Environment]::GetEnvironmentVariable('PSModulePath', 'User')
+            if (-not $fresh) { $fresh = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine') }
+            if ($fresh) { Set-Item -Path 'Env:PSModulePath' -Value $fresh }
+            else        { Remove-Item -Path 'Env:PSModulePath' -ErrorAction SilentlyContinue }
+        }
+        & $Path -NoProfile -NonInteractive -Command $Command
+    } finally {
+        if ($null -ne $savedPolicy)  { Set-Item -Path 'Env:PSExecutionPolicyPreference' -Value $savedPolicy }
+        else                         { Remove-Item -Path 'Env:PSExecutionPolicyPreference' -ErrorAction SilentlyContinue }
+        if ($null -ne $savedModules) { Set-Item -Path 'Env:PSModulePath' -Value $savedModules }
+        else                         { Remove-Item -Path 'Env:PSModulePath' -ErrorAction SilentlyContinue }
+    }
+}
+
 
 function Get-CurrentEngineLabel {
     <#
@@ -352,13 +403,13 @@ function Write-NoEngineNotice {
 # Get-ExecutionPolicy). Combining cuts ~1s off install on dual-shell systems.
 function Get-ShellInfo {
     param([Parameter(Mandatory)][string]$Exe, [Parameter(Mandatory)][string]$Label)
-    $cmd = Get-Command -Name $Exe -ErrorAction SilentlyContinue
-    if (-not $cmd) {
+    $enginePath = Resolve-PowerShellEnginePath -Exe $Exe
+    if (-not $enginePath) {
         Write-Host "  $Label not detected on PATH, skipping." -ForegroundColor DarkGray
         return $null
     }
     # Marker-separated output keeps parsing simple across both engines.
-    $out = & $cmd.Source -NoProfile -NonInteractive -Command "Write-Output ('PROFILE='+`$PROFILE); Write-Output ('POLICY='+(Get-ExecutionPolicy))" 2>$null
+    $out = Invoke-FreshPowerShell -Path $enginePath -Command "Write-Output ('PROFILE='+`$PROFILE); Write-Output ('POLICY='+(Get-ExecutionPolicy))" 2>$null
     $profilePath = $null
     $policy = $null
     foreach ($line in @($out)) {
@@ -1181,8 +1232,8 @@ function Resolve-ExecutionPolicy {
         [Parameter(Mandatory)][string]$Label,
         [string]$EffectivePolicy
     )
-    $cmd = Get-Command -Name $Exe -ErrorAction SilentlyContinue
-    if (-not $cmd) { return }
+    $enginePath = Resolve-PowerShellEnginePath -Exe $Exe
+    if (-not $enginePath) { return }
     if (Test-PolicyResolved -Policy $EffectivePolicy) { return }   # already fine
 
     Write-Host ""
@@ -1232,7 +1283,7 @@ function Resolve-ExecutionPolicy {
         # scope -- CurrentUser is the one that needs no elevation -- and only the
         # verification changed. Set-ExecutionPolicy updates the running session
         # too, so the same launch sees the new effective value.
-        $out = & $cmd.Source -NoProfile -NonInteractive -Command `
+        $out = Invoke-FreshPowerShell -Path $enginePath -Command `
             'Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force; Get-ExecutionPolicy'
         $newPolicy = "$(@($out | Where-Object { "$_".Trim() } | Select-Object -Last 1)[0])".Trim()
         if (Test-PolicyResolved -Policy $newPolicy) {
@@ -1245,15 +1296,15 @@ function Resolve-ExecutionPolicy {
             $verdict = if ($newPolicy) { "is still '$newPolicy'" } else { 'could not be read back' }
             Write-Host "    The effective policy for $Label $verdict -- the loader cannot run." -ForegroundColor Red
             # NOT "LocalMachine": that scope loses to CurrentUser and so can
-            # never be what overrode it. Only the two Group Policy scopes and a
-            # Process-scope policy outrank the write above.
-            Write-Host "    A Group Policy (MachinePolicy / UserPolicy) or a Process-scope policy may be overriding CurrentUser." -ForegroundColor Yellow
+            # never be what overrode it. Only the two Group Policy scopes outrank
+            # the write above, and the launch carries no Process-scope policy.
+            Write-Host "    A Group Policy (MachinePolicy / UserPolicy) may be overriding CurrentUser." -ForegroundColor Yellow
             Write-Host "    Ask your administrator, or run this manually and read what it reports:" -ForegroundColor Yellow
             Write-Host "      Set-ExecutionPolicy -Scope CurrentUser RemoteSigned" -ForegroundColor Cyan
         }
     } catch {
         Write-Host "    Could not set policy automatically: $_" -ForegroundColor Red
-        Write-Host "    A Group Policy (MachinePolicy / UserPolicy) or a Process-scope policy may be overriding CurrentUser." -ForegroundColor Yellow
+        Write-Host "    A Group Policy (MachinePolicy / UserPolicy) may be overriding CurrentUser." -ForegroundColor Yellow
         Write-Host "    Ask your administrator, or run this manually and read what it reports:" -ForegroundColor Yellow
         Write-Host "      Set-ExecutionPolicy -Scope CurrentUser RemoteSigned" -ForegroundColor Cyan
     }

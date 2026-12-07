@@ -54,6 +54,64 @@ function Get-PowerShellEngineCandidate {
     )
 }
 
+function Resolve-PowerShellEnginePath {
+    # The program's full path, or nothing. -CommandType Application, ExternalScript
+    # because an alias or function named `pwsh` (common on macOS) otherwise comes
+    # first and has no path to launch; ExternalScript is for the tests' stand-ins.
+    param([Parameter(Mandatory)][string]$Exe)
+    $cmd = @(Get-Command -Name $Exe -CommandType Application, ExternalScript -ErrorAction SilentlyContinue)[0]
+    if ($cmd) { return $cmd.Source }
+}
+
+function Invoke-FreshPowerShell {
+    # Runs a command in another engine as a NEW window would start it. A child
+    # inherits this session's PSExecutionPolicyPreference (what `-ExecutionPolicy
+    # Bypass` sets) and PSModulePath, so it would answer for this session and
+    # not for the window the user opens next. Both are put back afterwards.
+    #
+    # PSModulePath is only rebuilt on Windows, from the registry values a new
+    # window starts with. Elsewhere there is no such source to rebuild from.
+    #
+    # Continue, because on Windows PowerShell 5.1 a redirected stderr line is an
+    # error record, and under the caller's Stop it would end the caller.
+    #
+    # -Platform is a test seam; real callers omit it.
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string]$Command,
+        [string]$Platform = (Get-TStylesPlatform)
+    )
+    $ErrorActionPreference = 'Continue'
+    $savedPolicy  = $env:PSExecutionPolicyPreference
+    $savedModules = $env:PSModulePath
+    try {
+        # Through Env:, not SetEnvironmentVariable($null): .NET 9 stores the
+        # empty string that arrives as an empty variable instead of removing it.
+        Remove-Item -Path 'Env:PSExecutionPolicyPreference' -ErrorAction SilentlyContinue
+        if ($Platform -eq 'Windows') {
+            $fresh = [Environment]::GetEnvironmentVariable('PSModulePath', 'User')
+            if (-not $fresh) { $fresh = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine') }
+            if ($fresh) { Set-Item -Path 'Env:PSModulePath' -Value $fresh }
+            else        { Remove-Item -Path 'Env:PSModulePath' -ErrorAction SilentlyContinue }
+        }
+        & $Path -NoProfile -NonInteractive -Command $Command
+    } finally {
+        if ($null -ne $savedPolicy)  { Set-Item -Path 'Env:PSExecutionPolicyPreference' -Value $savedPolicy }
+        else                         { Remove-Item -Path 'Env:PSExecutionPolicyPreference' -ErrorAction SilentlyContinue }
+        if ($null -ne $savedModules) { Set-Item -Path 'Env:PSModulePath' -Value $savedModules }
+        else                         { Remove-Item -Path 'Env:PSModulePath' -ErrorAction SilentlyContinue }
+    }
+}
+
+function Test-PolicyResolved {
+    # Does this EFFECTIVE policy let the loader run? 'Undefined' is what a single
+    # scope reads back when nothing was written there: no answer, not "allowed".
+    # NOTE: duplicated from install.ps1 -- keep in sync.
+    param([string]$Policy)
+    return (-not [string]::IsNullOrWhiteSpace($Policy)) -and
+           ($Policy.Trim() -notin @('Restricted', 'AllSigned', 'Undefined'))
+}
+
 function Test-InteractiveConsole {
     <#
     .SYNOPSIS

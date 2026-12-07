@@ -1036,9 +1036,9 @@ function Resolve-PowerShellProfileTarget {
 
     $targets = @()
     foreach ($e in (Get-PowerShellEngineCandidate)) {
-        $cmd = Get-Command -Name $e.Exe -ErrorAction SilentlyContinue
-        if (-not $cmd) { continue }
-        $profilePath = & $cmd.Source -NoProfile -NonInteractive -Command 'Write-Output $PROFILE' 2>$null
+        $enginePath = Resolve-PowerShellEnginePath -Exe $e.Exe
+        if (-not $enginePath) { continue }
+        $profilePath = Invoke-FreshPowerShell -Path $enginePath -Command 'Write-Output $PROFILE' 2>$null
         if (-not $profilePath) { continue }
         # Cast before Trim: an engine that answered with more than one line
         # hands back an array here, which has no .Trim().
