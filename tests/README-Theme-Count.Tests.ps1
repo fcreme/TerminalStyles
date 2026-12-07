@@ -29,6 +29,9 @@ BeforeAll {
     $script:CountingPages = @($script:Pages) + @(Get-DocsPage -Root $script:Root |
         Where-Object { $_.Name -ne 'README.md' } |
         ForEach-Object { @{ Name = $_.Name; Text = $_.Text } })
+    # The Gallery page is the manifest's Description, fixed for good once published.
+    $script:Gallery = (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Root 'TerminalStyles.psd1')).Description
+    $script:CountingPages += @{ Name = 'TerminalStyles.psd1'; Text = $script:Gallery }
 
     $script:Words = @{
         one = 1; two = 2; three = 3; four = 4; five = 5; six = 6; seven = 7; eight = 8
@@ -55,11 +58,16 @@ Describe 'the README counts the themes it ships' {
         # down the same README said "Sixteen themes ship out of the box", and
         # the published site said sixteen four more times. A guard shaped like
         # one sentence only ever guards that sentence.
-        $pattern = '(?i)\b(\d+|' + (($script:Words.Keys | Sort-Object) -join '|') + ')\s+themes\b'
+        #
+        # The second shape allows up to two words in between: "16 bundled
+        # color schemes" and "16 live-previewable terminal themes" outlived
+        # two new styles. Digits only, or it would read "one of the themes".
+        $pattern = '(?i)\b(\d+|' + (($script:Words.Keys | Sort-Object) -join '|') + ')\s+themes\b' +
+                   '|(?<![\d.])(\d+)\s+(?:[\w-]+\s+){1,2}(?:themes|schemes)\b'
         $wrong = @()
         foreach ($page in $script:CountingPages) {
             foreach ($match in [regex]::Matches($page.Text, $pattern)) {
-                $raw = $match.Groups[1].Value
+                $raw = $match.Groups[1].Value + $match.Groups[2].Value
                 $n = 0
                 if (-not [int]::TryParse($raw, [ref]$n)) { $n = $script:Words[$raw.ToLowerInvariant()] }
                 if ($n -ne $script:Bundled) { $wrong += "$($page.Name): '$($match.Value)'" }
@@ -74,6 +82,7 @@ Describe 'the README counts the themes it ships' {
         foreach ($page in $script:Pages) {
             $page.Text | Should -Match '(?i)\b(\d+|fifteen)\s+themes\b' -Because "$($page.Name) should say"
         }
+        $script:Gallery | Should -Match '\b\d+ bundled color schemes\b' -Because 'the Gallery page should say'
     }
 
     It 'names WezTerm among the terminals that carry a background' {
