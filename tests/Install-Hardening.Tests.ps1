@@ -1368,6 +1368,18 @@ if ($Command -match 'PROFILE=') { 'PROFILE=/somewhere/profile.ps1'; "POLICY=$pol
         $env:PSExecutionPolicyPreference | Should -Be 'Bypass'
     }
 
+    It 'says an engine that is not installed is not there, under strict mode' {
+        Set-StrictMode -Version Latest
+        try {
+            $result = $null
+            $out = & {
+                $script:result = Get-ShellInfo -Exe 'no-such-engine' -Label 'PowerShell 7'
+            } 6>&1 | Out-String -Width 500
+            $script:result | Should -BeNullOrEmpty
+            $out | Should -Match 'not detected on PATH'
+        } finally { Set-StrictMode -Off }
+    }
+
     It 'does not call the policy fixed because this session runs under Bypass' {
         Mock Test-InteractiveConsole { $true }
         Mock Read-Host { 'y' }

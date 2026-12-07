@@ -54,10 +54,10 @@ function Get-PowerShellEngineCandidate {
 function Resolve-PowerShellEnginePath {
     # NOTE: duplicated from tstyles.ps1 -- keep in sync (this is the bootstrap).
     # The program's full path, or nothing. -CommandType Application, ExternalScript
-    # because an alias or function named `pwsh` (common on macOS) otherwise comes
-    # first and has no path to launch; ExternalScript is for the tests' stand-ins.
+    # because an alias or function named `pwsh` otherwise comes first and has
+    # no path to launch; ExternalScript is for the tests' stand-ins.
     param([Parameter(Mandatory)][string]$Exe)
-    $cmd = @(Get-Command -Name $Exe -CommandType Application, ExternalScript -ErrorAction SilentlyContinue)[0]
+    $cmd = Get-Command -Name $Exe -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($cmd) { return $cmd.Source }
 }
 
