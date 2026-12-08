@@ -1616,16 +1616,18 @@ Describe 'the prompt describes what will actually happen to a tuned child' {
         }
 
         It 'the promise matches what the next tune really does: <Case>' -ForEach @(
-            @{ Case = 'the bundled one has other colours';     Bundled = '#608060'; Own = '';        Says = 'loses' }
-            @{ Case = 'the bundled one has the same colours';  Bundled = '#a08080'; Own = '';        Says = 'keeps' }
-            @{ Case = 'its sliders were at 0 already';         Bundled = '#608060'; Own = '#333333'; Says = 'nothing' }
+            @{ Case = 'the bundled one has other colours';     Bundled = '#608060'; Own = '';        Says = 'loses';   At = -35, 10 }
+            @{ Case = 'the bundled one has the same colours';  Bundled = '#a08080'; Own = '';        Says = 'keeps';   At = -35, 10 }
+            @{ Case = 'its colours are its own';               Bundled = '#608060'; Own = '#333333'; Says = 'nothing'; At = -35, 10 }
+            @{ Case = 'its sliders are at 0';                  Bundled = '#608060'; Own = '';        Says = 'nothing'; At = 0, 0 }
         ) {
             [System.IO.File]::WriteAllText((Join-Path $script:bundledEva 'scheme.json'),
                 ('{ "background":"' + $Bundled + '", "name":"eva" }'))
-            $scheme = Get-AdjustedScheme -Scheme (Read-StyleJson -StyleDir $script:shadowEva -FileName 'scheme.json') -Brightness -35 -Saturation 10
+            $scheme = Get-AdjustedScheme -Scheme (Read-StyleJson -StyleDir $script:shadowEva -FileName 'scheme.json') -Brightness $At[0] -Saturation $At[1]
             if ($Own) { $scheme.background = $Own }
             [System.IO.File]::WriteAllText((Join-Path $script:childDir 'scheme.json'), ($scheme | ConvertTo-Json))
-            [System.IO.File]::WriteAllText((Join-Path $script:childDir 'tune.json'), '{"base":"eva","brightness":-35,"saturation":10}')
+            [System.IO.File]::WriteAllText((Join-Path $script:childDir 'tune.json'),
+                ('{"base":"eva","brightness":' + $At[0] + ',"saturation":' + $At[1] + '}'))
 
             $plan = Get-StyleDeletePlan -Name 'eva'
             $plan.RevealDir | Should -Not -BeNullOrEmpty

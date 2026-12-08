@@ -41,10 +41,12 @@ function New-TunedThemeObject {
 
     $theme | Add-Member -NotePropertyName colorScheme -NotePropertyValue $ColorScheme -Force
 
-    # Only a knob that is set is written, so a style that sets none stays that
-    # way; with neither font knob set the base's font is left as it is.
+    # A knob is unset only when the base has no value for it that can be used, so
+    # it is taken out. With neither font knob set, the base's font stays as it is.
     if ($null -ne $Opacity) {
         $theme | Add-Member -NotePropertyName opacity -NotePropertyValue ([int]$Opacity) -Force
+    } else {
+        $theme.PSObject.Properties.Remove('opacity')
     }
 
     # The same guard the outer object gets above, one level down. `font` is a
@@ -59,7 +61,9 @@ function New-TunedThemeObject {
         $font = if ($theme.PSObject.Properties.Match('font').Count) { $theme.font } else { $null }
         if ($font -isnot [System.Management.Automation.PSCustomObject]) { $font = [pscustomobject]@{} }
         if ($FontFace) { $font | Add-Member -NotePropertyName face -NotePropertyValue $FontFace -Force }
+        else           { $font.PSObject.Properties.Remove('face') }
         if ($null -ne $FontSize) { $font | Add-Member -NotePropertyName size -NotePropertyValue ([int]$FontSize) -Force }
+        else                     { $font.PSObject.Properties.Remove('size') }
         $theme | Add-Member -NotePropertyName font -NotePropertyValue $font -Force
     }
     return $theme
@@ -662,8 +666,7 @@ function Get-TunedBaseBackground {
 function Test-TuneAdjustmentsHold {
     # Does the base's scheme, adjusted, paint what the style's own scheme paints?
     # Compared as the packet each would send, so a base rewritten with the same
-    # colours still counts. A file that cannot be read says nothing about the
-    # colours, and dropping the adjustments over a lock would lose them.
+    # colours still counts.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$StyleDir,
@@ -675,18 +678,25 @@ function Test-TuneAdjustmentsHold {
     try {
         $style = Read-StyleJson -StyleDir $StyleDir -FileName 'scheme.json'
         $base  = Read-StyleJson -StyleDir $BaseDir  -FileName 'scheme.json'
-        if ($null -eq $style -or $null -eq $base) { return $true }
+        if ($null -eq $style -or $null -eq $base) { return $false }
         $own  = Get-SchemeOscPacket -Scheme $style
         $made = Get-SchemeOscPacket -Scheme (Get-AdjustedScheme -Scheme $base -Brightness $Brightness -Saturation $Saturation)
-    } catch { return $true }
+    } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+        # A lock or a permission says nothing about the colours, and dropping
+        # the adjustments over one would lose them.
+        return $true
+    } catch {
+        # Not JSON: the tuner could not open on that base.
+        return $false
+    }
     return [string]::Equals($made, $own, [System.StringComparison]::Ordinal)
 }
 
 function ConvertTo-TuneNumber {
-    # A number a style or tune.json sets, or $null. [int]$null and [int]'' are 0,
-    # and 0 is a real opacity, so absence is decided before the conversion.
+    # A number a style or tune.json sets, or $null. [int] makes 0 of $null, $false
+    # and a blank string, and 0 is a real opacity, so they are ruled out first.
     param($Value)
-    if ($null -eq $Value -or "$Value" -eq '') { return $null }
+    if ($Value -is [bool] -or [string]::IsNullOrWhiteSpace("$Value")) { return $null }
     try { return [int]$Value } catch { return $null }
 }
 
@@ -826,8 +836,6 @@ function Resolve-TuneSeed {
     if (Test-Path -LiteralPath $tuneFile) {
         try {
             $tune = [System.IO.File]::ReadAllText($tuneFile, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
-            # Present and not null: `"opacity": null` is recorded absence, and
-            # [int]$null is 0, a fully transparent window.
             $has = {
                 param([string]$Prop)
                 ($tune.PSObject.Properties.Match($Prop).Count -gt 0) -and ($null -ne $tune.$Prop)
@@ -846,8 +854,6 @@ function Resolve-TuneSeed {
 
                 if ($resolvedBaseDir -and -not $baseIsSelf -and -not $marked -and
                     (Test-TuneAdjustmentsHold -StyleDir $StyleDir -BaseDir $resolvedBaseDir -Brightness $b -Saturation $s)) {
-                    # Converted before $seed is touched: a number that is not one
-                    # must not leave the base swapped in and the knobs unread.
                     $own  = Get-StyleThemeKnobs -StyleDir $StyleDir
                     $from = Get-StyleThemeKnobs -StyleDir $resolvedBaseDir
                     $tuned = [pscustomobject]@{
@@ -1187,7 +1193,7 @@ function Invoke-TerminalStyleTune {
         # compare an unchanged font against the screenshot.
         Write-Host ""
         Write-Host ("  Tuning on {0}: brightness and saturation preview live." -f (Get-TerminalDisplayName -Kind $tuneKind)) -ForegroundColor DarkGray
-        Write-Host "  Opacity and font are saved with the style; they do not preview here." -ForegroundColor DarkGray
+        Write-Host "  Opacity and font changes are saved with the style; they do not preview here." -ForegroundColor DarkGray
         Write-Host ""
         Start-Sleep -Milliseconds 900
     }
@@ -1424,7 +1430,7 @@ function Invoke-TerminalStyleTune {
 
     # Undo the live preview and put the terminal back the way it was found.
     #
-    # Which packet that takes -- the opened style re-emitted, or the reset that
+    # Which packet that takes -- the style in use re-emitted, or the reset that
     # hands colour control to the terminal's own defaults -- is the same question
     # the picker's Esc asks, and Get-RevertOscPacket is the one place that
     # answers it. This was a second inline copy of that rule, and both copies

@@ -138,6 +138,31 @@ Describe 'Merge-StyleIntoSettings' {
             @($out.schemes | Where-Object { $_.name -eq 'eva' }).Count | Should -Be 1
         }
 
+        # A style that sets only a face or only a size leaves the profile the
+        # other; one that sets both leaves it nothing.
+        It 'a style''s font <Style> over <Profile> gives <Want>' -ForEach @(
+            @{ Style = '{"size":14}';                    Profile = '{"face":"Hack","size":15,"weight":"bold"}'; Want = '{"face":"Hack","size":14,"weight":"bold"}' }
+            @{ Style = '{"face":"Fira Code"}';           Profile = '{"face":"Hack","size":15,"weight":"bold"}'; Want = '{"face":"Fira Code","size":15,"weight":"bold"}' }
+            @{ Style = '{"face":null,"size":14}';        Profile = '{"face":"Hack","size":15,"weight":"bold"}'; Want = '{"face":"Hack","size":14,"weight":"bold"}' }
+            @{ Style = '{"face":"Fira Code","size":11}'; Profile = '{"face":"Hack","size":15,"weight":"bold"}'; Want = '{"face":"Fira Code","size":11}' }
+            @{ Style = '{"size":14}';                    Profile = 'no font';                                   Want = '{"size":14}' }
+            @{ Style = '{"size":14}';                    Profile = '"Menlo"';                                   Want = '{"size":14}' }
+            @{ Style = '"Menlo"';                        Profile = '{"face":"Hack","size":15,"weight":"bold"}'; Want = '"Menlo"' }
+        ) {
+            Mock Get-StyleBundledBackground { $null }
+            [System.IO.File]::WriteAllText((Join-Path $script:styleDir 'theme.json'),
+                ('{"colorScheme":"eva","font":' + $Style + '}'), [System.Text.UTF8Encoding]::new($false))
+            $font = if ($Profile -eq 'no font') { '' } else { ',"font":' + $Profile }
+            $s = ('{"profiles":{"list":[{"name":"PowerShell","guid":"{x}"' + $font + '}]}}') | ConvertFrom-Json
+
+            $out = Merge-StyleIntoSettings -Settings $s -StyleDir $script:styleDir `
+                -TargetName 'PowerShell' -BackgroundImage '' -BackgroundImageProvided $false
+
+            $entry = $out.profiles.list | Where-Object name -eq 'PowerShell'
+            # Canonical, so the order of the keys does not count.
+            ConvertTo-CanonicalJson $entry.font | Should -BeExactly (ConvertTo-CanonicalJson ($Want | ConvertFrom-Json))
+        }
+
         It 'creates and styles profiles.defaults for the defaults target' {
             $s = [pscustomobject]@{ profiles = [pscustomobject]@{ list = @([pscustomobject]@{ name = 'PowerShell'; guid = '{x}' }) } }
             $out = Merge-StyleIntoSettings -Settings $s -StyleDir $script:styleDir `

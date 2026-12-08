@@ -259,15 +259,15 @@ Describe 'the base-changed notice does not cry wolf' {
             # A lock, a permission denial, an antivirus hold: a base that cannot
             # be read says nothing about the colours, and reading that as
             # "changed" discarded the user's brightness and saturation.
-            [System.IO.File]::WriteAllText((Join-Path $script:bundled 'scheme.json'), '{ not json', $script:enc)
-
             $night = Join-Path $script:TStylesDataRoot 'styles/eva-night'
             New-Item -ItemType Directory -Path $night -Force | Out-Null
             [System.IO.File]::WriteAllText((Join-Path $night 'scheme.json'), '{"name":"eva-night"}', $script:enc)
             [System.IO.File]::WriteAllText((Join-Path $night 'tune.json'),
                 '{"schemaVersion":1,"base":"eva","baseFingerprint":"deadbeef","brightness":-35,"saturation":20,"opacity":75,"fontFace":"Menlo","fontSize":11}', $script:enc)
 
-            $seed = Resolve-TuneSeed -StyleName 'eva-night' -StyleDir $night
+            $held = [System.IO.File]::Open((Join-Path $script:bundled 'scheme.json'), 'Open', 'Read', 'None')
+            try     { $seed = Resolve-TuneSeed -StyleName 'eva-night' -StyleDir $night }
+            finally { $held.Dispose() }
             $seed.AdjustmentsDropped | Should -BeFalse -Because 'unreadable is unknown, not changed'
             $seed.Brightness  | Should -Be -35  -Because 'the deltas must survive a transient read failure'
         }

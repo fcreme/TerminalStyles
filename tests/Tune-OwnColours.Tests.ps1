@@ -66,10 +66,12 @@ Describe 'a tuned style keeps its colours' {
             @{ Case = 'saved before fingerprints existed';           Slider = -35; Says = $null }
             @{ Case = 'eva changed';                                 Slider = 0;   Says = "no longer match 'eva'" }
             @{ Case = 'its own scheme.json edited';                  Slider = 0;   Says = "no longer match 'eva'" }
+            @{ Case = 'eva''s scheme.json broken';                   Slider = 0;   Says = "no longer match 'eva'" }
             @{ Case = 'eva gone';                                    Slider = 0;   Says = "'eva' is gone" }
             @{ Case = 'saved while eva was gone, and eva back';      Slider = 0;   Says = $null }
             @{ Case = 'saved by an older version after eva changed'; Slider = 0;   Says = $null }
             @{ Case = 'the same, with the brightness moved';         Slider = 0;   Says = "no longer match 'eva'" }
+            @{ Case = 'the same, with the saturation moved';         Slider = 0;   Says = "no longer match 'eva'" }
             @{ Case = 'a hand-made tune.json that only names eva';   Slider = 0;   Says = $null }
         ) {
             switch ($Case) {
@@ -80,6 +82,9 @@ Describe 'a tuned style keeps its colours' {
                 'saved before fingerprints existed' { script:Set-Tune '{"base":"eva","brightness":-35,"saturation":0}' }
                 'eva changed'                       { script:Invoke-Tune 'eva' -20 }
                 'its own scheme.json edited'        { script:Set-Colours $script:night '#204060' }
+                'eva''s scheme.json broken' {
+                    [System.IO.File]::WriteAllText((Join-Path $script:eva 'scheme.json'), '{ not json', $script:enc)
+                }
                 'eva gone'                          { Remove-Item -LiteralPath $script:eva -Recurse -Force }
                 'saved while eva was gone, and eva back' {
                     $parked = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
@@ -88,11 +93,12 @@ Describe 'a tuned style keeps its colours' {
                     Move-Item -LiteralPath $parked -Destination $script:eva
                 }
                 # The base's fingerprint, beside numbers measured from the style.
-                { $_ -in 'saved by an older version after eva changed', 'the same, with the brightness moved' } {
+                { $_ -match '^(saved by an older version|the same, with)' } {
                     script:Invoke-Tune 'eva' -20
-                    $b = if ($Case -match '^the same') { -10 } else { 0 }
+                    $b = if ($Case -match 'brightness') { -10 } else { 0 }
+                    $s = if ($Case -match 'saturation') { 10 } else { 0 }
                     script:Set-Tune ('{"base":"eva","baseFingerprint":"' + (Get-StyleSchemeFingerprint -StyleDir $script:eva) +
-                        '","brightness":' + $b + ',"saturation":0}')
+                        '","brightness":' + $b + ',"saturation":' + $s + '}')
                 }
                 'a hand-made tune.json that only names eva' {
                     script:Set-Colours $script:night '#204060'
@@ -127,6 +133,17 @@ Describe 'a tuned style keeps its colours' {
             $seed = Resolve-TuneSeed -StyleName 'eva-night' -StyleDir $script:night
             Assert-SameBytes -Expected $want -Actual (script:Get-Look $seed.BaseDir $seed.Brightness $seed.Saturation)
             @(Get-TuneSeedNotice -Seed $seed).Count | Should -Be 0 -Because 'nothing was dropped: the save made the colours its own'
+        }
+
+        It 'a copy of a style on its own colours is on its own colours too' {
+            script:Invoke-Tune 'eva' -20
+            $want = script:Get-Look $script:night -10
+            script:Invoke-Tune 'eva-night' -10 'eva-late'
+
+            $seed = Resolve-TuneSeed -StyleName 'eva-late' -StyleDir (Get-StyleDir -StyleName 'eva-late')
+            $seed.Brightness | Should -Be 0
+            Assert-SameBytes -Expected $want -Actual (script:Get-Look $seed.BaseDir $seed.Brightness $seed.Saturation)
+            @(Get-TuneSeedNotice -Seed $seed).Count | Should -Be 0 -Because 'the save marked the colours as its own'
         }
 
         It 'previews the background of <From>: <Case>' -ForEach @(

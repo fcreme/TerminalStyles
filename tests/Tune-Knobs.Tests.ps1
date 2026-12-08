@@ -48,6 +48,8 @@ Describe 'a knob nobody set stays unset' {
             @{ Json = '{"opacity":null,"font":{"face":null,"size":null}}';        Opacity = $null; Face = $null;  Size = $null }
             @{ Json = '{"opacity":"","font":{"face":"","size":""}}';              Opacity = $null; Face = $null;  Size = $null }
             @{ Json = '{"opacity":"thick","font":{"face":"Hack","size":"big"}}';  Opacity = $null; Face = 'Hack'; Size = $null }
+            @{ Json = '{"opacity":false,"font":{"size":true}}';                   Opacity = $null; Face = $null;  Size = $null }
+            @{ Json = '{"opacity":" ","font":{"size":" "}}';                      Opacity = $null; Face = $null;  Size = $null }
             @{ Json = '{"font":"Menlo"}';                                         Opacity = $null; Face = $null;  Size = $null }
             @{ Json = 'not json';                                                 Opacity = $null; Face = $null;  Size = $null }
         ) {
@@ -84,26 +86,31 @@ Describe 'a knob nobody set stays unset' {
         }
 
         It 'a tune.json value that is not a number leaves the style usable' {
-            [void](script:New-KnobStyle 'eva' '{"opacity":80}' $null)
+            [void](script:New-KnobStyle 'eva' '{"opacity":80,"font":{"face":"Hack","size":14}}' $null)
             $dir = script:New-KnobStyle 'eva-night' '{}' '{"base":"eva","opacity":"thick","fontSize":"","fontFace":""}'
             $seed = Resolve-TuneSeed -StyleName 'eva-night' -StyleDir $dir
             $seed.TuneUnusable | Should -BeFalse
-            $seed.Opacity | Should -Be 80
+            $seed.Opacity  | Should -Be 80
+            $seed.FontFace | Should -BeExactly 'Hack'
+            $seed.FontSize | Should -Be 14
         }
 
         It 'a save writes only what is set: <Case>' -ForEach @(
-            @{ Case = 'nothing';                    Theme = '{"colorScheme":"mine"}';                Set = @{};                    Keys = 'colorScheme';         Font = $null }
-            @{ Case = 'the opacity';                Theme = '{"colorScheme":"mine"}';                Set = @{ Opacity = 0 };       Keys = 'colorScheme,opacity'; Font = $null }
-            @{ Case = 'the font face';              Theme = '{"colorScheme":"mine"}';                Set = @{ FontFace = 'Hack' }; Keys = 'colorScheme,font';    Font = '{"face":"Hack"}' }
-            @{ Case = 'the font size';              Theme = '{"colorScheme":"mine"}';                Set = @{ FontSize = 14 };     Keys = 'colorScheme,font';    Font = '{"size":14}' }
-            @{ Case = 'nothing, over an odd font';  Theme = '{"colorScheme":"mine","font":"Menlo"}'; Set = @{};                    Keys = 'colorScheme,font';    Font = '"Menlo"' }
-            @{ Case = 'the face, over an odd font'; Theme = '{"colorScheme":"mine","font":"Menlo"}'; Set = @{ FontFace = 'Hack' }; Keys = 'colorScheme,font';    Font = '{"face":"Hack"}' }
+            @{ Case = 'nothing';                     Theme = '{"colorScheme":"mine"}';                      Set = @{};                    WantKeys = 'colorScheme';         Font = $null }
+            @{ Case = 'the opacity';                 Theme = '{"colorScheme":"mine"}';                      Set = @{ Opacity = 0 };       WantKeys = 'colorScheme,opacity'; Font = $null }
+            @{ Case = 'the font face';               Theme = '{"colorScheme":"mine"}';                      Set = @{ FontFace = 'Hack' }; WantKeys = 'colorScheme,font';    Font = '{"face":"Hack"}' }
+            @{ Case = 'the font size';               Theme = '{"colorScheme":"mine"}';                      Set = @{ FontSize = 14 };     WantKeys = 'colorScheme,font';    Font = '{"size":14}' }
+            @{ Case = 'nothing, over an odd font';   Theme = '{"colorScheme":"mine","font":"Menlo"}';       Set = @{};                    WantKeys = 'colorScheme,font';    Font = '"Menlo"' }
+            @{ Case = 'the face, over an odd font';  Theme = '{"colorScheme":"mine","font":"Menlo"}';       Set = @{ FontFace = 'Hack' }; WantKeys = 'colorScheme,font';    Font = '{"face":"Hack"}' }
+            @{ Case = 'nothing, over a bad opacity'; Theme = '{"colorScheme":"mine","opacity":"thick"}';    Set = @{};                    WantKeys = 'colorScheme';         Font = $null }
+            @{ Case = 'the size, over a null face';  Theme = '{"colorScheme":"mine","font":{"face":null}}'; Set = @{ FontSize = 14 };     WantKeys = 'colorScheme,font';    Font = '{"size":14}' }
+            @{ Case = 'the face, over a bad size';   Theme = '{"colorScheme":"mine","font":{"size":"xl"}}'; Set = @{ FontFace = 'Hack' }; WantKeys = 'colorScheme,font';    Font = '{"face":"Hack"}' }
         ) {
             $dir = script:New-KnobStyle 'mine' $Theme $null
             $made = New-TunedThemeObject -BaseStyleDir $dir -ColorScheme 'mine' @Set
             $round = $made | ConvertTo-Json -Depth 16 | ConvertFrom-Json
             $keys = (@($round.PSObject.Properties | ForEach-Object { $_.Name } | Sort-Object)) -join ','
-            $keys | Should -BeExactly $Keys
+            $keys | Should -BeExactly $WantKeys
             if ($null -eq $Font) {
                 $round.PSObject.Properties.Match('font').Count | Should -Be 0
             } else {
@@ -211,6 +218,31 @@ Describe 'a knob nobody set stays unset' {
             while ($outer -and -not ($outer -is [System.Management.Automation.Language.AssignmentStatementAst] -and
                     $outer.Left.Extent.Text -eq '$drawMenu')) { $outer = $outer.Parent }
             $outer | Should -Not -BeNullOrEmpty -Because 'the call sits inside $drawMenu'
+        }
+
+        It 'the tuner saves what is on screen' {
+            $ast = (Get-Command Invoke-TerminalStyleTune).ScriptBlock.Ast
+            $calls = @($ast.FindAll({
+                param($n)
+                $n -is [System.Management.Automation.Language.CommandAst] -and
+                $n.GetCommandName() -eq 'Save-TunedStyle'
+            }, $true))
+            $calls.Count | Should -Be 1
+
+            # What each parameter is given, as it is written.
+            $given = @{}
+            $parts = @($calls[0].CommandElements)
+            for ($i = 1; $i -lt $parts.Count - 1; $i++) {
+                if ($parts[$i] -is [System.Management.Automation.Language.CommandParameterAst]) {
+                    $given[$parts[$i].ParameterName] = $parts[$i + 1].Extent.Text
+                }
+            }
+            foreach ($pair in @(
+                @('BaseStyleDir', '$baseDir'), @('BaseName', '$baseName'), @('LineageBase', '$lineageBase'),
+                @('Brightness', '$brightness'), @('Saturation', '$saturation'), @('Opacity', '$opacity'),
+                @('FontFace', '$fontFace'), @('FontSize', '$fontSize'))) {
+                $given[$pair[0]] | Should -Be $pair[1] -Because "that is what -$($pair[0]) means"
+            }
         }
     }
 }

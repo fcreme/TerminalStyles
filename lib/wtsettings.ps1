@@ -1322,6 +1322,20 @@ function Merge-StyleIntoSettings {
             }
         }
 
+        # A font without both a face and a size goes over the profile's. One with
+        # both replaces it, or one style's weight would carry over to the next.
+        if ($name -eq 'font' -and $entry.PSObject.Properties.Match('font').Count -gt 0 -and
+            $value -is [System.Management.Automation.PSCustomObject] -and
+            $entry.font -is [System.Management.Automation.PSCustomObject]) {
+            $set = @($value.PSObject.Properties | Where-Object { $null -ne $_.Value })
+            if (@($set | Where-Object { $_.Name -in 'face', 'size' }).Count -lt 2) {
+                foreach ($key in $set) {
+                    $entry.font | Add-Member -NotePropertyName $key.Name -NotePropertyValue $key.Value -Force
+                }
+                continue
+            }
+        }
+
         if ($entry.PSObject.Properties.Match($name).Count -gt 0) {
             $entry.$name = $value
         } else {
