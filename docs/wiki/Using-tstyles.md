@@ -87,6 +87,9 @@ later (one Windows Terminal reload).
 The **font face** knob cycles every monospace font installed on your machine
 (curated favorites first), so your own coding fonts show up automatically.
 
+A theme that sets no opacity or font shows `(not set)` on that knob, and a save
+leaves it out unless you change it.
+
 On save you choose **Overwrite** or **Save as** a new name. What Overwrite
 means depends on where the style lives, and the prompt says which: for a
 **bundled** theme it shadows the original, which stays in the module and

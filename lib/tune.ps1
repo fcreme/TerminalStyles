@@ -19,9 +19,9 @@ function New-TunedThemeObject {
     param(
         [Parameter(Mandatory)][string]$BaseStyleDir,
         [Parameter(Mandatory)][string]$ColorScheme,
-        [int]$Opacity,
+        [Nullable[int]]$Opacity,
         [string]$FontFace,
-        [int]$FontSize
+        [Nullable[int]]$FontSize
     )
     $theme = $null
     try { $theme = Read-StyleJson -StyleDir $BaseStyleDir -FileName 'theme.json' } catch { $theme = $null }
@@ -40,7 +40,12 @@ function New-TunedThemeObject {
     }
 
     $theme | Add-Member -NotePropertyName colorScheme -NotePropertyValue $ColorScheme -Force
-    $theme | Add-Member -NotePropertyName opacity     -NotePropertyValue $Opacity     -Force
+
+    # Only a knob that is set is written, so a style that sets none stays that
+    # way; with neither font knob set the base's font is left as it is.
+    if ($null -ne $Opacity) {
+        $theme | Add-Member -NotePropertyName opacity -NotePropertyValue ([int]$Opacity) -Force
+    }
 
     # The same guard the outer object gets above, one level down. `font` is a
     # user-writable key in a user-writable file (README documents theme.json as
@@ -50,11 +55,13 @@ function New-TunedThemeObject {
     # does not serialise: the saved style kept the bogus value and carried
     # neither of the tuner's two font knobs, while the tuner reported the save
     # succeeded and had shown the chosen font on screen the whole time.
-    $font = if ($theme.PSObject.Properties.Match('font').Count) { $theme.font } else { $null }
-    if ($font -isnot [System.Management.Automation.PSCustomObject]) { $font = [pscustomobject]@{} }
-    $font | Add-Member -NotePropertyName face -NotePropertyValue $FontFace -Force
-    $font | Add-Member -NotePropertyName size -NotePropertyValue $FontSize -Force
-    $theme | Add-Member -NotePropertyName font -NotePropertyValue $font -Force
+    if ($FontFace -or $null -ne $FontSize) {
+        $font = if ($theme.PSObject.Properties.Match('font').Count) { $theme.font } else { $null }
+        if ($font -isnot [System.Management.Automation.PSCustomObject]) { $font = [pscustomobject]@{} }
+        if ($FontFace) { $font | Add-Member -NotePropertyName face -NotePropertyValue $FontFace -Force }
+        if ($null -ne $FontSize) { $font | Add-Member -NotePropertyName size -NotePropertyValue ([int]$FontSize) -Force }
+        $theme | Add-Member -NotePropertyName font -NotePropertyValue $font -Force
+    }
     return $theme
 }
 
@@ -370,8 +377,8 @@ function Save-TunedStyle {
         # Omitted means "assume the destination is the style being tuned", which
         # is the non-destructive answer.
         [string]$OpenedStyleDir,
-        [int]$Brightness, [int]$Saturation, [int]$Opacity,
-        [string]$FontFace, [int]$FontSize,
+        [int]$Brightness, [int]$Saturation, [Nullable[int]]$Opacity,
+        [string]$FontFace, [Nullable[int]]$FontSize,
         # The plan the user was asked about (Get-TuneSavePlan), so the save does
         # what the question said. Computed here when absent or for another
         # folder, base or opened style.
@@ -470,10 +477,10 @@ function Save-TunedStyle {
         baseFingerprint = (Get-StyleSchemeFingerprint -StyleDir $fingerprintDir)
         brightness    = $Brightness
         saturation    = $Saturation
-        opacity       = $Opacity
-        fontFace      = $FontFace
-        fontSize      = $FontSize
     }
+    if ($null -ne $Opacity)  { $tune | Add-Member -NotePropertyName opacity  -NotePropertyValue ([int]$Opacity) }
+    if ($FontFace)           { $tune | Add-Member -NotePropertyName fontFace -NotePropertyValue $FontFace }
+    if ($null -ne $FontSize) { $tune | Add-Member -NotePropertyName fontSize -NotePropertyValue ([int]$FontSize) }
     [System.IO.File]::WriteAllText(
         (Join-Path $destDir 'tune.json'),
         ($tune | ConvertTo-Json -Depth 8),
@@ -675,6 +682,120 @@ function Test-TuneAdjustmentsHold {
     return [string]::Equals($made, $own, [System.StringComparison]::Ordinal)
 }
 
+function ConvertTo-TuneNumber {
+    # A number a style or tune.json sets, or $null. [int]$null and [int]'' are 0,
+    # and 0 is a real opacity, so absence is decided before the conversion.
+    param($Value)
+    if ($null -eq $Value -or "$Value" -eq '') { return $null }
+    try { return [int]$Value } catch { return $null }
+}
+
+function ConvertTo-TuneText {
+    # A font face a style or tune.json sets, or $null.
+    param($Value)
+    if ($Value -is [string] -and $Value -ne '') { return $Value }
+    return $null
+}
+
+function Get-StyleThemeKnobs {
+    # The opacity, font face and font size a style's theme.json sets, each $null
+    # when it does not. Never throws.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$StyleDir)
+
+    $out = [pscustomobject]@{ Opacity = $null; FontFace = $null; FontSize = $null }
+    try {
+        if (-not (Test-Path -LiteralPath (Join-Path $StyleDir 'theme.json'))) { return $out }
+        $t = Read-StyleJson -StyleDir $StyleDir -FileName 'theme.json'
+        if ($t -isnot [System.Management.Automation.PSCustomObject]) { return $out }
+        if ($t.PSObject.Properties.Match('opacity').Count) { $out.Opacity = ConvertTo-TuneNumber $t.opacity }
+        if ($t.PSObject.Properties.Match('font').Count -and
+            $t.font -is [System.Management.Automation.PSCustomObject]) {
+            if ($t.font.PSObject.Properties.Match('face').Count) { $out.FontFace = ConvertTo-TuneText $t.font.face }
+            if ($t.font.PSObject.Properties.Match('size').Count) { $out.FontSize = ConvertTo-TuneNumber $t.font.size }
+        }
+    } catch { }
+    return $out
+}
+
+function Step-TuneNumber {
+    # One press on a number knob. An unset value becomes -Start whichever way it
+    # is pressed; a set one moves by -Step and stays between -Min and -Max.
+    [CmdletBinding()]
+    param(
+        [AllowNull()][Nullable[int]]$Value,
+        [Parameter(Mandatory)][int]$Step,
+        [Parameter(Mandatory)][int]$Min,
+        [Parameter(Mandatory)][int]$Max,
+        [int]$Start
+    )
+    if ($null -eq $Value) { return [int]$Start }
+    return [int][Math]::Max($Min, [Math]::Min($Max, [int]$Value + $Step))
+}
+
+function Get-TuneFontStop {
+    # The faces the font knob visits, in order. '' is "not set", and comes first
+    # when the style sets no font. Always an array.
+    [CmdletBinding()]
+    param([string]$Face)
+
+    # Not wrapped in @(): Get-MonospaceFontList returns its list as one object,
+    # and @() nests it instead of flattening it.
+    $list = Get-MonospaceFontList -Current $Face
+    $stops = [System.Collections.Generic.List[string]]::new()
+    if (-not $Face) { $stops.Add('') }
+    foreach ($f in $list) { $stops.Add([string]$f) }
+    return ,$stops.ToArray()
+}
+
+function Step-TuneFontFace {
+    # One press on the font knob: the stop after (or before) the current one,
+    # wrapping round.
+    [CmdletBinding()]
+    param(
+        [AllowEmptyString()][string]$Face,
+        [Parameter(Mandatory)][AllowEmptyString()][string[]]$Stops,
+        [Parameter(Mandatory)][int]$Step
+    )
+    if ($Stops.Count -eq 0) { return $Face }
+    $at = [Math]::Max(0, [array]::IndexOf($Stops, $Face))
+    $to = (($at + $Step) % $Stops.Count + $Stops.Count) % $Stops.Count
+    return [string]$Stops[$to]
+}
+
+function Get-TuneKnobRow {
+    # The five rows of the tuner's menu, top to bottom. A knob nobody set shows
+    # (not set).
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][int]$Brightness,
+        [Parameter(Mandatory)][int]$Saturation,
+        [AllowNull()][Nullable[int]]$Opacity,
+        [AllowEmptyString()][string]$FontFace,
+        [AllowNull()][Nullable[int]]$FontSize
+    )
+    $bar = {
+        param([int]$Value, [int]$Min, [int]$Max)
+        $width = 10
+        $pos = [int][Math]::Round(($Value - $Min) / [double]($Max - $Min) * ($width - 1))
+        $pos = [Math]::Max(0, [Math]::Min($width - 1, $pos))
+        $cells = (1..$width | ForEach-Object { if (($_ - 1) -eq $pos) { 'o' } else { '-' } }) -join ''
+        return "[$cells]"
+    }
+    $row = {
+        param([string]$Label, [string]$Display, [string]$Value)
+        [pscustomobject]@{ Label = $Label; Display = $Display; Value = $Value }
+    }
+    $unset = '(not set)'
+    & $row 'Brightness' (& $bar $Brightness -100 100) ('{0:+#;-#;0}' -f $Brightness)
+    & $row 'Saturation' (& $bar $Saturation -100 100) ('{0:+#;-#;0}' -f $Saturation)
+    if ($null -eq $Opacity) { & $row 'Opacity' $unset '' }
+    else                    { & $row 'Opacity' (& $bar ([int]$Opacity) 0 100) "$Opacity%" }
+    & $row 'Font face' $(if ($FontFace) { "< $FontFace >" } else { "< $unset >" }) ''
+    if ($null -eq $FontSize) { & $row 'Font size' $unset '' }
+    else                     { & $row 'Font size' (& $bar ([int]$FontSize) 6 36) "$FontSize" }
+}
+
 function Resolve-TuneSeed {
     # The working base and the starting knobs for `tstyles tune`. The tuner opens
     # on the colours the style has now, and takes the saved brightness and
@@ -686,7 +807,7 @@ function Resolve-TuneSeed {
 
     $seed = [pscustomobject]@{
         BaseName = $StyleName; BaseDir = $StyleDir
-        Brightness = 0; Saturation = 0; Opacity = 100; FontFace = $null; FontSize = 12
+        Brightness = 0; Saturation = 0; Opacity = $null; FontFace = $null; FontSize = $null
         # The base the style descends from when its colours are measured from
         # itself: a save keeps the link, and the background comes through it.
         LineageBase = $null
@@ -696,32 +817,10 @@ function Resolve-TuneSeed {
         # the base they were measured from.
         AdjustmentsDropped = $false
         RecordedBase = $null
-        # tune.json is there and gives no base, or a number that is not one.
+        # tune.json is there and gives no base, or a brightness or saturation that is not a number.
         TuneUnusable = $false
     }
     $seededFromTune = $false
-
-    # Reads the opacity/font a style declares for itself, guarding each property
-    # so an absent one stays absent rather than becoming [int]$null == 0.
-    $readThemeKnobs = {
-        param([string]$Dir)
-        $out = [pscustomobject]@{ Opacity = $seed.Opacity; FontFace = $seed.FontFace; FontSize = $seed.FontSize }
-        $themePath = Join-Path $Dir 'theme.json'
-        if (Test-Path -LiteralPath $themePath) {
-            try {
-                $t = Read-StyleJson -StyleDir $Dir -FileName 'theme.json'
-                if ($t -is [System.Management.Automation.PSCustomObject]) {
-                    if ($t.PSObject.Properties.Match('opacity').Count) { $out.Opacity = [int]$t.opacity }
-                    if ($t.PSObject.Properties.Match('font').Count -and
-                        $t.font -is [System.Management.Automation.PSCustomObject]) {
-                        if ($t.font.PSObject.Properties.Match('face').Count) { $out.FontFace = [string]$t.font.face }
-                        if ($t.font.PSObject.Properties.Match('size').Count) { $out.FontSize = [int]$t.font.size }
-                    }
-                }
-            } catch { }
-        }
-        return $out
-    }
 
     $tuneFile = Join-Path $StyleDir 'tune.json'
     if (Test-Path -LiteralPath $tuneFile) {
@@ -749,10 +848,23 @@ function Resolve-TuneSeed {
                     (Test-TuneAdjustmentsHold -StyleDir $StyleDir -BaseDir $resolvedBaseDir -Brightness $b -Saturation $s)) {
                     # Converted before $seed is touched: a number that is not one
                     # must not leave the base swapped in and the knobs unread.
-                    $own = & $readThemeKnobs $StyleDir
-                    $o  = if (& $has 'opacity')  { [int]$tune.opacity }     else { $own.Opacity }
-                    $ff = if (& $has 'fontFace') { [string]$tune.fontFace } else { $own.FontFace }
-                    $fs = if (& $has 'fontSize') { [int]$tune.fontSize }    else { $own.FontSize }
+                    $own  = Get-StyleThemeKnobs -StyleDir $StyleDir
+                    $from = Get-StyleThemeKnobs -StyleDir $resolvedBaseDir
+                    $tuned = [pscustomobject]@{
+                        Opacity  = ConvertTo-TuneNumber $(if ($tune.PSObject.Properties.Match('opacity').Count)  { $tune.opacity }  else { $null })
+                        FontFace = ConvertTo-TuneText   $(if ($tune.PSObject.Properties.Match('fontFace').Count) { $tune.fontFace } else { $null })
+                        FontSize = ConvertTo-TuneNumber $(if ($tune.PSObject.Properties.Match('fontSize').Count) { $tune.fontSize } else { $null })
+                    }
+                    $pick = {
+                        param([string]$Prop)
+                        foreach ($source in $tuned, $own, $from) {
+                            if ($null -ne $source.$Prop) { return $source.$Prop }
+                        }
+                        return $null
+                    }
+                    $o  = & $pick 'Opacity'
+                    $ff = & $pick 'FontFace'
+                    $fs = & $pick 'FontSize'
 
                     $seed.BaseName   = $tune.base
                     $seed.BaseDir    = $resolvedBaseDir
@@ -782,17 +894,10 @@ function Resolve-TuneSeed {
 
     # Opacity and font of the style the colours come from, when no tune.json gave them.
     if (-not $seededFromTune) {
-        $baseThemePath = Join-Path $seed.BaseDir 'theme.json'
-        if (Test-Path -LiteralPath $baseThemePath) {
-            try {
-                $baseTheme = Read-StyleJson -StyleDir $seed.BaseDir -FileName 'theme.json'
-                if ($baseTheme.PSObject.Properties.Match('opacity').Count) { $seed.Opacity = [int]$baseTheme.opacity }
-                if ($baseTheme.PSObject.Properties.Match('font').Count) {
-                    if ($baseTheme.font.PSObject.Properties.Match('face').Count) { $seed.FontFace = [string]$baseTheme.font.face }
-                    if ($baseTheme.font.PSObject.Properties.Match('size').Count) { $seed.FontSize = [int]$baseTheme.font.size }
-                }
-            } catch { }
-        }
+        $own = Get-StyleThemeKnobs -StyleDir $seed.BaseDir
+        $seed.Opacity  = $own.Opacity
+        $seed.FontFace = $own.FontFace
+        $seed.FontSize = $own.FontSize
     }
 
     return $seed
@@ -1096,16 +1201,7 @@ function Invoke-TerminalStyleTune {
     # the one same-directory test in the file still asking with the operator.
     $openedScheme = Resolve-TuneOpenedScheme -StyleDir $styleDir -BaseDir $baseDir -BaseScheme $baseScheme
 
-    # NOT wrapped in @(). Get-MonospaceFontList ends with `return ,@(...)`, which
-    # emits the list as ONE object so a single-font machine cannot unroll to a
-    # [string]. @() around that does not re-enumerate it -- it nests it, giving a
-    # Count of 1 whose only element is the whole array. The knob then had nothing
-    # to cycle (`% 1` is always 0) and the first Left/Right assigned the array to
-    # $fontFace, which New-TunedThemeObject's [string]$FontFace refuses outright.
-    # The comma is the whole contract; a wrapper here can only break it.
-    $fontList = Get-MonospaceFontList -Current $fontFace
-    if (-not $fontFace) { $fontFace = $fontList[0] }
-    $fontIdx = [Math]::Max(0, [array]::IndexOf($fontList, $fontFace))
+    $fontStops = Get-TuneFontStop -Face $fontFace
 
     # --- Target WT profile ---
     $originalJson = $null
@@ -1231,15 +1327,6 @@ function Invoke-TerminalStyleTune {
         [void](Write-FilePreview -Session $settingsSession -Text ($preview | ConvertTo-Json -Depth 100))
     }
 
-    $bar = {
-        param([int]$Value, [int]$Min, [int]$Max)
-        $width = 10
-        $pos = [int][Math]::Round(($Value - $Min) / [double]($Max - $Min) * ($width - 1))
-        $pos = [Math]::Max(0, [Math]::Min($width - 1, $pos))
-        $cells = (1..$width | ForEach-Object { if (($_ - 1) -eq $pos) { 'o' } else { '-' } }) -join ''
-        return "[$cells]"
-    }
-
     # The tuner's own chrome, derived from the background it is PREVIEWING.
     #
     # $drawMenu used to pass -ForegroundColor Cyan/DarkGray/Yellow/Gray, and
@@ -1351,13 +1438,8 @@ function Invoke-TerminalStyleTune {
         # reason the update notice is held back to the end.
         if ($backupNote) { Write-Host ($ui.Warn + $backupNote + $ui.Reset) }
         Write-Host ""
-        $rows = @(
-            @{ Label = 'Brightness'; Display = (& $bar $brightness -100 100); Value = ('{0:+#;-#;0}' -f $brightness) },
-            @{ Label = 'Saturation'; Display = (& $bar $saturation -100 100); Value = ('{0:+#;-#;0}' -f $saturation) },
-            @{ Label = 'Opacity';    Display = (& $bar $opacity 0 100);       Value = "$opacity%" },
-            @{ Label = 'Font face';  Display = "< $fontFace >";                Value = '' },
-            @{ Label = 'Font size';  Display = (& $bar $fontSize 6 36);        Value = "$fontSize" }
-        )
+        $rows = @(Get-TuneKnobRow -Brightness $brightness -Saturation $saturation `
+            -Opacity $opacity -FontFace $fontFace -FontSize $fontSize)
         for ($i = 0; $i -lt $rows.Count; $i++) {
             $color  = if ($i -eq $sel) { $ui.Sel } else { $ui.Row }
             $prefix = if ($i -eq $sel) { '   > ' } else { '     ' }
@@ -1465,9 +1547,9 @@ function Invoke-TerminalStyleTune {
                         switch ($sel) {
                             0 { $brightness = [Math]::Max(-100, $brightness - 5) }
                             1 { $saturation = [Math]::Max(-100, $saturation - 5) }
-                            2 { $opacity    = [Math]::Max(0,    $opacity - 5) }
-                            3 { $fontIdx = ($fontIdx - 1 + $fontList.Count) % $fontList.Count; $fontFace = $fontList[$fontIdx] }
-                            4 { $fontSize = [Math]::Max(6, $fontSize - 1) }
+                            2 { $opacity  = Step-TuneNumber -Value $opacity -Step -5 -Min 0 -Max 100 -Start 100 }
+                            3 { $fontFace = Step-TuneFontFace -Face $fontFace -Stops $fontStops -Step -1 }
+                            4 { $fontSize = Step-TuneNumber -Value $fontSize -Step -1 -Min 6 -Max 36 -Start 12 }
                         }
                         if ($isColor) {
                             $adjusted  = Get-AdjustedScheme -Scheme $baseScheme -Brightness $brightness -Saturation $saturation
@@ -1480,9 +1562,9 @@ function Invoke-TerminalStyleTune {
                         switch ($sel) {
                             0 { $brightness = [Math]::Min(100, $brightness + 5) }
                             1 { $saturation = [Math]::Min(100, $saturation + 5) }
-                            2 { $opacity    = [Math]::Min(100, $opacity + 5) }
-                            3 { $fontIdx = ($fontIdx + 1) % $fontList.Count; $fontFace = $fontList[$fontIdx] }
-                            4 { $fontSize = [Math]::Min(36, $fontSize + 1) }
+                            2 { $opacity  = Step-TuneNumber -Value $opacity -Step 5 -Min 0 -Max 100 -Start 100 }
+                            3 { $fontFace = Step-TuneFontFace -Face $fontFace -Stops $fontStops -Step 1 }
+                            4 { $fontSize = Step-TuneNumber -Value $fontSize -Step 1 -Min 6 -Max 36 -Start 12 }
                         }
                         if ($isColor) {
                             $adjusted  = Get-AdjustedScheme -Scheme $baseScheme -Brightness $brightness -Saturation $saturation

@@ -187,6 +187,8 @@ function Get-TerminalStyleHelpData {
             Name = 'tune'; Usage = 'tune [name]'; Summary = 'Live-tune a style; save as your own'
             Detail = @("Opens an arrow-key editor for the active style (or [name]). Adjusts",
                        "brightness, saturation, opacity, font face, and font size.",
+                       "A knob the style does not set shows (not set), and",
+                       "a save leaves it out unless you change it.",
                        "Saved styles land in your user dir and show up in 'tstyles list'.",
                        "",
                        "Outside Windows Terminal, brightness and saturation preview live;",
