@@ -225,7 +225,7 @@ Describe 'a tuned style does not double-apply when its base is re-baked' {
         }
 
         It 'records what the deltas were measured against' {
-            $adj = [pscustomobject]@{ name = 'eva'; background = '#050003' }
+            $adj = Get-AdjustedScheme -Scheme (Read-StyleJson -StyleDir $script:evaDir -FileName 'scheme.json') -Brightness -35 -Saturation 20
             Save-TunedStyle -AdjustedScheme $adj -SaveName 'eva-night' `
                 -BaseStyleDir $script:evaDir -BaseName 'eva' `
                 -Brightness -35 -Saturation 20 -Opacity 75 -FontFace 'Menlo' -FontSize 11 | Out-Null
@@ -236,7 +236,7 @@ Describe 'a tuned style does not double-apply when its base is re-baked' {
         }
 
         It 'still seeds the deltas while the base is unchanged' {
-            $adj = [pscustomobject]@{ name = 'eva'; background = '#050003' }
+            $adj = Get-AdjustedScheme -Scheme (Read-StyleJson -StyleDir $script:evaDir -FileName 'scheme.json') -Brightness -35 -Saturation 20
             Save-TunedStyle -AdjustedScheme $adj -SaveName 'eva-night' `
                 -BaseStyleDir $script:evaDir -BaseName 'eva' `
                 -Brightness -35 -Saturation 20 -Opacity 75 -FontFace 'Menlo' -FontSize 11 | Out-Null
@@ -244,7 +244,7 @@ Describe 'a tuned style does not double-apply when its base is re-baked' {
             $seed = Resolve-TuneSeed -StyleName 'eva-night' -StyleDir (Join-Path $script:styles 'eva-night')
             $seed.BaseName    | Should -Be 'eva'
             $seed.Brightness  | Should -Be -35
-            $seed.BaseChanged | Should -BeFalse
+            $seed.AdjustmentsDropped | Should -BeFalse
         }
 
         It 'declines to re-apply them once the base has been re-baked' {
@@ -252,7 +252,7 @@ Describe 'a tuned style does not double-apply when its base is re-baked' {
             # its tune baked in. eva-night's -35 was measured against the OLD
             # file, so seeding it against the new one previews at -55 and saving
             # bakes the drift in -- compounding on every round.
-            $adj = [pscustomobject]@{ name = 'eva'; background = '#050003' }
+            $adj = Get-AdjustedScheme -Scheme (Read-StyleJson -StyleDir $script:evaDir -FileName 'scheme.json') -Brightness -35 -Saturation 20
             Save-TunedStyle -AdjustedScheme $adj -SaveName 'eva-night' `
                 -BaseStyleDir $script:evaDir -BaseName 'eva' `
                 -Brightness -35 -Saturation 20 -Opacity 75 -FontFace 'Menlo' -FontSize 11 | Out-Null
@@ -261,30 +261,15 @@ Describe 'a tuned style does not double-apply when its base is re-baked' {
                 '{"name":"eva","background":"#060004","foreground":"#a6a7aa"}', $script:enc)
 
             $seed = Resolve-TuneSeed -StyleName 'eva-night' -StyleDir (Join-Path $script:styles 'eva-night')
-            $seed.BaseChanged | Should -BeTrue
+            $seed.AdjustmentsDropped | Should -BeTrue
             $seed.Brightness  | Should -Be 0  -Because 'the deltas no longer describe a distance from this base'
             $seed.Saturation  | Should -Be 0
             $seed.BaseName    | Should -Be 'eva-night' -Because 'seeding falls back to the style itself'
             # ...but the NOTICE has to name the base that actually moved. Using
             # BaseName there produced "'eva-night' has changed since this style
             # was tuned" while the user was tuning eva-night.
-            $seed.ChangedBaseName | Should -Be 'eva' -Because 'the notice must name the base, not the style'
+            $seed.RecordedBase | Should -Be 'eva' -Because 'the notice must name the base, not the style'
             $seed.Opacity     | Should -Be 75 -Because 'opacity/font still come from the style''s own theme.json'
-        }
-
-        It 'keeps seeding a tune.json written before fingerprints existed' {
-            # Missing means "unknown", not "changed" -- an existing tuned style
-            # must not lose its knobs just because it predates this field.
-            $nightDir = Join-Path $script:styles 'eva-old'
-            New-Item -ItemType Directory -Path $nightDir -Force | Out-Null
-            [System.IO.File]::WriteAllText((Join-Path $nightDir 'scheme.json'), '{"name":"eva-old"}', $script:enc)
-            [System.IO.File]::WriteAllText((Join-Path $nightDir 'tune.json'),
-                '{"schemaVersion":1,"base":"eva","brightness":-35,"saturation":20,"opacity":75,"fontFace":"Menlo","fontSize":11}', $script:enc)
-
-            $seed = Resolve-TuneSeed -StyleName 'eva-old' -StyleDir $nightDir
-            $seed.BaseName    | Should -Be 'eva'
-            $seed.Brightness  | Should -Be -35
-            $seed.BaseChanged | Should -BeFalse
         }
 
         It 'tells the user why the knobs came up neutral' {
@@ -292,7 +277,7 @@ Describe 'a tuned style does not double-apply when its base is re-baked' {
             # a REAL drifted seed instead of matching the tuner's source text --
             # the key loop needs a console no CI leg has, and a source match
             # proves nothing about what reaches the screen anyway.
-            $adj = [pscustomobject]@{ name = 'eva'; background = '#050003' }
+            $adj = Get-AdjustedScheme -Scheme (Read-StyleJson -StyleDir $script:evaDir -FileName 'scheme.json') -Brightness -35 -Saturation 20
             Save-TunedStyle -AdjustedScheme $adj -SaveName 'eva-night' `
                 -BaseStyleDir $script:evaDir -BaseName 'eva' `
                 -Brightness -35 -Saturation 20 -Opacity 75 -FontFace 'Menlo' -FontSize 11 | Out-Null
@@ -300,9 +285,9 @@ Describe 'a tuned style does not double-apply when its base is re-baked' {
                 '{"name":"eva","background":"#060004","foreground":"#a6a7aa"}', $script:enc)
 
             $seed = Resolve-TuneSeed -StyleName 'eva-night' -StyleDir (Join-Path $script:styles 'eva-night')
-            $seed.BaseChanged | Should -BeTrue
+            $seed.AdjustmentsDropped | Should -BeTrue
             @(Get-TuneSeedNotice -Seed $seed | ForEach-Object { $_.Text }) -join ' ' |
-                Should -Match "'eva' has changed since this style was tuned"
+                Should -Match "no longer match 'eva'"
         }
     }
 }
@@ -333,16 +318,15 @@ Describe 'the base-changed notice does not cry wolf' {
 
             $userEva = Join-Path $script:TStylesDataRoot 'styles/eva'
             $seed = Resolve-TuneSeed -StyleName 'eva' -StyleDir $userEva
-            $seed.BaseChanged     | Should -BeFalse -Because 'nothing changed under this style; it IS the style'
-            $seed.ChangedBaseName | Should -BeNullOrEmpty
+            $seed.AdjustmentsDropped | Should -BeFalse -Because 'nothing changed under this style; it IS the style'
+            $seed.RecordedBase       | Should -BeNullOrEmpty
         }
 
         It 'stays quiet when the base cannot be read, rather than dropping the deltas' {
-            # Get-StyleSchemeFingerprint returns $null on a read failure -- a
-            # lock, a permission denial, an antivirus hold. Reading that as
-            # "changed" discarded the user's brightness/saturation and, on save,
-            # rewrote tune.json with the style as its own base: lineage gone.
-            Mock Get-StyleSchemeFingerprint { $null } -ParameterFilter { $StyleDir -eq $script:bundled }
+            # A lock, a permission denial, an antivirus hold: a base that cannot
+            # be read says nothing about the colours, and reading that as
+            # "changed" discarded the user's brightness and saturation.
+            [System.IO.File]::WriteAllText((Join-Path $script:bundled 'scheme.json'), '{ not json', $script:enc)
 
             $night = Join-Path $script:TStylesDataRoot 'styles/eva-night'
             New-Item -ItemType Directory -Path $night -Force | Out-Null
@@ -351,7 +335,7 @@ Describe 'the base-changed notice does not cry wolf' {
                 '{"schemaVersion":1,"base":"eva","baseFingerprint":"deadbeef","brightness":-35,"saturation":20,"opacity":75,"fontFace":"Menlo","fontSize":11}', $script:enc)
 
             $seed = Resolve-TuneSeed -StyleName 'eva-night' -StyleDir $night
-            $seed.BaseChanged | Should -BeFalse -Because 'unreadable is unknown, not changed'
+            $seed.AdjustmentsDropped | Should -BeFalse -Because 'unreadable is unknown, not changed'
             $seed.Brightness  | Should -Be -35  -Because 'the deltas must survive a transient read failure'
         }
     }
@@ -466,8 +450,9 @@ Describe 'a tune.json the seeder cannot use is not seeded over in silence' {
             # saturation +10, opacity 85, Menlo 14.
             $script:mineDir = Join-Path $script:styles 'mytheme'
             New-Item -ItemType Directory -Path $script:mineDir -Force | Out-Null
-            [System.IO.File]::WriteAllText((Join-Path $script:mineDir 'scheme.json'),
-                '{"name":"mytheme","background":"#050003"}', $script:enc)
+            $tuned = Get-AdjustedScheme -Scheme (Read-StyleJson -StyleDir $script:evaDir -FileName 'scheme.json') -Brightness -35 -Saturation 10
+            $tuned | Add-Member -NotePropertyName name -NotePropertyValue 'mytheme' -Force
+            [System.IO.File]::WriteAllText((Join-Path $script:mineDir 'scheme.json'), ($tuned | ConvertTo-Json), $script:enc)
             [System.IO.File]::WriteAllText((Join-Path $script:mineDir 'theme.json'),
                 '{"opacity":85,"font":{"face":"Menlo","size":14}}', $script:enc)
             $script:tunePath = Join-Path $script:mineDir 'tune.json'
@@ -579,7 +564,7 @@ Describe 'a tune.json the seeder cannot use is not seeded over in silence' {
                 'delete' { Remove-Item -LiteralPath $script:tunePath -Force }
                 'self'   { [System.IO.File]::WriteAllText($script:tunePath, ($script:goodTune -replace '"base":"eva"', '"base":"mytheme"'), $script:enc) }
                 'ghost'  { [System.IO.File]::WriteAllText($script:tunePath, ($script:goodTune -replace '"base":"eva"', '"base":"ghost"'), $script:enc) }
-                'drift'  { [System.IO.File]::WriteAllText($script:tunePath, ([regex]::Replace($script:goodTune, '"baseFingerprint":"[0-9a-f]+"', '"baseFingerprint":"deadbeef"')), $script:enc) }
+                'drift'  { [System.IO.File]::WriteAllText((Join-Path $script:evaDir 'scheme.json'), '{"name":"eva","background":"#806060"}', $script:enc) }
             }
             $seed = Resolve-TuneSeed -StyleName 'mytheme' -StyleDir $script:mineDir
             $seed.TuneUnusable | Should -BeFalse `
@@ -588,21 +573,21 @@ Describe 'a tune.json the seeder cannot use is not seeded over in silence' {
 
         It 'leaves the two existing notices alone' {
             # Three states, three answers -- a flag that fired alongside
-            # BaseMissing/BaseChanged would put two contradictory sentences on
+            # BaseMissing/AdjustmentsDropped would put two contradictory sentences on
             # the same screen, and the tuner draws only the first of them.
             [System.IO.File]::WriteAllText($script:tunePath, ($script:goodTune -replace '"base":"eva"', '"base":"ghost"'), $script:enc)
             $ghost = Resolve-TuneSeed -StyleName 'mytheme' -StyleDir $script:mineDir
             $ghost.BaseMissing     | Should -BeTrue
-            $ghost.BaseChanged     | Should -BeTrue
-            $ghost.ChangedBaseName | Should -Be 'ghost'
+            $ghost.AdjustmentsDropped | Should -BeTrue
+            $ghost.RecordedBase       | Should -Be 'ghost'
             $ghost.TuneUnusable    | Should -BeFalse
 
             [System.IO.File]::WriteAllText($script:tunePath, 'not json {{{', $script:enc)
             $broken = Resolve-TuneSeed -StyleName 'mytheme' -StyleDir $script:mineDir
             $broken.TuneUnusable    | Should -BeTrue
             $broken.BaseMissing     | Should -BeFalse
-            $broken.BaseChanged     | Should -BeFalse -Because 'there is no base name to quote here, so the BaseMissing branch would print an empty one'
-            $broken.ChangedBaseName | Should -BeNullOrEmpty
+            $broken.AdjustmentsDropped | Should -BeFalse -Because 'there is no base name to quote here, so the BaseMissing branch would print an empty one'
+            $broken.RecordedBase       | Should -BeNullOrEmpty
         }
 
         It 'the tuner puts the flag on screen and nowhere else' {

@@ -106,15 +106,14 @@ shows up in `tstyles list`, the picker, and tab-completion, and survives
 theme's name. It inherits the base theme's background, and a small
 `tune.json` records what you chose.
 
-After a **Save as**, `tstyles tune <new-name>` resumes where you left off:
-the brightness and saturation you set come back on the sliders. After an
-**Overwrite** they do not, and this is deliberate — the colors are already
-baked into the style itself, so re-applying the same adjustments on top
-would darken or saturate it twice over. Re-tuning an overwritten theme
-starts from neutral against its current colors; the opacity and font you
-saved still come back. For the same reason, if the theme you tuned *from*
-has itself changed since, the tuner says so and starts from its current
-colors rather than stacking one set of adjustments on another.
+The tuner opens on the colors your theme has now. While those are still the
+theme you tuned *from* plus the brightness and saturation you saved, the
+sliders come back where you left them, as after a **Save as**. Otherwise they
+start at 0: after you **Overwrite** a theme that wasn't tuned from another
+one, because its new colors are its own and the same adjustments on top would
+darken or saturate it twice over; and when the theme you tuned from has
+changed or is gone, which the tuner tells you. The opacity and font you saved
+come back either way.
 
 ### Installing a coding font
 

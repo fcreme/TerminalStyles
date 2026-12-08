@@ -51,7 +51,8 @@ Describe 'Resolve-TuneSeed' {
 
             $tunedDir = Join-Path $script:TStylesDataRoot 'styles\eva-night'
             New-Item -ItemType Directory -Path $tunedDir -Force | Out-Null
-            [System.IO.File]::WriteAllText((Join-Path $tunedDir 'scheme.json'), '{"name":"eva-night","background":"#101010"}', $script:enc)
+            $tuned = Get-AdjustedScheme -Scheme (Read-StyleJson -StyleDir $baseDir -FileName 'scheme.json') -Brightness -10 -Saturation 5
+            [System.IO.File]::WriteAllText((Join-Path $tunedDir 'scheme.json'), ($tuned | ConvertTo-Json), $script:enc)
             [System.IO.File]::WriteAllText((Join-Path $tunedDir 'theme.json'),  '{"colorScheme":"eva-night","opacity":70,"font":{"face":"JetBrains Mono","size":13}}', $script:enc)
             [System.IO.File]::WriteAllText((Join-Path $tunedDir 'tune.json'),   '{"schemaVersion":1,"base":"eva","brightness":-10,"saturation":5,"opacity":70,"fontFace":"JetBrains Mono","fontSize":13}', $script:enc)
 

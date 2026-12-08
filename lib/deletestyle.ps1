@@ -240,24 +240,20 @@ function Get-StyleOrigin {
 function Get-StyleTuneChild {
     <#
     .SYNOPSIS
-    Styles whose tune.json names $StyleDir as their base.
+    Styles the tuner would open from $StyleDir with a brightness or saturation
+    that is not 0.
 
     .DESCRIPTION
-    Their recorded brightness/saturation are DELTAS against this style. If it
-    goes and nothing else provides the name, those numbers are not written down
+    Resolve-TuneSeed is asked about every other style, so this lists what the
+    next `tstyles tune` would do rather than guessing at it. If $StyleDir goes
+    and nothing else provides the name, those numbers are not written down
     anywhere else -- so the user has to be told before confirming, by name and
     by value.
 
-    KeepsAdjustments is what the delete actually does to this child, decided
-    here rather than guessed by the printer. It is false whenever the name goes
-    -- the base stops resolving, so the deltas are dropped -- and when the name
-    REVERTS to a bundled style it is the fingerprint question:
-    Test-TuneBaseMoved against -RevealDir, the same comparison Resolve-TuneSeed
-    will make the next time the child is tuned.
-
-    HasFingerprint matters for the wording: a child with no baseFingerprint
-    gets no "the base changed" notice on its next tune, so its adjustments
-    change meaning with nothing on screen to explain it.
+    KeepsAdjustments is what the delete does to this child. It is false
+    whenever the name goes, and when the name REVERTS to a bundled style it is
+    whether the numbers still give the child's colours from -RevealDir
+    (Test-TuneAdjustmentsHold, the question the tuner asks).
     #>
     [CmdletBinding()]
     param(
@@ -271,23 +267,16 @@ function Get-StyleTuneChild {
     $out = @()
     foreach ($s in (Get-AvailableStyles)) {
         if (Test-SameStyleDirectory -A $s.FullName -B $StyleDir) { continue }
-        $tunePath = Join-Path $s.FullName 'tune.json'
-        if (-not (Test-Path -LiteralPath $tunePath)) { continue }
-        try {
-            $t = [System.IO.File]::ReadAllText($tunePath, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
-        } catch { continue }
-        if (-not $t.base) { continue }
-        $baseDir = Get-StyleDir -StyleName ([string]$t.base)
-        if (-not $baseDir) { continue }
-        if (-not (Test-SameStyleDirectory -A $baseDir -B $StyleDir)) { continue }
-        $recordedFp = $(if ($t.PSObject.Properties.Match('baseFingerprint').Count) { [string]$t.baseFingerprint } else { '' })
+        $seed = Resolve-TuneSeed -StyleName $s.Name -StyleDir $s.FullName
+        if (-not (Test-SameStyleDirectory -A $seed.BaseDir -B $StyleDir)) { continue }
+        if ($seed.Brightness -eq 0 -and $seed.Saturation -eq 0) { continue }
         $out += [pscustomobject]@{
             Name             = $s.Name
-            Brightness       = $(if ($t.PSObject.Properties.Match('brightness').Count) { [int]$t.brightness } else { 0 })
-            Saturation       = $(if ($t.PSObject.Properties.Match('saturation').Count) { [int]$t.saturation } else { 0 })
-            HasFingerprint   = [bool]$recordedFp
+            Brightness       = $seed.Brightness
+            Saturation       = $seed.Saturation
             KeepsAdjustments = $(if ($RevealDir) {
-                                     -not (Test-TuneBaseMoved -RecordedFingerprint $recordedFp -BaseDir $RevealDir)
+                                     Test-TuneAdjustmentsHold -StyleDir $s.FullName -BaseDir $RevealDir `
+                                         -Brightness $seed.Brightness -Saturation $seed.Saturation
                                  } else { $false })
         }
     }
@@ -669,17 +658,12 @@ function Show-StyleDeletePlan {
         }
     }
 
-    # On KeepsAdjustments, not on which branch of the delete this is. A child
-    # keeps its deltas only where the base its fingerprint was taken from is
-    # still what the name resolves to, so the reveal branch said "same
-    # brightness/saturation" in Gray while the tuner dropped them to 0, for
-    # every child saved since the fingerprint was introduced.
+    # On KeepsAdjustments, not on which branch of the delete this is: a child
+    # keeps its numbers only where they still give its colours from the base the
+    # name will resolve to.
     foreach ($c in $Plan.Children) {
         if ($c.KeepsAdjustments) {
-            Write-Host ("  - '{0}' was tuned from this style and re-seeds from the bundled one: same brightness/saturation, different colours" -f $c.Name) -ForegroundColor Gray
-            if (-not $c.HasFingerprint) {
-                Write-Host ("      it records no base fingerprint, so its next tune will not mention the change") -ForegroundColor DarkGray
-            }
+            Write-Host ("  - '{0}' was tuned from this style and keeps its brightness and saturation: the bundled one has the same colours" -f $c.Name) -ForegroundColor Gray
         } else {
             Write-Host ("  - '{0}' loses the brightness {1:+#;-#;0} and saturation {2:+#;-#;0} it was tuned by" -f $c.Name, $c.Brightness, $c.Saturation) -ForegroundColor Red
             if ($Plan.RevealDir) {
