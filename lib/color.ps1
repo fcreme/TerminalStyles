@@ -359,16 +359,15 @@ function Get-SchemeHintColor {
 function Get-HintEscape {
     <#
     .SYNOPSIS
-    The SGR escape for secondary text, readable on the scheme given -- or on the
-    style currently applied when none is.
+    The SGR escape for secondary text, readable on the style currently applied.
 
     .DESCRIPTION
     One place, because there were ten. Every hint, badge and parenthetical in
     this project was the literal `ESC[38;2;160;160;160m`, a grey picked once
     against a dark terminal and then printed onto whatever background the user
     actually has. On `gitbash`, the one light theme, that is 2.61 against the
-    4.5 WCAG body-text threshold -- in `tstyles list`, in the tuner, and in the
-    picker, all at once and for the same reason.
+    4.5 WCAG body-text threshold -- in `tstyles list` and in the
+    picker, both at once and for the same reason.
 
     Note what does NOT need this: `-ForegroundColor Yellow` and friends name a
     PALETTE SLOT, and the applied style repaints those slots, so they adapt on
@@ -376,26 +375,15 @@ function Get-HintEscape {
     that moves, which is why this was invisible until someone applied a light
     theme.
 
-    With no -Scheme it resolves the active style's, so a listing reads correctly
+    It resolves the active style's scheme, so a listing reads correctly
     against the terminal the reader is actually looking at. Every failure --
     no active style, an unreadable scheme.json, a colour that will not parse --
     lands on the old grey, which is exactly what everything got before.
     #>
     [CmdletBinding()]
-    param($Scheme)
+    param()
 
-    $s = $Scheme
-    if (-not $s) {
-        try {
-            $name = Get-CurrentStyleName
-            if ($name) {
-                $dir = Get-StyleDir -StyleName $name
-                if ($dir) {
-                    $s = Read-StyleJson -StyleDir $dir -FileName 'scheme.json'
-                }
-            }
-        } catch { $s = $null }
-    }
+    $s = Get-CurrentStyleScheme
 
     $fallback = "$([char]27)[38;2;160;160;160m"
     if (-not $s) { return $fallback }

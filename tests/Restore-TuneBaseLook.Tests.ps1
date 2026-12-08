@@ -71,9 +71,9 @@ Describe 'Restore-TuneBaseLook' {
 
         It 'restores settings.json and the palette once, however many exits ask' {
             $s = & $script:newSession
-            $first  = Restore-TuneBaseLook -State $script:tuneState -UseSettingsFile -Session $s -OpenedScheme $script:opened
+            $first  = Restore-TuneBaseLook -State $script:tuneState -UseSettingsFile -Session $s -StartingScheme $script:opened
             $t = [System.IO.File]::GetLastWriteTimeUtc($script:settingsPath)
-            $second = Restore-TuneBaseLook -State $script:tuneState -UseSettingsFile -Session $s -OpenedScheme $script:opened
+            $second = Restore-TuneBaseLook -State $script:tuneState -UseSettingsFile -Session $s -StartingScheme $script:opened
 
             [System.IO.File]::GetLastWriteTimeUtc($script:settingsPath) | Should -Be $t `
                 -Because 'a second write bumps the mtime of a file the user owns, and Windows Terminal reloads on it'
@@ -86,20 +86,20 @@ Describe 'Restore-TuneBaseLook' {
         It 'records that it ran on the state the caller passed in' {
             $s = & $script:newSession
             $script:tuneState.Reverted | Should -BeFalse
-            Restore-TuneBaseLook -State $script:tuneState -UseSettingsFile -Session $s -OpenedScheme $script:opened | Out-Null
+            Restore-TuneBaseLook -State $script:tuneState -UseSettingsFile -Session $s -StartingScheme $script:opened | Out-Null
             $script:tuneState.Reverted | Should -BeTrue
         }
 
         It 'writes no settings.json off Windows Terminal, and still reverts the palette' {
             Mock Write-SettingsAtomic { throw 'there is no settings.json to write off Windows Terminal' }
-            Restore-TuneBaseLook -State $script:tuneState -Session $null -OpenedScheme $script:opened | Should -Be 'reverted'
+            Restore-TuneBaseLook -State $script:tuneState -Session $null -StartingScheme $script:opened | Should -Be 'reverted'
             Should -Invoke Write-SettingsAtomic -Times 0 -Exactly
             Should -Invoke Write-HostOscPacket  -Times 1 -Exactly
         }
 
         It 'a fresh session reverts again -- the flag is per session, not global' {
-            Restore-TuneBaseLook -State $script:tuneState -UseSettingsFile -Session (& $script:newSession) -OpenedScheme $script:opened | Out-Null
-            Restore-TuneBaseLook -State @{ Reverted = $false } -UseSettingsFile -Session (& $script:newSession) -OpenedScheme $script:opened |
+            Restore-TuneBaseLook -State $script:tuneState -UseSettingsFile -Session (& $script:newSession) -StartingScheme $script:opened | Out-Null
+            Restore-TuneBaseLook -State @{ Reverted = $false } -UseSettingsFile -Session (& $script:newSession) -StartingScheme $script:opened |
                 Should -Be 'reverted'
             Should -Invoke Write-HostOscPacket -Times 2 -Exactly
             [System.IO.File]::ReadAllText($script:settingsPath) | Should -BeExactly $script:original
@@ -111,8 +111,8 @@ Describe 'Restore-TuneBaseLook' {
             $o | Add-Member -NotePropertyName copyOnSelect -NotePropertyValue $true
             [System.IO.File]::WriteAllText($script:settingsPath, ($o | ConvertTo-Json -Depth 10), [System.Text.UTF8Encoding]::new($false))
 
-            Restore-TuneBaseLook -State $script:tuneState -UseSettingsFile -Session $s -OpenedScheme $null | Should -Be 'reverted'
-            Restore-TuneBaseLook -State $script:tuneState -UseSettingsFile -Session $s -OpenedScheme $null | Should -Be 'already'
+            Restore-TuneBaseLook -State $script:tuneState -UseSettingsFile -Session $s -StartingScheme $null | Should -Be 'reverted'
+            Restore-TuneBaseLook -State $script:tuneState -UseSettingsFile -Session $s -StartingScheme $null | Should -Be 'already'
             $after = [System.IO.File]::ReadAllText($script:settingsPath) | ConvertFrom-Json
             $after.copyOnSelect | Should -BeTrue
             @($after.profiles.list)[0].colorScheme | Should -Be 'Campbell'
@@ -123,9 +123,33 @@ Describe 'Restore-TuneBaseLook' {
         It 'a settings.json that never took a preview is not touched, and not a failure' {
             $s = New-FilePreviewSession -Kind WindowsTerminal -Path $script:settingsPath -By tuner
             $t = [System.IO.File]::GetLastWriteTimeUtc($script:settingsPath)
-            Restore-TuneBaseLook -State $script:tuneState -UseSettingsFile -Session $s -OpenedScheme $script:opened | Should -Be 'reverted'
+            Restore-TuneBaseLook -State $script:tuneState -UseSettingsFile -Session $s -StartingScheme $script:opened | Should -Be 'reverted'
             $script:tuneState.SettingsRestoreError | Should -BeNullOrEmpty
             [System.IO.File]::GetLastWriteTimeUtc($script:settingsPath) | Should -Be $t
+        }
+
+        It 'puts back <Want> when the style in use is <InUse>' -ForEach @(
+            @{ InUse = 'rain';           Want = 'rain' }
+            @{ InUse = 'none';           Want = 'the terminal''s own colours' }
+            @{ InUse = 'gone';           Want = 'the terminal''s own colours' }
+            @{ InUse = 'broken';         Want = 'the terminal''s own colours' }
+        ) {
+            $styles = Join-Path $script:TStylesDataRoot 'styles'
+            foreach ($s in @{ rain = '{"name":"rain","background":"#102030"}'; broken = '{ not json' }.GetEnumerator()) {
+                [void][System.IO.Directory]::CreateDirectory((Join-Path $styles $s.Key))
+                [System.IO.File]::WriteAllText((Join-Path (Join-Path $styles $s.Key) 'scheme.json'), $s.Value)
+            }
+            $script:inUse = if ($InUse -eq 'none') { $null } else { $InUse }
+            Mock Get-CurrentStyleName { $script:inUse }
+            Mock Test-WezTermPerTab { $false }
+            $script:oscSent = [System.Collections.Generic.List[string]]::new()
+            Mock Write-HostOscPacket { $script:oscSent.Add($Packet); $true }
+
+            Restore-TuneBaseLook -State $script:tuneState -StartingScheme (Get-CurrentStyleScheme) | Should -Be 'reverted'
+
+            $expected = if ($Want -eq 'rain') { Get-SchemeOscPacket -Scheme ([pscustomobject]@{ background = '#102030' }) } else { Get-OscResetPacket }
+            $script:oscSent.Count | Should -Be 1
+            Assert-SameBytes -Actual $script:oscSent[0] -Expected $expected
         }
 
         It 'Restore-TuneBaseLook sends the reset in per-tab mode' {
@@ -140,7 +164,7 @@ Describe 'Restore-TuneBaseLook' {
             Mock Write-HostOscPacket { $script:oscSent.Add($Packet); $true }
 
             Restore-TuneBaseLook -State $script:tuneState -Session @{ Kind = 'WindowsTerminal' } `
-                -OpenedScheme $script:opened | Should -Be 'reverted'
+                -StartingScheme $script:opened | Should -Be 'reverted'
             $script:oscSent.Count | Should -Be 1
             # By bytes: on pwsh 7 -BeExactly ignores ESC and BEL.
             Assert-SameBytes -Actual $script:oscSent[0] -Expected (Get-OscResetPacket)
@@ -152,7 +176,7 @@ Describe 'Restore-TuneBaseLook' {
             Mock Write-SettingsAtomic { [System.IO.File]::WriteAllText($Path, $Json, [System.Text.UTF8Encoding]::new($false)) }
             Mock Write-SettingsAtomic { throw "Could not write ${Path}: denied" } -ParameterFilter { $Path -eq $script:settingsPath }
 
-            $r = Restore-TuneBaseLook -State $script:tuneState -UseSettingsFile -Session $s -OpenedScheme $script:opened
+            $r = Restore-TuneBaseLook -State $script:tuneState -UseSettingsFile -Session $s -StartingScheme $script:opened
             $r | Should -Be 'failed'
             Should -Invoke Write-HostOscPacket -Times 1 -Exactly -Because 'the palette goes back whatever the file did'
             $script:tuneState.Reverted | Should -BeTrue

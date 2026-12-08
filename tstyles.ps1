@@ -1003,6 +1003,21 @@ function Get-CurrentStyleName {
     return $null
 }
 
+function Get-CurrentStyleScheme {
+    # The parsed scheme.json of the style in use, or $null when there is none,
+    # it is gone, or its scheme.json cannot be read. Never throws: its callers
+    # are the ones that put the terminal back, and they must always get an answer.
+    try {
+        $name = Get-CurrentStyleName
+        if (-not $name) { return $null }
+        $dir = Get-StyleDir -StyleName $name
+        if (-not $dir) { return $null }
+        return (Read-StyleJson -StyleDir $dir -FileName 'scheme.json')
+    } catch {
+        return $null
+    }
+}
+
 function Test-StyleResolved {
     # A style is "resolved" if we know its background state -- either a
     # bundled background.<ext> exists under $StyleDir (module root), or a

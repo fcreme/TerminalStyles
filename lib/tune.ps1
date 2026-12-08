@@ -954,41 +954,6 @@ function Get-TuneSeedNotice {
     return $lines
 }
 
-function Resolve-TuneOpenedScheme {
-    <#
-    .SYNOPSIS
-    The scheme Esc has to put back: the style the tuner was OPENED on.
-
-    .DESCRIPTION
-    Carved out for the same reason Test-SameStyleDirectory was -- the decision
-    is one line of subtlety that cannot be reached through Invoke-TerminalStyleTune,
-    which needs a console and a pty. Its whole content is "are these two paths
-    the same directory, as the HOST FILESYSTEM sees it", and the answer differs
-    from PowerShell's `-eq` only on a volume the test suite mostly does not run
-    on. Mock Test-SameStyleDirectory and ask this instead.
-
-    $BaseDir is the style the deltas are measured from, which for a tuned style
-    is a DIFFERENT style: tuning `eva-night` makes eva the working base. Esc
-    restoring the base repainted the terminal as eva and said "Reverted.",
-    leaving the user on a style they had never chosen. Where the two really are
-    one directory the already-read $BaseScheme is returned unchanged, so a plain
-    style costs no second read.
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][AllowEmptyString()][string]$StyleDir,
-        [Parameter(Mandatory)][AllowEmptyString()][string]$BaseDir,
-        [Parameter(Mandatory)]$BaseScheme
-    )
-
-    if (Test-SameStyleDirectory -A $StyleDir -B $BaseDir) { return $BaseScheme }
-    try {
-        $opened = Read-StyleJson -StyleDir $StyleDir -FileName 'scheme.json'
-        if ($null -ne $opened) { return $opened }
-    } catch { }
-    return $BaseScheme
-}
-
 function Restore-TuneBaseLook {
     <#
     .SYNOPSIS
@@ -1020,16 +985,16 @@ function Restore-TuneBaseLook {
     What it did goes in $State.SettingsRestore for the exit to print, and a
     failure's reason in $State.SettingsRestoreError.
 
-    -OpenedScheme is the style the user OPENED, not the working base -- on a
-    tuned style those are different files. Which packet that implies is
-    Get-RevertOscPacket's question, asked identically by the picker.
+    -StartingScheme is the style in use when the tuner opened, or $null for
+    none. Which packet that implies is Get-RevertOscPacket's question, asked
+    identically by the picker.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][hashtable]$State,
         [switch]$UseSettingsFile,
         [AllowNull()][hashtable]$Session,
-        $OpenedScheme
+        $StartingScheme
     )
 
     if ($State.Reverted) { return 'already' }
@@ -1047,7 +1012,7 @@ function Restore-TuneBaseLook {
     # tab's tag, and colours set on the pane by OSC would outrank it. For the
     # packet only; there is no settings file to put back.
     Write-HostOscPacket -Packet (Get-RevertOscPacket -UseSettingsFile:([bool]$UseSettingsFile -or (Test-WezTermPerTab)) `
-        -HadStartingStyle:($null -ne $OpenedScheme) -StartingScheme $OpenedScheme) | Out-Null
+        -HadStartingStyle:($null -ne $StartingScheme) -StartingScheme $StartingScheme) | Out-Null
     $State.Reverted = $true
     return $status
 }
@@ -1187,19 +1152,9 @@ function Invoke-TerminalStyleTune {
     $baseScheme = Read-StyleJson -StyleDir $baseDir -FileName 'scheme.json'
     if ($null -eq $baseScheme) { throw "TerminalStyles: style '$(Split-Path -Leaf $baseDir)' has no scheme.json." }
 
-    # What Esc has to put back is the style the user OPENED the tuner on, which
-    # is not always the working base. Tuning `eva-night` (a tuned style whose
-    # tune.json records base `eva`) makes $baseDir eva's directory, because that
-    # is what the deltas are measured from -- so restoring $baseScheme repainted
-    # the terminal as EVA and said "Reverted.", leaving the user on a style they
-    # had not chosen and did not have before. For a plain style the two files
-    # are the same and this is the same object.
-    #
-    # Test-SameStyleDirectory, not -eq: PowerShell's operators are
-    # case-insensitive everywhere, so on a case-sensitive volume styles/eva and
-    # styles/Eva are two directories that -eq collapses into one -- and this was
-    # the one same-directory test in the file still asking with the operator.
-    $openedScheme = Resolve-TuneOpenedScheme -StyleDir $styleDir -BaseDir $baseDir -BaseScheme $baseScheme
+    # What Esc puts back: the style in use, read before anything is painted. A
+    # save that fails part way must not change it. $null when there is none.
+    $startingScheme = Get-CurrentStyleScheme
 
     $fontStops = Get-TuneFontStop -Face $fontFace
 
@@ -1284,12 +1239,6 @@ function Invoke-TerminalStyleTune {
     $applied = $false   # set true only after a saved style is applied; gates the revert
     $pendingApply = $false  # the explicit `& $writePreview` below seeds the preview; this gates only knob edits
 
-    # From the scheme the tuner is CURRENTLY showing, not a fixed grey: this
-    # UI repaints the terminal on every adjustment, so the background moves
-    # under its own hints. See Get-HintEscape.
-    $hint  = Get-HintEscape -Scheme $baseScheme
-    $reset = "$([char]27)[0m"
-
     # Recompute the adjusted scheme + cache its OSC packet.
     $adjusted   = Get-AdjustedScheme -Scheme $baseScheme -Brightness $brightness -Saturation $saturation
     $oscPacket  = Get-SchemeOscPacket -Scheme $adjusted
@@ -1340,8 +1289,8 @@ function Invoke-TerminalStyleTune {
     # user cannot read the slider they are dragging or find Esc.
     #
     # Truecolor SGR against the adjusted background instead, so the chrome is
-    # always legible whatever the preview is doing. The hint line above has
-    # always done this; this just covers the other four elements.
+    # always legible whatever the preview is doing. The key legend uses Dim, so
+    # it is fitted on every redraw like the rest.
     $chrome = {
         param($Scheme)
         $bgHex = ConvertTo-NormalHex -Hex $Scheme.background
@@ -1428,7 +1377,7 @@ function Invoke-TerminalStyleTune {
         Write-Host "  Tuning " -NoNewline
         Write-Host "$($ui.Title)'$StyleName'$($ui.Reset)" -NoNewline
         Write-Host "$($ui.Dim)                      base: $baseName$($ui.Reset)"
-        Write-Host "$hint  Up/Down select   Left/Right adjust   R reset color   Enter save   Esc cancel$reset"
+        Write-Host "$($ui.Dim)  Up/Down select   Left/Right adjust   R reset color   Enter save   Esc cancel$($ui.Reset)"
         foreach ($notice in (Get-TuneSeedNotice -Seed $seed)) {
             Write-Host ($ui.($notice.Tone) + $notice.Text + $ui.Reset)
         }
@@ -1482,9 +1431,8 @@ function Invoke-TerminalStyleTune {
     # were pinned by nothing but a source-text match against the enclosing
     # function: swapping the arms left the whole suite green.
     #
-    # $openedScheme, not $baseScheme: on a tuned style those are different files,
-    # and the base is not what the user was looking at. That half IS this
-    # caller's decision, so it stays here.
+    # $startingScheme, not $baseScheme: the base is not what the user was
+    # looking at. That half IS this caller's decision, so it stays here.
     #
     # The body lives in Restore-TuneBaseLook, and the run-at-most-once rule
     # lives with it. Both explicit callers -- Escape and the aborted save -- are
@@ -1515,7 +1463,7 @@ function Invoke-TerminalStyleTune {
     # put-back that failed is never reported as "Reverted.".
     $restoreBaseLook = {
         Restore-TuneBaseLook -State $tuneState -UseSettingsFile:$tuneUsesSettings `
-            -Session $settingsSession -OpenedScheme $openedScheme
+            -Session $settingsSession -StartingScheme $startingScheme
     }
     $showPendingUpdate = {
         if ($pendingUpdate) {

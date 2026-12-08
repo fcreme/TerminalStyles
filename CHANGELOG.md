@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Esc in `tstyles tune` puts back the style in use, or the terminal's own colours when there is none.** Off Windows Terminal, Esc repainted the style the tuner was opened on, whether or not it was the one in use: someone on `rain` who ran `tstyles tune eva` and pressed Esc got eva's colours, and someone on no style got them too, rather than the terminal's own.
+
+  `Get-CurrentStyleScheme` reads the scheme of the style in use (`$null` when there is none, it is gone, or its `scheme.json` cannot be read), and the tuner calls it once, before it paints anything, so a save that fails part way cannot change what goes back. `Restore-TuneBaseLook` takes it as `-StartingScheme` and `Get-RevertOscPacket` chooses between that style's colours and the reset, as it does for the picker. `tstyles show` and `Get-HintEscape` use the same function instead of their own lookups, and `Resolve-TuneOpenedScheme` is gone.
+
+- **The key legend in `tstyles tune` is drawn in the colour fitted to the background being previewed.** The line that lists the keys, ending "Esc cancel", took its colour from the starting background, worked out once, while the background moves with the brightness slider, so at some brightness it could not be read, on the line that names the way out.
+
+  The legend now uses `$ui.Dim`, the colour `$chrome` fits to the adjusted background on every redraw for the rest of the menu's supporting text. `Get-HintEscape` no longer takes a `-Scheme`; only the tuner passed one.
+
 - **`tstyles tune` leaves out an opacity and a font nobody set.** The opacity, font face and font size knobs started at 100, the first font on the machine and 12 when the style set none, and every save wrote all three into `theme.json` and `tune.json`, so tuning a style's brightness gave it a font and an opacity nobody chose; a `null` in `theme.json` became 0, a transparent window and a font of size 0.
 
   `Get-StyleThemeKnobs` reads the three from a `theme.json` and returns `$null` for each it does not set: absent, null, empty, or not a number where a number is wanted (a real opacity of 0 is set). A tuned style takes each knob from `tune.json`, then its own `theme.json`, then its base's, and the same rule reads `tune.json`, so a wrong value there no longer makes the file unusable. The knob shows `(not set)`, the first press on an unset opacity gives 100 and on an unset size 12, and the font knob has "not set" as one of its stops when the style has no font. A save writes `opacity`, `font.face` and `font.size` only when set, and with neither font knob set the base theme's `font` is left as it is, so Windows Terminal keeps the font and opacity the profile has. `tstyles help tune` and the wiki say so.

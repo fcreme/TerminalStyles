@@ -149,17 +149,28 @@ Describe 'the picker and the tuner both ask it' {
         @($emit).Count | Should -BeGreaterThan 0
     }
 
-    It 'the tuner restores the style the user OPENED, not the working base' {
-        # This half is the CALLER's decision and cannot be seen from the helper:
-        # tuning 'eva-night' resolves its base 'eva' as the working base, so
-        # restoring $baseScheme repainted the terminal as eva and called it
-        # "Reverted." -- leaving the user on a style they never chose.
-        #
-        # Asked of BOTH hops now that the emit lives in Restore-TuneBaseLook:
-        # the tuner hands it -OpenedScheme $openedScheme, and it forwards that
-        # to Get-RevertOscPacket. Checking only one of the two would leave the
-        # other free to substitute the base again.
+    It 'the tuner puts back the style in use, not the one it is tuning' {
+        # The caller's decision, invisible from the helper: the tuner reads the
+        # style in use once, before it paints, and hands that to
+        # Restore-TuneBaseLook, which forwards it to Get-RevertOscPacket.
+        # Both hops are asserted; one alone would leave the other free to
+        # substitute a style the user was never on.
         $tuner = script:Get-FunctionAst -Name 'Invoke-TerminalStyleTune'
+        $assigns = @($tuner.FindAll({
+            param($n)
+            $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $n.Left.Extent.Text -eq '$startingScheme'
+        }, $true))
+        @($assigns).Count | Should -Be 1
+        $assigns[0].Right.Extent.Text | Should -Match '^Get-CurrentStyleScheme$'
+        $firstWrite = @($tuner.FindAll({
+            param($n)
+            $n -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and
+            $n.Extent.Text -match '^\[Console\]::Out\.Write'
+        }, $true) | Sort-Object { $_.Extent.StartOffset })[0]
+        $firstWrite | Should -Not -BeNullOrEmpty -Because 'the ordering check needs the first paint to compare against'
+        $assigns[0].Extent.StartOffset | Should -BeLessThan $firstWrite.Extent.StartOffset
+
         $hand = @($tuner.FindAll({
             param($n)
             $n -is [System.Management.Automation.Language.CommandAst] -and
@@ -167,7 +178,7 @@ Describe 'the picker and the tuner both ask it' {
         }, $true))
         @($hand).Count | Should -BeGreaterThan 0 `
             -Because 'the tuner must route its revert through the one place that carries the flag'
-        $hand[0].Extent.Text | Should -Match '\$openedScheme'
+        $hand[0].Extent.Text | Should -Match '-StartingScheme \$startingScheme'
         $hand[0].Extent.Text | Should -Not -Match '\$baseScheme'
 
         $fn = script:Get-FunctionAst -Name 'Restore-TuneBaseLook'
@@ -176,7 +187,7 @@ Describe 'the picker and the tuner both ask it' {
             $n -is [System.Management.Automation.Language.CommandAst] -and
             $n.GetCommandName() -eq 'Get-RevertOscPacket'
         }, $true))[0]
-        $call.Extent.Text | Should -Match '\$OpenedScheme'
+        $call.Extent.Text | Should -Match '\$StartingScheme'
         $call.Extent.Text | Should -Not -Match '\$BaseScheme'
     }
 }

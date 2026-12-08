@@ -359,7 +359,7 @@ Describe 'cancelling the tuner puts the terminal back' {
                 Write-FilePreview -Session $s -Text '{ "x": 2 }' | Should -Be 'written'
                 Mock Write-HostOscPacket { $true }
 
-                Restore-TuneBaseLook -State @{ Reverted = $false } -UseSettingsFile -Session $s -OpenedScheme $null | Out-Null
+                Restore-TuneBaseLook -State @{ Reverted = $false } -UseSettingsFile -Session $s -StartingScheme $null | Out-Null
 
                 [System.IO.File]::ReadAllText($f) | Should -BeExactly '{ "x": 1 }' -Because 'the byte-exact original is what a cancel puts back'
             } finally { $script:TStylesDataRoot = $saved }

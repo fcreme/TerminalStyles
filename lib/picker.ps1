@@ -416,8 +416,7 @@ function Get-RevertOscPacket {
         # a real one the user was never looking at. The stock palette is the
         # correct end state there.
         [bool]$HadStartingStyle,
-        # The scheme to re-emit: the style the user OPENED, not the working base
-        # -- on a tuned style those are different files.
+        # The scheme to re-emit: the style in use when the preview opened.
         $StartingScheme
     )
 
@@ -1171,15 +1170,7 @@ function Invoke-TerminalStyleShow {
     # when nothing is applied, which Get-RevertOscPacket reads as "hand colour
     # control back to the terminal" rather than "re-emit a style they were
     # never looking at".
-    $startScheme = $null
-    if ($current) {
-        $curDir = Get-StyleDir -StyleName $current
-        if ($curDir) {
-            try {
-                $startScheme = Read-StyleJson -StyleDir $curDir -FileName 'scheme.json'
-            } catch { }
-        }
-    }
+    $startScheme = Get-CurrentStyleScheme
 
     if (-not $ReadKey) {
         $ReadKey = { [void][Console]::ReadKey($true) }
