@@ -28,8 +28,11 @@ How to publish a new version of TerminalStyles.
    (`0.1.0` → `0.2.0`), major for breaking changes (`0.x` → `1.0`).
 
 2. **Update `PrivateData.PSData.ReleaseNotes`** in `TerminalStyles.psd1`
-   with a 1-3 line summary of what's in this release. PSGallery shows
-   this on the version's page.
+   with a 1-3 line summary of what's in this release, opening with
+   `v<new-version>: `. PSGallery shows these notes on the version's page,
+   `tstyles update` shows them to everyone who updates, and neither can be
+   changed after the upload. `scripts/publish.ps1` refuses notes that open
+   with another version, or with none.
 
 3. **Update `CHANGELOG.md`**: retitle `## [Unreleased]` to
    `## [<new-version>] - <YYYY-MM-DD>`, start a fresh empty
@@ -37,16 +40,27 @@ How to publish a new version of TerminalStyles.
    bottom (point `[Unreleased]` at `v<new-version>...HEAD`, add a
    compare link for the new version).
 
-4. **Commit the version bump** and push:
+4. **Commit the version bump on a branch and open a pull request:**
 
    ```powershell
+   git switch -c release/<new-version>
    git add TerminalStyles.psd1 CHANGELOG.md
    git commit -m "Bump version to <new-version> + update changelog"
-   git push origin main
+   git push -u origin release/<new-version>
+   gh pr create --fill
    ```
 
-5. **Dry-run the publish script** first (stages files + runs
-   `Test-ModuleManifest`, no upload):
+   Merge it once its **Tests** checks pass on all four legs, and publish from
+   a clean checkout of the merge commit. Those tests are what catch a version,
+   a CHANGELOG and release notes that disagree, and the Gallery cannot take a
+   version back.
+
+5. **Dry-run the publish script** first. It refuses when a file it ships or
+   reads differs from the commit, when the release notes are not written for
+   this version, or when `CHANGELOG.md` still has entries under `[Unreleased]`.
+   Then it stages the files, validates the manifest, imports the staged
+   module in a clean process and checks line endings. It uploads nothing and
+   needs no key:
 
    ```powershell
    pwsh -File .\scripts\publish.ps1 -WhatIf
@@ -56,17 +70,28 @@ How to publish a new version of TerminalStyles.
    should show exactly the allowlist contents.
 
 6. **Run the real publish.** The script prompts for your API key
-   (input hidden, never written to disk):
+   (input hidden, never written to disk), and ends by printing the commit
+   it published from:
 
    ```powershell
    pwsh -File .\scripts\publish.ps1
    ```
 
-7. **Tag the release** for traceability:
+7. **Tag that commit once the Gallery serves the version.** Pushing the tag
+   starts the Live Gallery check, which installs this version from the
+   Gallery, so a tag pushed before the Gallery lists it fails that check.
+   Wait until this returns the new version, usually within a minute:
 
    ```powershell
-   git tag v<new-version>
-   git push --tags
+   Find-PSResource -Name TerminalStyles -Version <new-version> -Repository PSGallery
+   ```
+
+   Then tag the commit the publish printed, and push only that tag
+   (`git push --tags` pushes every tag you have locally):
+
+   ```powershell
+   git tag v<new-version> <commit>
+   git push origin v<new-version>
    ```
 
 8. **Publish the GitHub Release, with the module zip.** Scoop and Homebrew
@@ -96,10 +121,7 @@ How to publish a new version of TerminalStyles.
    A release with no zip is skipped with a warning, not an error, so a green
    run that says "has no ... asset yet" means this step was missed.
 
-9. **Verify** within ~1 minute at
-   https://www.powershellgallery.com/packages/TerminalStyles/
-
-   The tag push also starts the **Live Gallery check**
+9. **Watch the Live Gallery check** that the tag push in step 7 started
    (`.github/workflows/live-gallery.yml`). On Windows PowerShell 5.1 and on
    pwsh 7 it installs the previous release from the Gallery, checks that its
    update notice offers this one, runs `tstyles update`, then
@@ -144,7 +166,16 @@ When you skip a version:
    code instead. `release-drift.yml` fails on any unpublished tag that is not
    recorded there, so a new gap stays visible instead of healing quietly.
 
-`tests/Unshipped-Versions.Tests.ps1` checks that file describes real tags.
+`tests/Unshipped-Versions.Tests.ps1` checks that every version in that file has a dated section in `CHANGELOG.md`. It cannot ask for tags: CI checks out without them.
+
+## If a version is published but never tagged
+
+`release-drift.yml` also fails, on every tag push and every Monday, on any
+version the Gallery lists with no `v<version>` tag. Without the tag, that
+version's Live Gallery check never ran, and it has no GitHub release, which
+is what Scoop and Homebrew install from. Tag the commit it was published from
+(`scripts/publish.ps1` printed it), push only that tag, and publish its
+GitHub release as in step 8.
 
 ## Troubleshooting
 
@@ -152,8 +183,6 @@ When you skip a version:
 |---|---|---|
 | `Publish-PSResource` rejects with "A package with this version already exists" | You re-ran the publish for an unchanged `ModuleVersion`. PSGallery versions are immutable. | Bump the version and retry. |
 | `Test-ModuleManifest` fails before publish | Manifest references a file the allowlist doesn't stage. | Add the file to `$allowlist` in `scripts/publish.ps1`, OR remove the manifest reference. |
-| `Install-PSResource` works but `Import-Module` fails with "Apply-StyleDirect is not approved" | `-DisableNameChecking` is missing from the consumer's import. | Tell them to use `Import-Module TerminalStyles -DisableNameChecking`. Long-term fix: rename the function (future spec). |
-| Module installs but `current-style.ps1` is missing after version upgrade | Known limitation — state files live in `$PSScriptRoot` which is per-version. | Will be fixed in Sub-project C. For now, end-users still install via `iwr \| iex` per the README. |
 | `Publish-PSResource` not recognized | PSResourceGet (the package containing it) not preinstalled. Stock pwsh 7.4+ has it. | `Install-Module -Name Microsoft.PowerShell.PSResourceGet -Scope CurrentUser` and retry. |
 
 ## What gets published
