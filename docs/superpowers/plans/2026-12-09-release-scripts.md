@@ -496,8 +496,8 @@ Replace the opening sentence of step 5, "Dry-run the publish script first (stage
 
 ```markdown
 5. **Dry-run the publish script** first. It refuses when a file it ships or
-   reads differs from the commit, when the release notes are for another
-   version, or when `CHANGELOG.md` still has entries under `[Unreleased]`.
+   reads differs from the commit, when the release notes are not written for
+   this version, or when `CHANGELOG.md` still has entries under `[Unreleased]`.
    Then it stages the files, validates the manifest, imports the staged
    module in a clean process and checks line endings. It uploads nothing and
    needs no key:
