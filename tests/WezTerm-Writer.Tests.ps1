@@ -194,6 +194,17 @@ Describe 'Get-WezTermStyleLua' {
                 $lua | Should -Not -Match "semi-bold" -Because 'that is not a WezTerm weight name'
             }
 
+            It 'writes the face and the size each on its own: <Font>' -ForEach @(
+                @{ Font = '{"size":14}';     Want = 'config.font_size = 14' }
+                @{ Font = '{"face":"Hack"}'; Want = "config.font = wezterm.font('Hack', { weight = 'Regular' })" }
+                @{ Font = '{"size":"big"}';  Want = '' }
+            ) {
+                $script:theme.font = $Font | ConvertFrom-Json
+                $lua = Get-WezTermStyleLua -StyleName 'eva' -Scheme $script:scheme -Theme $script:theme
+                $got = @($lua -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ -match '^config\.font' })
+                ($got -join '; ') | Should -BeExactly $Want
+            }
+
             It 'expands the padding shorthand to all four sides' {
                 $lua = Get-WezTermStyleLua -StyleName 'eva' -Scheme $script:scheme -Theme $script:theme
                 $lua | Should -Match 'window_padding = \{ left = 12, right = 12, top = 12, bottom = 12 \}'

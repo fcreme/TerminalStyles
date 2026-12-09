@@ -183,6 +183,16 @@ Describe 'Get-StyleDeletePlan decides before anything is touched' {
             $plan.Children[0].Saturation | Should -Be 5
         }
 
+        It 'is not stopped by a tuned style it cannot read' {
+            $child = script:New-Style $script:root 'child' -Tuned
+            [System.IO.File]::WriteAllText((Join-Path $child 'tune.json'),
+                '{"base":"mine","brightness":"nope"}')
+
+            $plan = Get-StyleDeletePlan -Name 'mine'
+            $plan.Ok | Should -BeTrue
+            @($plan.Children).Count | Should -Be 0
+        }
+
         It 'names a dot-prefixed child too -- the tuner will create one' {
             # The children come off Get-AvailableStyles, which hid a
             # dot-prefixed directory on Unix (Get-ChildItem without -Force).
@@ -1592,14 +1602,12 @@ Describe 'the prompt describes what will actually happen to a tuned child' {
             $script:TStylesModuleRoot = $script:modRoot
             $script:TStylesCurrent    = Join-Path $script:caseRoot 'current-style.ps1'
 
-            # The bundled style and the user's shadow of it must hash
-            # differently, or the fingerprint compare has nothing to notice.
+            # Darkened by 35, the greys here are all black, and black holds
+            # against black: the shadow's background is not grey.
             $script:bundledEva = script:New-Style $script:modRoot  'eva'
             $script:shadowEva  = script:New-Style $script:dataRoot 'eva' -Tuned
-            [System.IO.File]::WriteAllText((Join-Path $script:bundledEva 'scheme.json'), '{"name":"eva","background":"#111111"}')
-            [System.IO.File]::WriteAllText((Join-Path $script:shadowEva  'scheme.json'), '{"name":"eva","background":"#222222"}')
+            [System.IO.File]::WriteAllText((Join-Path $script:shadowEva 'scheme.json'), '{"name":"eva","background":"#a08080"}')
             $script:childDir = script:New-Style $script:dataRoot 'eva-night'
-            [System.IO.File]::WriteAllText((Join-Path $script:childDir 'scheme.json'), '{"name":"eva-night","background":"#333333"}')
         }
         AfterEach {
             $script:TStylesDataRoot   = $script:savedData
@@ -1607,56 +1615,42 @@ Describe 'the prompt describes what will actually happen to a tuned child' {
             $script:TStylesCurrent    = $script:savedCurrent
         }
 
-        function script:New-ChildTune([bool]$Fingerprinted) {
-            $fields = @('"base":"eva"', '"brightness":-35', '"saturation":10')
-            if ($Fingerprinted) {
-                $fp = Get-StyleSchemeFingerprint -StyleDir $script:shadowEva
-                $fp | Should -Not -BeNullOrEmpty
-                $fields += ('"baseFingerprint":"' + $fp + '"')
-            }
-            [System.IO.File]::WriteAllText((Join-Path $script:childDir 'tune.json'),
-                ('{' + ($fields -join ',') + '}'))
-        }
-
-        It 'the promise matches what the next tune really does -- <Shape>' -ForEach @(
-            @{ Shape = 'a tune.json carrying a base fingerprint'; Fingerprinted = $true;  Keeps = $false }
-            @{ Shape = 'a legacy tune.json with no fingerprint';  Fingerprinted = $false; Keeps = $true  }
+        It 'the promise matches what the next tune really does: <Case>' -ForEach @(
+            @{ Case = 'the bundled one has other colours';     Bundled = '#608060'; Own = '';        Says = 'loses';   At = -35, 10 }
+            @{ Case = 'the bundled one has the same colours';  Bundled = '#a08080'; Own = '';        Says = 'keeps';   At = -35, 10 }
+            @{ Case = 'its colours are its own';               Bundled = '#608060'; Own = '#333333'; Says = 'nothing'; At = -35, 10 }
+            @{ Case = 'its sliders are at 0';                  Bundled = '#608060'; Own = '';        Says = 'nothing'; At = 0, 0 }
         ) {
-            script:New-ChildTune $Fingerprinted
+            [System.IO.File]::WriteAllText((Join-Path $script:bundledEva 'scheme.json'),
+                ('{ "background":"' + $Bundled + '", "name":"eva" }'))
+            $scheme = Get-AdjustedScheme -Scheme (Read-StyleJson -StyleDir $script:shadowEva -FileName 'scheme.json') -Brightness $At[0] -Saturation $At[1]
+            if ($Own) { $scheme.background = $Own }
+            [System.IO.File]::WriteAllText((Join-Path $script:childDir 'scheme.json'), ($scheme | ConvertTo-Json))
+            [System.IO.File]::WriteAllText((Join-Path $script:childDir 'tune.json'),
+                ('{"base":"eva","brightness":' + $At[0] + ',"saturation":' + $At[1] + '}'))
 
             $plan = Get-StyleDeletePlan -Name 'eva'
-            $plan.Origin            | Should -Be 'shadow'
-            $plan.RevealDir         | Should -Not -BeNullOrEmpty
-            @($plan.Children).Count | Should -Be 1
-            $plan.Children[0].Name  | Should -Be 'eva-night'
-
-            $out = Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String
-
+            $plan.RevealDir | Should -Not -BeNullOrEmpty
+            $out = Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String -Width 500
             # The delete itself, then the question the prompt was answering.
             Move-StyleDirectoryToTrash -Plan $plan
-            $seed = Resolve-TuneSeed -StyleName 'eva-night' -StyleDir (Get-StyleDir -StyleName 'eva-night')
+            $seed = Resolve-TuneSeed -StyleName 'eva-night' -StyleDir $script:childDir
+            $sliders = "$($seed.Brightness)/$($seed.Saturation)"
 
-            if ($Keeps) {
-                $seed.Brightness | Should -Be -35
-                $seed.Saturation | Should -Be 10
-                $out | Should -Match 'same brightness/saturation'
-                $out | Should -Match 'records no base fingerprint'
-            } else {
-                $seed.Brightness | Should -Be 0 -Because 'the base it was measured against is not the one the name now resolves to'
-                $seed.Saturation | Should -Be 0
-                $out | Should -Match "'eva-night' loses the brightness -35 and saturation \+10"
-                $out | Should -Not -Match 'records no base fingerprint'
+            switch ($Says) {
+                'loses' {
+                    $out | Should -Match "'eva-night' loses the brightness -35 and saturation \+10"
+                    $sliders | Should -Be '0/0'
+                }
+                'keeps' {
+                    $out | Should -Match "'eva-night' was tuned from this style and keeps its brightness and saturation"
+                    $sliders | Should -Be '-35/10'
+                }
+                'nothing' {
+                    $out | Should -Not -Match 'eva-night'
+                    $sliders | Should -Be '0/0'
+                }
             }
-
-            # Stated once, so a rewording cannot quietly break the pairing: the
-            # screen may only promise the adjustments survive when they do.
-            if ($out -match 'same brightness/saturation') {
-                $seed.Brightness | Should -Be -35
-                $seed.Saturation | Should -Be 10
-            }
-
-            # And the plan, not the printer, is where that was decided.
-            $plan.Children[0].KeepsAdjustments | Should -Be $Keeps
         }
     }
 }

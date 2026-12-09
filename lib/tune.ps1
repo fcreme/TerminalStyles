@@ -19,9 +19,9 @@ function New-TunedThemeObject {
     param(
         [Parameter(Mandatory)][string]$BaseStyleDir,
         [Parameter(Mandatory)][string]$ColorScheme,
-        [int]$Opacity,
+        [Nullable[int]]$Opacity,
         [string]$FontFace,
-        [int]$FontSize
+        [Nullable[int]]$FontSize
     )
     $theme = $null
     try { $theme = Read-StyleJson -StyleDir $BaseStyleDir -FileName 'theme.json' } catch { $theme = $null }
@@ -40,7 +40,14 @@ function New-TunedThemeObject {
     }
 
     $theme | Add-Member -NotePropertyName colorScheme -NotePropertyValue $ColorScheme -Force
-    $theme | Add-Member -NotePropertyName opacity     -NotePropertyValue $Opacity     -Force
+
+    # A knob is unset only when the base has no value for it that can be used, so
+    # it is taken out. With neither font knob set, the base's font stays as it is.
+    if ($null -ne $Opacity) {
+        $theme | Add-Member -NotePropertyName opacity -NotePropertyValue ([int]$Opacity) -Force
+    } else {
+        $theme.PSObject.Properties.Remove('opacity')
+    }
 
     # The same guard the outer object gets above, one level down. `font` is a
     # user-writable key in a user-writable file (README documents theme.json as
@@ -50,11 +57,15 @@ function New-TunedThemeObject {
     # does not serialise: the saved style kept the bogus value and carried
     # neither of the tuner's two font knobs, while the tuner reported the save
     # succeeded and had shown the chosen font on screen the whole time.
-    $font = if ($theme.PSObject.Properties.Match('font').Count) { $theme.font } else { $null }
-    if ($font -isnot [System.Management.Automation.PSCustomObject]) { $font = [pscustomobject]@{} }
-    $font | Add-Member -NotePropertyName face -NotePropertyValue $FontFace -Force
-    $font | Add-Member -NotePropertyName size -NotePropertyValue $FontSize -Force
-    $theme | Add-Member -NotePropertyName font -NotePropertyValue $font -Force
+    if ($FontFace -or $null -ne $FontSize) {
+        $font = if ($theme.PSObject.Properties.Match('font').Count) { $theme.font } else { $null }
+        if ($font -isnot [System.Management.Automation.PSCustomObject]) { $font = [pscustomobject]@{} }
+        if ($FontFace) { $font | Add-Member -NotePropertyName face -NotePropertyValue $FontFace -Force }
+        else           { $font.PSObject.Properties.Remove('face') }
+        if ($null -ne $FontSize) { $font | Add-Member -NotePropertyName size -NotePropertyValue ([int]$FontSize) -Force }
+        else                     { $font.PSObject.Properties.Remove('size') }
+        $theme | Add-Member -NotePropertyName font -NotePropertyValue $font -Force
+    }
     return $theme
 }
 
@@ -226,18 +237,10 @@ function Get-StyleSchemeFingerprint {
     A stable fingerprint of a style's scheme.json, or $null if it cannot be read.
 
     .DESCRIPTION
-    A tuned style records DELTAS against a base, not colours, so it only means
-    anything while the base still holds the colours the deltas were measured
-    from. Overwrite-saving the base breaks that: the base's scheme.json is
-    re-baked with ITS tune applied, and every tuned style pointing at it then
-    re-derives from the new file. Tune `eva` -35 and save it as `eva-night`,
-    Overwrite-save `eva` itself at -20, then re-open `eva-night`: it seeds -35
-    against a base already darkened by -20 and previews at -55, silently, on a
-    style that had looked settled. Saving from there bakes the drift in, and it
-    compounds on every round.
-
-    Recording the fingerprint at save time lets Resolve-TuneSeed notice the base
-    has moved and decline to re-apply deltas that no longer mean what they meant.
+    tune.json records one at save time. It is the base's when the colours were
+    measured from the base, and the style's own when they were not: that is the
+    mark Resolve-TuneSeed reads, to open the style at brightness 0 and saturation
+    0 on the colours it has.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$StyleDir)
@@ -251,45 +254,6 @@ function Get-StyleSchemeFingerprint {
             return ([BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant()
         } finally { $sha.Dispose() }
     } catch { return $null }
-}
-
-function Test-TuneBaseMoved {
-    <#
-    .SYNOPSIS
-    Has the base a tuned style recorded been re-baked since that save?
-
-    .DESCRIPTION
-    One place answers it, because two places already disagreed. Resolve-TuneSeed
-    asks before deciding whether the recorded deltas still mean anything, and
-    the delete prompt asks before telling the user what will happen to a tuned
-    child when the style it was tuned from is moved aside. The prompt's own
-    answer was "a child with no fingerprint is the one that loses its
-    adjustments", which is the case that keeps them, so it promised in Gray --
-    the colour reserved for what is KEPT -- that the knobs survived, on every
-    child saved since the fingerprint was introduced.
-
-    "Unknown" is NOT "changed", in both of its shapes, because reading it as
-    changed discards the user's deltas and the next save then records the style
-    as its own base, severing the lineage for good:
-      * a tune.json written before the fingerprint existed records none;
-      * a base whose scheme.json cannot be READ -- a lock, a permission denial,
-        an antivirus hold -- fingerprints as $null.
-    Both answer $false.
-
-    Only meaningful when the base is a DIFFERENT directory; a self-referential
-    or missing base is the CALLER's question and is decided before this is
-    asked.
-    #>
-    [CmdletBinding()]
-    param(
-        [AllowEmptyString()][AllowNull()][string]$RecordedFingerprint,
-        [Parameter(Mandatory)][string]$BaseDir
-    )
-
-    if (-not $RecordedFingerprint) { return $false }
-    $currentFp = Get-StyleSchemeFingerprint -StyleDir $BaseDir
-    if (-not $currentFp) { return $false }
-    return ($RecordedFingerprint -ne $currentFp)
 }
 
 function Get-TuneSavePlan {
@@ -402,12 +366,10 @@ function Save-TunedStyle {
         [Parameter(Mandatory)][string]$SaveName,
         [Parameter(Mandatory)][string]$BaseStyleDir,
         [Parameter(Mandatory)][string]$BaseName,
-        # What tune.json records as this style's ancestor, and whose scheme the
-        # fingerprint is taken from. Defaults to the base the deltas were
-        # measured against; they differ only when a drifted base means the
-        # colours come from the style itself while the lineage must survive.
+        # What tune.json records as this style's ancestor. Defaults to the base
+        # the colours were measured from; it differs when they come from the
+        # style itself and the link must survive.
         [string]$LineageBase,
-        [string]$LineageBaseDir,
         # The directory of the style the TUNER WAS OPENED ON, when the caller
         # has one. It answers a question $BaseStyleDir cannot: whether this save
         # is writing over SOMEONE ELSE'S style. A tuned style's base is a
@@ -419,8 +381,8 @@ function Save-TunedStyle {
         # Omitted means "assume the destination is the style being tuned", which
         # is the non-destructive answer.
         [string]$OpenedStyleDir,
-        [int]$Brightness, [int]$Saturation, [int]$Opacity,
-        [string]$FontFace, [int]$FontSize,
+        [int]$Brightness, [int]$Saturation, [Nullable[int]]$Opacity,
+        [string]$FontFace, [Nullable[int]]$FontSize,
         # The plan the user was asked about (Get-TuneSavePlan), so the save does
         # what the question said. Computed here when absent or for another
         # folder, base or opened style.
@@ -507,23 +469,22 @@ function Save-TunedStyle {
     }
 
     if (-not $LineageBase)    { $LineageBase    = $BaseName }
-    if (-not $LineageBaseDir) { $LineageBaseDir = $BaseStyleDir }
+
+    # The base's fingerprint when the colours were measured from it; otherwise
+    # the fingerprint of the scheme.json just written, which marks the style as
+    # holding its own colours (Resolve-TuneSeed).
+    $fingerprintDir = if ([string]::Equals($LineageBase, $BaseName, [System.StringComparison]::Ordinal)) { $BaseStyleDir } else { $destDir }
 
     $tune = [pscustomobject]@{
         schemaVersion = 1
         base          = $LineageBase
-        # What the deltas below were measured against. Checked on re-tune so a
-        # base that has since been re-baked cannot silently double-apply them.
-        # Of the LINEAGE base as it stands now. Recording the style's own
-        # fingerprint here would make the very next re-tune report drift again,
-        # permanently.
-        baseFingerprint = (Get-StyleSchemeFingerprint -StyleDir $LineageBaseDir)
+        baseFingerprint = (Get-StyleSchemeFingerprint -StyleDir $fingerprintDir)
         brightness    = $Brightness
         saturation    = $Saturation
-        opacity       = $Opacity
-        fontFace      = $FontFace
-        fontSize      = $FontSize
     }
+    if ($null -ne $Opacity)  { $tune | Add-Member -NotePropertyName opacity  -NotePropertyValue ([int]$Opacity) }
+    if ($FontFace)           { $tune | Add-Member -NotePropertyName fontFace -NotePropertyValue $FontFace }
+    if ($null -ne $FontSize) { $tune | Add-Member -NotePropertyName fontSize -NotePropertyValue ([int]$FontSize) }
     [System.IO.File]::WriteAllText(
         (Join-Path $destDir 'tune.json'),
         ($tune | ConvertTo-Json -Depth 8),
@@ -702,18 +663,153 @@ function Get-TunedBaseBackground {
     return Get-StyleBundledBackground -StyleDir $baseDir -NoInherit -NoFetch:$NoFetch
 }
 
+function Test-TuneAdjustmentsHold {
+    # Does the base's scheme, adjusted, paint what the style's own scheme paints?
+    # Compared as the packet each would send, so a base rewritten with the same
+    # colours still counts.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$StyleDir,
+        [Parameter(Mandatory)][string]$BaseDir,
+        [int]$Brightness,
+        [int]$Saturation
+    )
+
+    try {
+        $style = Read-StyleJson -StyleDir $StyleDir -FileName 'scheme.json'
+        $base  = Read-StyleJson -StyleDir $BaseDir  -FileName 'scheme.json'
+        if ($null -eq $style -or $null -eq $base) { return $false }
+        $own  = Get-SchemeOscPacket -Scheme $style
+        $made = Get-SchemeOscPacket -Scheme (Get-AdjustedScheme -Scheme $base -Brightness $Brightness -Saturation $Saturation)
+    } catch [System.IO.IOException], [System.UnauthorizedAccessException] {
+        # A lock or a permission says nothing about the colours, and dropping
+        # the adjustments over one would lose them.
+        return $true
+    } catch {
+        # Not JSON: the tuner could not open on that base.
+        return $false
+    }
+    return [string]::Equals($made, $own, [System.StringComparison]::Ordinal)
+}
+
+function ConvertTo-TuneNumber {
+    # A number a style or tune.json sets, or $null. [int] makes 0 of $null, $false
+    # and a blank string, and 0 is a real opacity, so they are ruled out first.
+    param($Value)
+    if ($Value -is [bool] -or [string]::IsNullOrWhiteSpace("$Value")) { return $null }
+    try { return [int]$Value } catch { return $null }
+}
+
+function ConvertTo-TuneText {
+    # A font face a style or tune.json sets, or $null.
+    param($Value)
+    if ($Value -is [string] -and $Value -ne '') { return $Value }
+    return $null
+}
+
+function Get-StyleThemeKnobs {
+    # The opacity, font face and font size a style's theme.json sets, each $null
+    # when it does not. Never throws.
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$StyleDir)
+
+    $out = [pscustomobject]@{ Opacity = $null; FontFace = $null; FontSize = $null }
+    try {
+        if (-not (Test-Path -LiteralPath (Join-Path $StyleDir 'theme.json'))) { return $out }
+        $t = Read-StyleJson -StyleDir $StyleDir -FileName 'theme.json'
+        if ($t -isnot [System.Management.Automation.PSCustomObject]) { return $out }
+        if ($t.PSObject.Properties.Match('opacity').Count) { $out.Opacity = ConvertTo-TuneNumber $t.opacity }
+        if ($t.PSObject.Properties.Match('font').Count -and
+            $t.font -is [System.Management.Automation.PSCustomObject]) {
+            if ($t.font.PSObject.Properties.Match('face').Count) { $out.FontFace = ConvertTo-TuneText $t.font.face }
+            if ($t.font.PSObject.Properties.Match('size').Count) { $out.FontSize = ConvertTo-TuneNumber $t.font.size }
+        }
+    } catch { }
+    return $out
+}
+
+function Step-TuneNumber {
+    # One press on a number knob. An unset value becomes -Start whichever way it
+    # is pressed; a set one moves by -Step and stays between -Min and -Max.
+    [CmdletBinding()]
+    param(
+        [AllowNull()][Nullable[int]]$Value,
+        [Parameter(Mandatory)][int]$Step,
+        [Parameter(Mandatory)][int]$Min,
+        [Parameter(Mandatory)][int]$Max,
+        [int]$Start
+    )
+    if ($null -eq $Value) { return [int]$Start }
+    return [int][Math]::Max($Min, [Math]::Min($Max, [int]$Value + $Step))
+}
+
+function Get-TuneFontStop {
+    # The faces the font knob visits, in order. '' is "not set", and comes first
+    # when the style sets no font. Always an array.
+    [CmdletBinding()]
+    param([string]$Face)
+
+    # Not wrapped in @(): Get-MonospaceFontList returns its list as one object,
+    # and @() nests it instead of flattening it.
+    $list = Get-MonospaceFontList -Current $Face
+    $stops = [System.Collections.Generic.List[string]]::new()
+    if (-not $Face) { $stops.Add('') }
+    foreach ($f in $list) { $stops.Add([string]$f) }
+    return ,$stops.ToArray()
+}
+
+function Step-TuneFontFace {
+    # One press on the font knob: the stop after (or before) the current one,
+    # wrapping round.
+    [CmdletBinding()]
+    param(
+        [AllowEmptyString()][string]$Face,
+        [Parameter(Mandatory)][AllowEmptyString()][string[]]$Stops,
+        [Parameter(Mandatory)][int]$Step
+    )
+    if ($Stops.Count -eq 0) { return $Face }
+    $at = [Math]::Max(0, [array]::IndexOf($Stops, $Face))
+    $to = (($at + $Step) % $Stops.Count + $Stops.Count) % $Stops.Count
+    return [string]$Stops[$to]
+}
+
+function Get-TuneKnobRow {
+    # The five rows of the tuner's menu, top to bottom. A knob nobody set shows
+    # (not set).
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][int]$Brightness,
+        [Parameter(Mandatory)][int]$Saturation,
+        [AllowNull()][Nullable[int]]$Opacity,
+        [AllowEmptyString()][string]$FontFace,
+        [AllowNull()][Nullable[int]]$FontSize
+    )
+    $bar = {
+        param([int]$Value, [int]$Min, [int]$Max)
+        $width = 10
+        $pos = [int][Math]::Round(($Value - $Min) / [double]($Max - $Min) * ($width - 1))
+        $pos = [Math]::Max(0, [Math]::Min($width - 1, $pos))
+        $cells = (1..$width | ForEach-Object { if (($_ - 1) -eq $pos) { 'o' } else { '-' } }) -join ''
+        return "[$cells]"
+    }
+    $row = {
+        param([string]$Label, [string]$Display, [string]$Value)
+        [pscustomobject]@{ Label = $Label; Display = $Display; Value = $Value }
+    }
+    $unset = '(not set)'
+    & $row 'Brightness' (& $bar $Brightness -100 100) ('{0:+#;-#;0}' -f $Brightness)
+    & $row 'Saturation' (& $bar $Saturation -100 100) ('{0:+#;-#;0}' -f $Saturation)
+    if ($null -eq $Opacity) { & $row 'Opacity' $unset '' }
+    else                    { & $row 'Opacity' (& $bar ([int]$Opacity) 0 100) "$Opacity%" }
+    & $row 'Font face' $(if ($FontFace) { "< $FontFace >" } else { "< $unset >" }) ''
+    if ($null -eq $FontSize) { & $row 'Font size' $unset '' }
+    else                     { & $row 'Font size' (& $bar ([int]$FontSize) 6 36) "$FontSize" }
+}
+
 function Resolve-TuneSeed {
-    # Computes the working base style + the initial knob values for `tstyles tune`.
-    # Extracted from Invoke-TerminalStyleTune so the seeding rules are unit-testable.
-    #
-    # Rules:
-    #   * A tuned style (tune.json with a base that still resolves) seeds the base
-    #     dir + the recorded deltas, so re-deriving never double-applies onto the
-    #     already-baked scheme.
-    #   * Otherwise (a plain style, OR a tuned style whose recorded base was
-    #     deleted/renamed) the working base is the style itself, and opacity/font
-    #     seed from that style's OWN theme.json -- so re-tuning preserves the saved
-    #     values instead of snapping back to the hardcoded defaults.
+    # The working base and the starting knobs for `tstyles tune`. The tuner opens
+    # on the colours the style has now, and takes the saved brightness and
+    # saturation back only when the base plus them gives exactly those colours.
     param(
         [Parameter(Mandatory)][string]$StyleName,
         [Parameter(Mandatory)][string]$StyleDir
@@ -721,235 +817,60 @@ function Resolve-TuneSeed {
 
     $seed = [pscustomobject]@{
         BaseName = $StyleName; BaseDir = $StyleDir
-        Brightness = 0; Saturation = 0; Opacity = 100; FontFace = $null; FontSize = 12
-        # Set when a recorded base was found but has changed since the save, so
-        # the caller can say why the knobs came up neutral instead of leaving
-        # the user to wonder where their adjustments went.
-        # Where the style DESCENDS from, as distinct from where its colours are
-        # being measured from. The two diverge on drift: the colours then come
-        # from the style itself, but the lineage must still point at the base or
-        # background inheritance is severed. Defaults to the same thing.
-        LineageBase = $null; LineageBaseDir = $null
-        # The recorded base could not be resolved at all, as opposed to having
-        # merely changed. The notice wording differs and so does the advice.
+        Brightness = 0; Saturation = 0; Opacity = $null; FontFace = $null; FontSize = $null
+        # The base the style descends from when its colours are measured from
+        # itself: a save keeps the link, and the background comes through it.
+        LineageBase = $null
+        # The recorded base does not resolve.
         BaseMissing = $false
-        BaseChanged = $false
-        # BaseChanged is true, but the base has NOT changed: the recorded
-        # fingerprint is this style's own, which only a save taken while the
-        # base was missing can produce (the fallback records the style itself as
-        # the lineage base dir, so Save-TunedStyle hashes the file it has just
-        # baked). Keeping that value is deliberate -- it is the only recorded
-        # value that forces "colours from self, lineage kept", and both of the
-        # obvious repairs, $null and the base's real hash, make Test-TuneBaseMoved
-        # answer false and re-apply deltas measured against the style's OWN
-        # colours on top of the base's. Measured: previewing #040404 against a
-        # style whose scheme.json says #000000, and a save from there discards
-        # the earlier adjustment.
-        #
-        # So what was wrong was the SENTENCE, not the seeding: the next open
-        # said "'eva' has changed since this style was tuned" about a base that
-        # is byte-identical to the one it was saved against. This flag is how
-        # the notice tells the two apart. It self-heals: the drift branch below
-        # records both lineage fields, so one save from here writes the base's
-        # real fingerprint and the state is gone.
-        BaseColoursBaked = $false
-        # The name of the base that moved, for the notice. Distinct from
-        # BaseName, which stays the style itself when the deltas are dropped.
-        ChangedBaseName = $null
-        # There IS a tune.json and nothing usable came out of it: the read
-        # threw, the JSON did not parse, it names no base, or a recorded delta
-        # is not a number. A third state rather than a shade of the two above --
-        # BaseMissing means the base is named and gone, BaseChanged means it is
-        # there and re-baked, and both still have a name to put on screen and a
-        # lineage to carry forward. Here we do not know what the base was, so
-        # there is neither.
-        #
-        # Without it the fallback below seeded neutral knobs with every notice
-        # flag at its default, which is exactly the silence the deleted-base and
-        # drifted-base fixes closed: the tuner opened on brightness 0 /
-        # saturation 0 as though the style had never been tuned, and the next
-        # save rewrote tune.json with the style as its own base, severing the
-        # inherited background for good. Same loss, third door.
+        # A recorded brightness or saturation that is not 0 was left behind, and
+        # the base they were measured from.
+        AdjustmentsDropped = $false
+        RecordedBase = $null
+        # tune.json is there and gives no base, or a brightness or saturation that is not a number.
         TuneUnusable = $false
     }
     $seededFromTune = $false
-
-    # Reads the opacity/font a style declares for itself, guarding each property
-    # so an absent one stays absent rather than becoming [int]$null == 0.
-    $readThemeKnobs = {
-        param([string]$Dir)
-        $out = [pscustomobject]@{ Opacity = $seed.Opacity; FontFace = $seed.FontFace; FontSize = $seed.FontSize }
-        $themePath = Join-Path $Dir 'theme.json'
-        if (Test-Path -LiteralPath $themePath) {
-            try {
-                $t = Read-StyleJson -StyleDir $Dir -FileName 'theme.json'
-                if ($t -is [System.Management.Automation.PSCustomObject]) {
-                    if ($t.PSObject.Properties.Match('opacity').Count) { $out.Opacity = [int]$t.opacity }
-                    if ($t.PSObject.Properties.Match('font').Count -and
-                        $t.font -is [System.Management.Automation.PSCustomObject]) {
-                        if ($t.font.PSObject.Properties.Match('face').Count) { $out.FontFace = [string]$t.font.face }
-                        if ($t.font.PSObject.Properties.Match('size').Count) { $out.FontSize = [int]$t.font.size }
-                    }
-                }
-            } catch { }
-        }
-        return $out
-    }
 
     $tuneFile = Join-Path $StyleDir 'tune.json'
     if (Test-Path -LiteralPath $tuneFile) {
         try {
             $tune = [System.IO.File]::ReadAllText($tuneFile, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
-            if ($tune.base) {
+            $has = {
+                param([string]$Prop)
+                ($tune.PSObject.Properties.Match($Prop).Count -gt 0) -and ($null -ne $tune.$Prop)
+            }
+            if (-not $tune.base) {
+                $seed.TuneUnusable = $true
+            } else {
+                $b = if (& $has 'brightness') { [int]$tune.brightness } else { 0 }
+                $s = if (& $has 'saturation') { [int]$tune.saturation } else { 0 }
                 $resolvedBaseDir = Get-StyleDir -StyleName $tune.base
-                # Guard against a self-referential base (an Overwrite save writes
-                # the baked scheme back onto the base name and records base = that
-                # name). Re-seeding the deltas here would re-apply them on top of
-                # the already-baked scheme -- color drift on every re-tune. Fall
-                # through to own-theme.json seeding (neutral brightness/saturation)
-                # instead. Mirrors the self-reference guard in Get-TunedBaseBackground.
-                # The deltas are only meaningful against the scheme they were
-                # measured from. If the base has been re-baked since (an
-                # Overwrite save on the base does exactly that), re-applying
-                # them stacks one tune on top of another -- -35 seeded against
-                # a base already carrying -20 previews at -55, and saving bakes
-                # that in. Fall through to own-theme seeding instead, the same
-                # way the self-reference guard above does.
-                #
-                # Test-TuneBaseMoved is where that comparison lives, because the
-                # delete prompt has to answer the same question about a tuned
-                # child before the style it descends from is moved aside.
+                $baseIsSelf = $resolvedBaseDir -and (Test-SameStyleDirectory -A $resolvedBaseDir -B $StyleDir)
+                # A save made on the style's own colours records their fingerprint.
                 $recordedFp = [string]$tune.baseFingerprint
-                $baseMoved  = $false
-                # Only meaningful when the base is a DIFFERENT directory. An
-                # Overwrite save records the fingerprint of the bundled copy it
-                # baked from, and then resolves user-first to its own baked
-                # result -- so comparing there always differs, and the warning
-                # fired on the first re-tune of every overwrite-saved style,
-                # claiming a style had changed under itself. The self-reference
-                # guard below already handles that case, silently and correctly.
-                # Test-SameStyleDirectory, not -ne: PowerShell's operators are
-                # case-insensitive everywhere, so on a case-sensitive volume
-                # styles/eva and styles/Eva are two directories that -ne
-                # collapses into one -- and the guard then fires when it should
-                # not, dropping the deltas of a style legitimately based on a
-                # name differing only in case. The helper two functions above
-                # exists for exactly this decision and was being used by
-                # Save-TunedStyle alone.
-                # "The base is GONE" and "the base is this style" are two
-                # different facts, and folding them together lost the user's
-                # work in silence. A base can disappear the ordinary way -- the
-                # README invites hand-authored styles in this directory, so a
-                # folder can simply be removed -- and when it did, the deltas
-                # were dropped with NO notice at all: BaseChanged stayed false,
-                # ChangedBaseName stayed empty, and the tuner opened on neutral
-                # knobs as though the style had never been tuned. Measured:
-                # brightness -35 / saturation 10 became 0 / 0, reported nothing,
-                # and the next save wrote base = self, severing the background
-                # inheritance for good. That is the same loss the drift fix
-                # above prevents, reached through a different door.
-                $baseMissing = (-not $resolvedBaseDir)
-                $baseIsSelf  = $baseMissing -or
-                               (Test-SameStyleDirectory -A $resolvedBaseDir -B $StyleDir)
-                if ($baseMissing -and $tune.base) {
-                    # Say so, and KEEP the name. The base may well come back --
-                    # a bundled style revealed again after a shadowing copy is
-                    # removed, a reinstall, an update -- and recording the style
-                    # as its own base would make that unrecoverable.
-                    $seed.BaseChanged     = $true
-                    $seed.BaseMissing     = $true
-                    $seed.ChangedBaseName = [string]$tune.base
-                    $seed.LineageBase     = [string]$tune.base
-                    # Set, not left for the caller's `else { $seed.BaseDir }`
-                    # fallback to guess. The drift branch below sets both lineage
-                    # fields and this one set only the name, which is the
-                    # asymmetry the whole BaseColoursBaked state comes out of:
-                    # the guessed value is the style itself, so the save records
-                    # the style's own fingerprint as the base's. The value is
-                    # unchanged -- this says it on purpose.
-                    $seed.LineageBaseDir  = $StyleDir
-                }
-                if (-not $baseIsSelf) {
-                    $baseMoved = Test-TuneBaseMoved -RecordedFingerprint $recordedFp -BaseDir $resolvedBaseDir
-                }
-                if ($baseMoved) {
-                    $seed.BaseChanged = $true
-                    # ...but "moved" is not the only way to get here. A save
-                    # taken while the base was MISSING records this style's own
-                    # fingerprint as the base's, so the comparison above differs
-                    # for ever after -- and the notice then told the user their
-                    # base had changed when the base was byte-identical to the
-                    # one they restored on the tool's own advice. Only that save
-                    # can produce this equality (an Overwrite save records the
-                    # base's hash and is caught by the self-reference guard
-                    # instead), so it names the state exactly.
-                    if ($recordedFp -and
-                        $recordedFp -eq (Get-StyleSchemeFingerprint -StyleDir $StyleDir)) {
-                        $seed.BaseColoursBaked = $true
-                    }
-                    # The name of the base that MOVED. $seed.BaseName stays the
-                    # style itself here (the fallback seeds from its own
-                    # theme.json), so without this the on-screen notice named
-                    # the style the user was tuning and read as self-contradictory.
-                    $seed.ChangedBaseName = [string]$tune.base
-                    # Keep the LINEAGE even though the deltas are dropped.
-                    # Without this the save below recorded the style as its own
-                    # base, and Get-TunedBaseBackground's one-hop
-                    # self-reference guard then returned $null for ever. That
-                    # matters because a bundled style ships no background file
-                    # beside it -- the GIF lives in the data-root cache under
-                    # the BASE's name -- so inheritance was the tuned style's
-                    # only route to its background. Losing it made the next
-                    # apply take Merge-StyleIntoSettings' bgAction='remove' and
-                    # strip every background field off the profile, with
-                    # nothing on screen mentioning it, and no way back: `base`
-                    # was self, so every future re-tune rewrote the same
-                    # self-reference.
-                    $seed.LineageBase    = [string]$tune.base
-                    $seed.LineageBaseDir = $resolvedBaseDir
-                }
+                $marked = [bool]($recordedFp -and
+                    [string]::Equals($recordedFp, (Get-StyleSchemeFingerprint -StyleDir $StyleDir), [System.StringComparison]::Ordinal))
 
-                if (-not $baseIsSelf -and -not $baseMoved) {
-                    # Converted into locals FIRST, and committed to $seed only
-                    # once every one of them succeeded. These assignments used
-                    # to write straight into $seed in this order, so a tune.json
-                    # whose brightness was not a number -- hand-edited, shared,
-                    # truncated by a full disk -- threw on the [int] with
-                    # BaseName and BaseDir already swapped to the base and
-                    # $seededFromTune still $false. The catch swallowed it and
-                    # the fallback then seeded from the BASE's theme.json with
-                    # neutral knobs: the tuner opened on the base style, and
-                    # saving re-baked the user's tuned style as a copy of it.
-                    # All or nothing is the only safe shape here.
-                    # Guarded PER PROPERTY, the way the fallback block below
-                    # reads a theme.json. `{"base":"eva"}` is a shape this
-                    # project itself writes and treats as valid -- the live
-                    # preview writes exactly that, and
-                    # Get-StyleBundledBackground-Inherit.Tests.ps1 asserts
-                    # inheritance works from it -- and `[int]$null` is 0. So a
-                    # tune.json carrying only `base` seeded Opacity 0 and
-                    # FontSize 0, throwing away the style's own theme.json;
-                    # the tuner opened showing "Opacity 0%" and "Font size 0",
-                    # and a straight Enter save wrote opacity 0 (fully
-                    # transparent) and font size 0 onto the Windows Terminal
-                    # profile. Recovery was asymmetric too: Left clamps font
-                    # size at 6, Right walked a seeded 0 up through 1..6.
-                    # An absent field means "not recorded", so fall back to
-                    # what the style itself declares.
-                    $own = & $readThemeKnobs $StyleDir
-                    # Present-AND-not-null. A key written as `"opacity": null`
-                    # is recorded absence, not a recorded 0, and [int]$null is
-                    # 0 either way -- which is a fully transparent window.
-                    $has = {
-                        param([string]$Prop)
-                        ($tune.PSObject.Properties.Match($Prop).Count -gt 0) -and
-                        ($null -ne $tune.$Prop)
+                if ($resolvedBaseDir -and -not $baseIsSelf -and -not $marked -and
+                    (Test-TuneAdjustmentsHold -StyleDir $StyleDir -BaseDir $resolvedBaseDir -Brightness $b -Saturation $s)) {
+                    $own  = Get-StyleThemeKnobs -StyleDir $StyleDir
+                    $from = Get-StyleThemeKnobs -StyleDir $resolvedBaseDir
+                    $tuned = [pscustomobject]@{
+                        Opacity  = ConvertTo-TuneNumber $(if ($tune.PSObject.Properties.Match('opacity').Count)  { $tune.opacity }  else { $null })
+                        FontFace = ConvertTo-TuneText   $(if ($tune.PSObject.Properties.Match('fontFace').Count) { $tune.fontFace } else { $null })
+                        FontSize = ConvertTo-TuneNumber $(if ($tune.PSObject.Properties.Match('fontSize').Count) { $tune.fontSize } else { $null })
                     }
-                    $b  = if (& $has 'brightness') { [int]$tune.brightness }  else { $seed.Brightness }
-                    $s  = if (& $has 'saturation') { [int]$tune.saturation }  else { $seed.Saturation }
-                    $o  = if (& $has 'opacity')    { [int]$tune.opacity }     else { $own.Opacity }
-                    $ff = if (& $has 'fontFace')   { [string]$tune.fontFace } else { $own.FontFace }
-                    $fs = if (& $has 'fontSize')   { [int]$tune.fontSize }    else { $own.FontSize }
+                    $pick = {
+                        param([string]$Prop)
+                        foreach ($source in $tuned, $own, $from) {
+                            if ($null -ne $source.$Prop) { return $source.$Prop }
+                        }
+                        return $null
+                    }
+                    $o  = & $pick 'Opacity'
+                    $ff = & $pick 'FontFace'
+                    $fs = & $pick 'FontSize'
 
                     $seed.BaseName   = $tune.base
                     $seed.BaseDir    = $resolvedBaseDir
@@ -959,46 +880,43 @@ function Resolve-TuneSeed {
                     $seed.FontFace   = $ff
                     $seed.FontSize   = $fs
                     $seededFromTune  = $true
+                } elseif (-not $baseIsSelf) {
+                    # The colours are the style's own; the link to the base stays,
+                    # or the next save would lose the background inherited through it.
+                    $seed.LineageBase = [string]$tune.base
+                    if (-not $marked) {
+                        $seed.BaseMissing = (-not $resolvedBaseDir)
+                        if ($b -ne 0 -or $s -ne 0) {
+                            $seed.AdjustmentsDropped = $true
+                            $seed.RecordedBase = [string]$tune.base
+                        }
+                    }
                 }
-            } else {
-                # Parsed, and there is no base in it to work from. A zero-length
-                # or whitespace-only file (ConvertFrom-Json hands back $null), a
-                # bare scalar or array, `{}`, or a `base` written as "" or null.
-                # None of those raises, so catching alone would have left this
-                # half of the door open -- and every one of them still drops
-                # whatever brightness/saturation the file did record.
-                $seed.TuneUnusable = $true
             }
         } catch {
-            # The read threw (a lock, a permission denial, an antivirus hold, a
-            # directory where the file should be), the JSON did not parse, or one
-            # of the [int] casts above rejected a delta. Which of those it was
-            # does not change what the tuner can do about it -- there are no
-            # usable deltas and no trustworthy base name either way -- but it
-            # must not be swallowed, which is what this catch did for the whole
-            # life of the seed object.
             $seed.TuneUnusable = $true
         }
     }
 
-    # When NOT seeded from a resolvable tune, take opacity/font from the working
-    # base's own theme.json (the base for a plain style; the style itself for a
-    # tuned style whose base vanished).
+    # Opacity and font of the style the colours come from, when no tune.json gave them.
     if (-not $seededFromTune) {
-        $baseThemePath = Join-Path $seed.BaseDir 'theme.json'
-        if (Test-Path -LiteralPath $baseThemePath) {
-            try {
-                $baseTheme = Read-StyleJson -StyleDir $seed.BaseDir -FileName 'theme.json'
-                if ($baseTheme.PSObject.Properties.Match('opacity').Count) { $seed.Opacity = [int]$baseTheme.opacity }
-                if ($baseTheme.PSObject.Properties.Match('font').Count) {
-                    if ($baseTheme.font.PSObject.Properties.Match('face').Count) { $seed.FontFace = [string]$baseTheme.font.face }
-                    if ($baseTheme.font.PSObject.Properties.Match('size').Count) { $seed.FontSize = [int]$baseTheme.font.size }
-                }
-            } catch { }
-        }
+        $own = Get-StyleThemeKnobs -StyleDir $seed.BaseDir
+        $seed.Opacity  = $own.Opacity
+        $seed.FontFace = $own.FontFace
+        $seed.FontSize = $own.FontSize
     }
 
     return $seed
+}
+
+function Get-TunePreviewBase {
+    # The style the Windows Terminal preview names as its base, which is where
+    # its background comes from: the working base when it has an image of its
+    # own, else the style the colours descend from.
+    param([Parameter(Mandatory)]$Seed)
+    if (Get-BackgroundFileIn -Directory $Seed.BaseDir) { return [string]$Seed.BaseName }
+    if ($Seed.LineageBase) { return [string]$Seed.LineageBase }
+    return [string]$Seed.BaseName
 }
 
 function Get-TuneSeedNotice {
@@ -1025,75 +943,21 @@ function Get-TuneSeedNotice {
         [pscustomobject]@{ Tone = $Tone; Text = $Text }
     }
 
-    if ($Seed.BaseChanged) {
-        # Silence here read as "the tuner forgot my settings". It did not: the
-        # base was re-baked under this style, so the saved deltas no longer
-        # describe a distance from it and re-applying them would double the tune.
-        #
-        # Three states, not two. GONE says the values are not recorded anywhere
-        # else any more. BAKED says the base is fine and the colours in front of
-        # you are the style's own. MOVED is the original case.
+    if ($Seed.AdjustmentsDropped) {
         if ($Seed.BaseMissing) {
-            $lines += & $line 'Warn' "  '$($Seed.ChangedBaseName)' is gone, so the adjustments measured against it are not shown."
+            $lines += & $line 'Warn' "  '$($Seed.RecordedBase)' is gone, so the adjustments measured against it are not shown."
             $lines += & $line 'Dim'  "  Restore that style to get them back; saving now records this style's own colours."
-        } elseif ($Seed.BaseColoursBaked) {
-            # The sentence this replaces said "'<base>' has changed since this
-            # style was tuned", about a base the user had just restored
-            # byte-identically because the line above told them to. What
-            # actually happened is that the save taken while it was gone baked
-            # this style's own colours in and recorded them as the base's.
-            $lines += & $line 'Warn' "  '$($Seed.ChangedBaseName)' was unavailable when this style was last saved, so its colours are baked in."
-            $lines += & $line 'Dim'  "  Adjustments start from those colours; '$($Seed.ChangedBaseName)' itself is unchanged, and saving re-links to it."
         } else {
-            $lines += & $line 'Warn' "  '$($Seed.ChangedBaseName)' has changed since this style was tuned -- starting from its current colours."
+            $lines += & $line 'Warn' "  This style's colours no longer match '$($Seed.RecordedBase)' plus its saved adjustments."
+            $lines += & $line 'Dim'  "  Brightness and saturation start at 0, from the colours it has now."
         }
     } elseif ($Seed.TuneUnusable) {
-        # The same silence, through a third door: tune.json is there and
-        # unusable, so the knobs came up neutral with nothing on screen to say
-        # why. No name is quoted, on purpose -- ChangedBaseName is empty in this
-        # state, and reusing the branch above would have printed "'' is gone".
-        # The second line is the harder claim and the reason this needs saying
-        # before a key is pressed: with no lineage recovered, Save-TunedStyle
-        # records the style as its own base.
+        # The second line is the harder claim: with no lineage recovered,
+        # Save-TunedStyle records the style as its own base.
         $lines += & $line 'Warn' "  This style's tune.json could not be used, so any adjustments it recorded are not shown."
         $lines += & $line 'Dim'  "  Repair or restore that file to get them back; saving now records this style as its own base."
     }
     return $lines
-}
-
-function Resolve-TuneOpenedScheme {
-    <#
-    .SYNOPSIS
-    The scheme Esc has to put back: the style the tuner was OPENED on.
-
-    .DESCRIPTION
-    Carved out for the same reason Test-SameStyleDirectory was -- the decision
-    is one line of subtlety that cannot be reached through Invoke-TerminalStyleTune,
-    which needs a console and a pty. Its whole content is "are these two paths
-    the same directory, as the HOST FILESYSTEM sees it", and the answer differs
-    from PowerShell's `-eq` only on a volume the test suite mostly does not run
-    on. Mock Test-SameStyleDirectory and ask this instead.
-
-    $BaseDir is the style the deltas are measured from, which for a tuned style
-    is a DIFFERENT style: tuning `eva-night` makes eva the working base. Esc
-    restoring the base repainted the terminal as eva and said "Reverted.",
-    leaving the user on a style they had never chosen. Where the two really are
-    one directory the already-read $BaseScheme is returned unchanged, so a plain
-    style costs no second read.
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][AllowEmptyString()][string]$StyleDir,
-        [Parameter(Mandatory)][AllowEmptyString()][string]$BaseDir,
-        [Parameter(Mandatory)]$BaseScheme
-    )
-
-    if (Test-SameStyleDirectory -A $StyleDir -B $BaseDir) { return $BaseScheme }
-    try {
-        $opened = Read-StyleJson -StyleDir $StyleDir -FileName 'scheme.json'
-        if ($null -ne $opened) { return $opened }
-    } catch { }
-    return $BaseScheme
 }
 
 function Restore-TuneBaseLook {
@@ -1127,16 +991,16 @@ function Restore-TuneBaseLook {
     What it did goes in $State.SettingsRestore for the exit to print, and a
     failure's reason in $State.SettingsRestoreError.
 
-    -OpenedScheme is the style the user OPENED, not the working base -- on a
-    tuned style those are different files. Which packet that implies is
-    Get-RevertOscPacket's question, asked identically by the picker.
+    -StartingScheme is the style in use when the tuner opened, or $null for
+    none. Which packet that implies is Get-RevertOscPacket's question, asked
+    identically by the picker.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][hashtable]$State,
         [switch]$UseSettingsFile,
         [AllowNull()][hashtable]$Session,
-        $OpenedScheme
+        $StartingScheme
     )
 
     if ($State.Reverted) { return 'already' }
@@ -1154,7 +1018,7 @@ function Restore-TuneBaseLook {
     # tab's tag, and colours set on the pane by OSC would outrank it. For the
     # packet only; there is no settings file to put back.
     Write-HostOscPacket -Packet (Get-RevertOscPacket -UseSettingsFile:([bool]$UseSettingsFile -or (Test-WezTermPerTab)) `
-        -HadStartingStyle:($null -ne $OpenedScheme) -StartingScheme $OpenedScheme) | Out-Null
+        -HadStartingStyle:($null -ne $StartingScheme) -StartingScheme $StartingScheme) | Out-Null
     $State.Reverted = $true
     return $status
 }
@@ -1275,53 +1139,30 @@ function Invoke-TerminalStyleTune {
     $pendingUpdate = Test-UpdateAvailable
 
     # --- Establish working base scheme + seed knob values ---
-    # If this style is itself a tuned style (has tune.json), the working base
-    # is its recorded base's PRISTINE scheme, and knobs seed from the deltas
-    # (so re-deriving never double-applies onto the baked file). Otherwise the
-    # working base is this style's own scheme with neutral knobs.
+    # The working base is the recorded base's scheme, with the saved knobs, only
+    # while base plus those knobs still gives this style's colours. Otherwise it
+    # is this style's own scheme with the knobs at 0.
     $seed = Resolve-TuneSeed -StyleName $StyleName -StyleDir $styleDir
     $baseName   = $seed.BaseName
     $baseDir    = $seed.BaseDir
-    # Normally identical to the above; different only after a drifted base,
-    # where the colours come from the style and the lineage from the base.
-    $lineageBase    = if ($seed.LineageBase)    { $seed.LineageBase }    else { $seed.BaseName }
-    $lineageBaseDir = if ($seed.LineageBaseDir) { $seed.LineageBaseDir } else { $seed.BaseDir }
+    $lineageBase = if ($seed.LineageBase) { $seed.LineageBase } else { $seed.BaseName }
     $brightness = $seed.Brightness
     $saturation = $seed.Saturation
     $opacity    = $seed.Opacity
     $fontFace   = $seed.FontFace
     $fontSize   = $seed.FontSize
-    # What the seed has to SAY -- about a base that moved, vanished, or was
-    # unavailable at the last save, and about a tune.json that could not be read
-    # -- is Get-TuneSeedNotice's, and $drawMenu below prints whatever it returns.
+    # What the seed has to SAY -- about adjustments left behind and a tune.json
+    # that could not be used -- is Get-TuneSeedNotice's, and $drawMenu below
+    # prints whatever it returns.
 
     $baseScheme = Read-StyleJson -StyleDir $baseDir -FileName 'scheme.json'
     if ($null -eq $baseScheme) { throw "TerminalStyles: style '$(Split-Path -Leaf $baseDir)' has no scheme.json." }
 
-    # What Esc has to put back is the style the user OPENED the tuner on, which
-    # is not always the working base. Tuning `eva-night` (a tuned style whose
-    # tune.json records base `eva`) makes $baseDir eva's directory, because that
-    # is what the deltas are measured from -- so restoring $baseScheme repainted
-    # the terminal as EVA and said "Reverted.", leaving the user on a style they
-    # had not chosen and did not have before. For a plain style the two files
-    # are the same and this is the same object.
-    #
-    # Test-SameStyleDirectory, not -eq: PowerShell's operators are
-    # case-insensitive everywhere, so on a case-sensitive volume styles/eva and
-    # styles/Eva are two directories that -eq collapses into one -- and this was
-    # the one same-directory test in the file still asking with the operator.
-    $openedScheme = Resolve-TuneOpenedScheme -StyleDir $styleDir -BaseDir $baseDir -BaseScheme $baseScheme
+    # What Esc puts back: the style in use, read before anything is painted. A
+    # save that fails part way must not change it. $null when there is none.
+    $startingScheme = Get-CurrentStyleScheme
 
-    # NOT wrapped in @(). Get-MonospaceFontList ends with `return ,@(...)`, which
-    # emits the list as ONE object so a single-font machine cannot unroll to a
-    # [string]. @() around that does not re-enumerate it -- it nests it, giving a
-    # Count of 1 whose only element is the whole array. The knob then had nothing
-    # to cycle (`% 1` is always 0) and the first Left/Right assigned the array to
-    # $fontFace, which New-TunedThemeObject's [string]$FontFace refuses outright.
-    # The comma is the whole contract; a wrapper here can only break it.
-    $fontList = Get-MonospaceFontList -Current $fontFace
-    if (-not $fontFace) { $fontFace = $fontList[0] }
-    $fontIdx = [Math]::Max(0, [array]::IndexOf($fontList, $fontFace))
+    $fontStops = Get-TuneFontStop -Face $fontFace
 
     # --- Target WT profile ---
     $originalJson = $null
@@ -1352,7 +1193,7 @@ function Invoke-TerminalStyleTune {
         # compare an unchanged font against the screenshot.
         Write-Host ""
         Write-Host ("  Tuning on {0}: brightness and saturation preview live." -f (Get-TerminalDisplayName -Kind $tuneKind)) -ForegroundColor DarkGray
-        Write-Host "  Opacity and font are saved with the style; they do not preview here." -ForegroundColor DarkGray
+        Write-Host "  Opacity and font changes are saved with the style; they do not preview here." -ForegroundColor DarkGray
         Write-Host ""
         Start-Sleep -Milliseconds 900
     }
@@ -1404,12 +1245,6 @@ function Invoke-TerminalStyleTune {
     $applied = $false   # set true only after a saved style is applied; gates the revert
     $pendingApply = $false  # the explicit `& $writePreview` below seeds the preview; this gates only knob edits
 
-    # From the scheme the tuner is CURRENTLY showing, not a fixed grey: this
-    # UI repaints the terminal on every adjustment, so the background moves
-    # under its own hints. See Get-HintEscape.
-    $hint  = Get-HintEscape -Scheme $baseScheme
-    $reset = "$([char]27)[0m"
-
     # Recompute the adjusted scheme + cache its OSC packet.
     $adjusted   = Get-AdjustedScheme -Scheme $baseScheme -Brightness $brightness -Saturation $saturation
     $oscPacket  = Get-SchemeOscPacket -Scheme $adjusted
@@ -1439,21 +1274,12 @@ function Invoke-TerminalStyleTune {
             ($theme | ConvertTo-Json -Depth 16), [System.Text.UTF8Encoding]::new($false))
         # tune.json so background inheritance resolves the base GIF in preview.
         [System.IO.File]::WriteAllText((Join-Path $scratchDir 'tune.json'),
-            ('{"base":"' + $baseName + '"}'), [System.Text.UTF8Encoding]::new($false))
+            (([pscustomobject]@{ base = (Get-TunePreviewBase -Seed $seed) }) | ConvertTo-Json), [System.Text.UTF8Encoding]::new($false))
 
         $preview = ConvertFrom-JsoncText $originalJson
         $preview = Merge-StyleIntoSettings -Settings $preview -StyleDir $scratchDir `
             -TargetName $target -BackgroundImage '' -BackgroundImageProvided $false
         [void](Write-FilePreview -Session $settingsSession -Text ($preview | ConvertTo-Json -Depth 100))
-    }
-
-    $bar = {
-        param([int]$Value, [int]$Min, [int]$Max)
-        $width = 10
-        $pos = [int][Math]::Round(($Value - $Min) / [double]($Max - $Min) * ($width - 1))
-        $pos = [Math]::Max(0, [Math]::Min($width - 1, $pos))
-        $cells = (1..$width | ForEach-Object { if (($_ - 1) -eq $pos) { 'o' } else { '-' } }) -join ''
-        return "[$cells]"
     }
 
     # The tuner's own chrome, derived from the background it is PREVIEWING.
@@ -1469,8 +1295,8 @@ function Invoke-TerminalStyleTune {
     # user cannot read the slider they are dragging or find Esc.
     #
     # Truecolor SGR against the adjusted background instead, so the chrome is
-    # always legible whatever the preview is doing. The hint line above has
-    # always done this; this just covers the other four elements.
+    # always legible whatever the preview is doing. The key legend uses Dim, so
+    # it is fitted on every redraw like the rest.
     $chrome = {
         param($Scheme)
         $bgHex = ConvertTo-NormalHex -Hex $Scheme.background
@@ -1557,7 +1383,7 @@ function Invoke-TerminalStyleTune {
         Write-Host "  Tuning " -NoNewline
         Write-Host "$($ui.Title)'$StyleName'$($ui.Reset)" -NoNewline
         Write-Host "$($ui.Dim)                      base: $baseName$($ui.Reset)"
-        Write-Host "$hint  Up/Down select   Left/Right adjust   R reset color   Enter save   Esc cancel$reset"
+        Write-Host "$($ui.Dim)  Up/Down select   Left/Right adjust   R reset color   Enter save   Esc cancel$($ui.Reset)"
         foreach ($notice in (Get-TuneSeedNotice -Seed $seed)) {
             Write-Host ($ui.($notice.Tone) + $notice.Text + $ui.Reset)
         }
@@ -1567,13 +1393,8 @@ function Invoke-TerminalStyleTune {
         # reason the update notice is held back to the end.
         if ($backupNote) { Write-Host ($ui.Warn + $backupNote + $ui.Reset) }
         Write-Host ""
-        $rows = @(
-            @{ Label = 'Brightness'; Display = (& $bar $brightness -100 100); Value = ('{0:+#;-#;0}' -f $brightness) },
-            @{ Label = 'Saturation'; Display = (& $bar $saturation -100 100); Value = ('{0:+#;-#;0}' -f $saturation) },
-            @{ Label = 'Opacity';    Display = (& $bar $opacity 0 100);       Value = "$opacity%" },
-            @{ Label = 'Font face';  Display = "< $fontFace >";                Value = '' },
-            @{ Label = 'Font size';  Display = (& $bar $fontSize 6 36);        Value = "$fontSize" }
-        )
+        $rows = @(Get-TuneKnobRow -Brightness $brightness -Saturation $saturation `
+            -Opacity $opacity -FontFace $fontFace -FontSize $fontSize)
         for ($i = 0; $i -lt $rows.Count; $i++) {
             $color  = if ($i -eq $sel) { $ui.Sel } else { $ui.Row }
             $prefix = if ($i -eq $sel) { '   > ' } else { '     ' }
@@ -1609,16 +1430,15 @@ function Invoke-TerminalStyleTune {
 
     # Undo the live preview and put the terminal back the way it was found.
     #
-    # Which packet that takes -- the opened style re-emitted, or the reset that
+    # Which packet that takes -- the style in use re-emitted, or the reset that
     # hands colour control to the terminal's own defaults -- is the same question
     # the picker's Esc asks, and Get-RevertOscPacket is the one place that
     # answers it. This was a second inline copy of that rule, and both copies
     # were pinned by nothing but a source-text match against the enclosing
     # function: swapping the arms left the whole suite green.
     #
-    # $openedScheme, not $baseScheme: on a tuned style those are different files,
-    # and the base is not what the user was looking at. That half IS this
-    # caller's decision, so it stays here.
+    # $startingScheme, not $baseScheme: the base is not what the user was
+    # looking at. That half IS this caller's decision, so it stays here.
     #
     # The body lives in Restore-TuneBaseLook, and the run-at-most-once rule
     # lives with it. Both explicit callers -- Escape and the aborted save -- are
@@ -1649,7 +1469,7 @@ function Invoke-TerminalStyleTune {
     # put-back that failed is never reported as "Reverted.".
     $restoreBaseLook = {
         Restore-TuneBaseLook -State $tuneState -UseSettingsFile:$tuneUsesSettings `
-            -Session $settingsSession -OpenedScheme $openedScheme
+            -Session $settingsSession -StartingScheme $startingScheme
     }
     $showPendingUpdate = {
         if ($pendingUpdate) {
@@ -1681,9 +1501,9 @@ function Invoke-TerminalStyleTune {
                         switch ($sel) {
                             0 { $brightness = [Math]::Max(-100, $brightness - 5) }
                             1 { $saturation = [Math]::Max(-100, $saturation - 5) }
-                            2 { $opacity    = [Math]::Max(0,    $opacity - 5) }
-                            3 { $fontIdx = ($fontIdx - 1 + $fontList.Count) % $fontList.Count; $fontFace = $fontList[$fontIdx] }
-                            4 { $fontSize = [Math]::Max(6, $fontSize - 1) }
+                            2 { $opacity  = Step-TuneNumber -Value $opacity -Step -5 -Min 0 -Max 100 -Start 100 }
+                            3 { $fontFace = Step-TuneFontFace -Face $fontFace -Stops $fontStops -Step -1 }
+                            4 { $fontSize = Step-TuneNumber -Value $fontSize -Step -1 -Min 6 -Max 36 -Start 12 }
                         }
                         if ($isColor) {
                             $adjusted  = Get-AdjustedScheme -Scheme $baseScheme -Brightness $brightness -Saturation $saturation
@@ -1696,9 +1516,9 @@ function Invoke-TerminalStyleTune {
                         switch ($sel) {
                             0 { $brightness = [Math]::Min(100, $brightness + 5) }
                             1 { $saturation = [Math]::Min(100, $saturation + 5) }
-                            2 { $opacity    = [Math]::Min(100, $opacity + 5) }
-                            3 { $fontIdx = ($fontIdx + 1) % $fontList.Count; $fontFace = $fontList[$fontIdx] }
-                            4 { $fontSize = [Math]::Min(36, $fontSize + 1) }
+                            2 { $opacity  = Step-TuneNumber -Value $opacity -Step 5 -Min 0 -Max 100 -Start 100 }
+                            3 { $fontFace = Step-TuneFontFace -Face $fontFace -Stops $fontStops -Step 1 }
+                            4 { $fontSize = Step-TuneNumber -Value $fontSize -Step 1 -Min 6 -Max 36 -Start 12 }
                         }
                         if ($isColor) {
                             $adjusted  = Get-AdjustedScheme -Scheme $baseScheme -Brightness $brightness -Saturation $saturation
@@ -1858,7 +1678,7 @@ function Invoke-TerminalStyleTune {
         $finalScheme = Get-AdjustedScheme -Scheme $baseScheme -Brightness $brightness -Saturation $saturation
         Save-TunedStyle -AdjustedScheme $finalScheme -SaveName $saveName -Plan $savePlan `
             -BaseStyleDir $baseDir -BaseName $baseName `
-            -LineageBase $lineageBase -LineageBaseDir $lineageBaseDir `
+            -LineageBase $lineageBase `
             -OpenedStyleDir $styleDir `
             -Brightness $brightness -Saturation $saturation -Opacity $opacity `
             -FontFace $fontFace -FontSize $fontSize | Out-Null

@@ -608,14 +608,18 @@ function Get-WezTermStyleLua {
 
     # theme.json -> font and padding. From $LayoutTheme, which is this style
     # unless a caller pinned it; see the parameter for why the picker does.
-    if ($LayoutTheme -and $LayoutTheme.font -and $LayoutTheme.font.face) {
-        $w = Get-WezTermFontWeight $LayoutTheme.font.weight
+    $font = if ($LayoutTheme) { $LayoutTheme.font } else { $null }
+    if ($font -and $font.face) {
+        $w = Get-WezTermFontWeight $font.weight
         [void]$sb.AppendLine("")
-        [void]$sb.AppendLine("  config.font = wezterm.font($(& $q $LayoutTheme.font.face), { weight = $(& $q $w) })")
-        if ($LayoutTheme.font.size) {
-            $size = [double]$LayoutTheme.font.size
-            [void]$sb.AppendLine("  config.font_size = $($size.ToString([cultureinfo]::InvariantCulture))")
-        }
+        [void]$sb.AppendLine("  config.font = wezterm.font($(& $q $font.face), { weight = $(& $q $w) })")
+    }
+    # TryParse, not a cast: a cast throws on a size that is not a number, and
+    # takes the apply with it.
+    $fontSize = 0.0
+    if ($font -and [double]::TryParse("$($font.size)", [System.Globalization.NumberStyles]::Float,
+                                      [cultureinfo]::InvariantCulture, [ref]$fontSize) -and $fontSize -gt 0) {
+        [void]$sb.AppendLine("  config.font_size = $($fontSize.ToString([cultureinfo]::InvariantCulture))")
     }
     if ($LayoutTheme -and $LayoutTheme.padding) {
         $pad = ($LayoutTheme.padding -split ',')[0].Trim()

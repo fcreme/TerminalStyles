@@ -342,6 +342,23 @@ Describe 'the tuner menu stays legible at every brightness' {
             Write-Verbose "worst chrome contrast: $([Math]::Round($worst,2)):1 at $worstAt" -Verbose:$false
         }
 
+        It 'fits the key legend to the previewed background too' {
+            # The legend names Esc, the one way out. Its colour was worked out
+            # once from the starting background while the background moves with
+            # the brightness slider, so at some brightness it could not be read.
+            $ast = (Get-Command Invoke-TerminalStyleTune).ScriptBlock.Ast
+            $legend = @($ast.FindAll({ param($n)
+                $n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
+                $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst] }, $true) |
+                Where-Object { $_.Value -match 'Esc cancel' })
+            $legend.Count | Should -Be 1
+            $legend[0].Extent.Text | Should -Match '^"\$\(\$ui\.Dim\)'
+            $calls = @($ast.FindAll({ param($n)
+                $n -is [System.Management.Automation.Language.CommandAst] -and
+                $n.GetCommandName() -eq 'Get-HintEscape' }, $true))
+            $calls.Count | Should -Be 0 -Because 'a colour fitted once is the defect'
+        }
+
         It 'paints the SAVE prompt with the same fitted chrome, not ConsoleColors' {
             # The 0.8.18 fix stopped at $drawMenu. The save screen is drawn while
             # the OSC retint is still live -- the palette is restored later, in
