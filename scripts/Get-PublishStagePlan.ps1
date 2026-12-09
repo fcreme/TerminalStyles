@@ -8,8 +8,10 @@
 # branch, ~MBs each) and styles/*/.no-background markers. Copying the styles/
 # tree wholesale swept those into the PSGallery package, so the published
 # artifact depended on which themes the release machine had previewed. Driving
-# the copy from `git ls-files` makes the package exactly the committed tree,
-# and identical on every machine.
+# the copy from `git ls-files` makes the package's file list the committed one,
+# identical on every machine. The bytes are still read from disk, so
+# scripts/publish.ps1 first refuses to stage when any of these files differs
+# from the commit (Get-PublishTreeChange, in scripts/publish-checks.ps1).
 #
 # Dot-sourced by publish.ps1 and by tests/Get-PublishStagePlan.Tests.ps1.
 

@@ -18,7 +18,6 @@ $stageRoot = Join-Path $repoRoot 'out\TerminalStyles'
 if (Test-Path -LiteralPath $stageRoot) {
     Remove-Item -LiteralPath $stageRoot -Recurse -Force -WhatIf:$false
 }
-New-Item -ItemType Directory -Path $stageRoot -Force -WhatIf:$false | Out-Null
 
 # Allowlist: every item here must exist in the repo root (relative path) AND be
 # tracked by git -- the plan below resolves each entry through `git ls-files`, so
@@ -50,7 +49,28 @@ $allowlist = @(
 
 . (Join-Path $PSScriptRoot 'Get-PublishStagePlan.ps1')
 . (Join-Path $PSScriptRoot 'publish-checks.ps1')
-$plan = Get-PublishStagePlan -RepoRoot $repoRoot -Allowlist $allowlist
+
+# The package's file list comes from git, but its bytes are read from disk, and
+# every check below reads the same working tree. A file that differs from HEAD
+# would ship under a version that can never be republished, and the tag cut
+# afterwards would name a commit that does not hold it. Refuse before staging,
+# dry run included. The previous stage is already gone, so a refused run leaves
+# nothing for the GitHub release to zip.
+$checkedPaths = @($allowlist) + @('CHANGELOG.md', 'scripts/publish.ps1',
+                                  'scripts/Get-PublishStagePlan.ps1', 'scripts/publish-checks.ps1')
+$changed = @(Get-PublishTreeChange -RepoRoot $repoRoot -Path $checkedPaths)
+if ($changed.Count -gt 0) {
+    throw ("These files differ from the commit, and the package would be built from them as they are on disk: " +
+           ($changed -join ', ') + ". Commit them, or set them aside, then run this again. Nothing was staged or published.")
+}
+
+$commit = ("$(& git -C $repoRoot rev-parse HEAD 2>$null)").Trim()
+if ($LASTEXITCODE -ne 0 -or -not $commit) {
+    throw "Could not read the commit to publish in $repoRoot."
+}
+
+New-Item -ItemType Directory -Path $stageRoot -Force -WhatIf:$false | Out-Null
+$plan =Get-PublishStagePlan -RepoRoot $repoRoot -Allowlist $allowlist
 
 foreach ($relPath in $plan) {
     # $relPath is forward-slashed and repo-relative; preserve that structure
@@ -203,7 +223,7 @@ if ($shCount -lt 10) {
 Write-Host "  Line endings: $shCount .sh files staged; no shell or PowerShell file carries a carriage return." -ForegroundColor DarkGray
 
 Write-Host ''
-Write-Host "Staged TerminalStyles $($manifest.Version) at:" -ForegroundColor Cyan
+Write-Host "Staged TerminalStyles $($manifest.Version) from commit $commit at:" -ForegroundColor Cyan
 Write-Host "  $stageRoot" -ForegroundColor Gray
 Write-Host ''
 
@@ -221,5 +241,10 @@ $ApiKey = Resolve-PublishApiKey -ApiKey $ApiKey
 Publish-PSResource -Path $stageRoot -ApiKey $ApiKey -Repository $Repository
 
 Write-Host ''
-Write-Host "Published TerminalStyles $($manifest.Version) to $Repository." -ForegroundColor Green
-Write-Host "Verify at: https://www.powershellgallery.com/packages/TerminalStyles/$($manifest.Version)" -ForegroundColor Gray
+Write-Host "Published TerminalStyles $($manifest.Version) to $Repository from commit $commit." -ForegroundColor Green
+if ($Repository -eq 'PSGallery') {
+    Write-Host "Verify at: https://www.powershellgallery.com/packages/TerminalStyles/$($manifest.Version)" -ForegroundColor Gray
+    Write-Host "When Find-PSResource -Name TerminalStyles -Version $($manifest.Version) returns it, tag that commit and push only that tag:" -ForegroundColor Gray
+    Write-Host "  git tag v$($manifest.Version) $commit" -ForegroundColor Gray
+    Write-Host "  git push origin v$($manifest.Version)" -ForegroundColor Gray
+}

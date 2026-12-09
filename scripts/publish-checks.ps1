@@ -19,6 +19,35 @@ function Test-PublishConsole {
                   -not [Console]::IsOutputRedirected)
 }
 
+function Get-PublishTreeChange {
+    # Every path under -Path whose working tree differs from HEAD: edited,
+    # added to the index and never committed, deleted, or untracked and not
+    # ignored. publish.ps1 copies bytes from disk, so any of these would ship
+    # under a commit that does not hold them.
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][string[]]$Path
+    )
+
+    # stderr to $null and judge by exit code: on Windows PowerShell 5.1 stderr
+    # text from a native command is a terminating error under 'Stop'.
+    # --no-optional-locks keeps a status read from rewriting the index.
+    $lines = @(& git -C $RepoRoot --no-optional-locks status --porcelain -- @Path 2>$null)
+    if ($LASTEXITCODE -ne 0) {
+        throw "git status failed in $RepoRoot."
+    }
+
+    $list = [System.Collections.Generic.List[string]]::new()
+    foreach ($line in $lines) {
+        if ($line -and $line.Length -gt 3) { $list.Add($line.Substring(3)) }
+    }
+    # No unary comma, unlike Get-PublishStagePlan: callers wrap the call in @(),
+    # and a comma-wrapped array comes out of @() as ONE element holding the
+    # array (an empty result would count as 1, and a clean tree as changed).
+    return $list.ToArray()
+}
+
 function Resolve-PublishApiKey {
     [OutputType([string])]
     param([string]$ApiKey)

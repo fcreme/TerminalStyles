@@ -1,12 +1,54 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 
 # Covers scripts/publish-checks.ps1: the checks scripts/publish.ps1 runs before
-# it publishes. Task 1 covers Resolve-PublishApiKey: the hidden key is read
-# whole on every system, and a key that is clearly cut short is refused
-# without its text appearing in the message.
+# it publishes.
+#
+#   Resolve-PublishApiKey: the hidden key is read whole on every system, and a
+#     key that is clearly cut short is refused without its text appearing in
+#     the message.
+#   Get-PublishTreeChange: names every file under the given paths that differs
+#     from HEAD (edited, added and never committed, deleted, untracked and not
+#     ignored), and nothing else.
 
 BeforeAll {
     . (Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts/publish-checks.ps1')
+
+    $script:enc = [System.Text.UTF8Encoding]::new($false)
+
+    function script:New-File {
+        param([string]$Path, [string]$Content = 'x')
+        $dir = Split-Path -Parent $Path
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+            New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        }
+        [System.IO.File]::WriteAllText($Path, $Content, $script:enc)
+    }
+
+    # stderr to $null and judge by exit code: 5.1 turns native stderr into a
+    # terminating error under $ErrorActionPreference = 'Stop'.
+    function script:Invoke-Git {
+        param([Parameter(ValueFromRemainingArguments = $true)][string[]]$GitArgs)
+        & git @GitArgs 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs -join ' ') failed ($LASTEXITCODE)" }
+    }
+
+    function script:New-TreeFixture {
+        $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $root -Force | Out-Null
+        script:New-File (Join-Path $root '.gitignore') "styles/**/background.*`n"
+        script:New-File (Join-Path $root 'lib/a.ps1') '# a'
+        script:New-File (Join-Path $root 'lib/b.ps1') '# b'
+        script:New-File (Join-Path $root 'styles/eva/theme.json') '{}'
+        script:New-File (Join-Path $root 'CHANGELOG.md') '# Changelog'
+        script:New-File (Join-Path $root 'tests/t.ps1') '# t'
+        script:Invoke-Git -C $root init --quiet
+        script:Invoke-Git -C $root config user.email 'test@example.com'
+        script:Invoke-Git -C $root config user.name 'Test'
+        script:Invoke-Git -C $root config core.autocrlf false
+        script:Invoke-Git -C $root add -A
+        script:Invoke-Git -C $root commit -m init --quiet
+        return $root
+    }
 }
 
 Describe 'Resolve-PublishApiKey' {
@@ -46,5 +88,55 @@ Describe 'Resolve-PublishApiKey' {
         Mock Test-PublishConsole { $true }
         Mock Read-Host { New-Object System.Security.SecureString }
         { Resolve-PublishApiKey } | Should -Throw -ExpectedMessage 'No API key provided.'
+    }
+}
+
+Describe 'Get-PublishTreeChange' {
+    BeforeAll {
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) { $script:noGit = $true }
+        $script:paths = @('lib', 'styles', 'CHANGELOG.md')
+    }
+    BeforeEach {
+        if ($script:noGit) { Set-ItResult -Skipped -Because 'git is not available'; return }
+        $script:root = script:New-TreeFixture
+    }
+
+    It 'returns nothing for a tree that matches its commit' {
+        @(Get-PublishTreeChange -RepoRoot $script:root -Path $script:paths).Count | Should -Be 0
+    }
+    It 'names a tracked file edited and not committed' {
+        script:New-File (Join-Path $script:root 'lib/a.ps1') "# a`n# edited"
+        (@(Get-PublishTreeChange -RepoRoot $script:root -Path $script:paths) -join '|') | Should -Be 'lib/a.ps1'
+    }
+    It 'names a file that was git-added and never committed' {
+        script:New-File (Join-Path $script:root 'lib/new.ps1') '# new'
+        script:Invoke-Git -C $script:root add 'lib/new.ps1'
+        (@(Get-PublishTreeChange -RepoRoot $script:root -Path $script:paths) -join '|') | Should -Be 'lib/new.ps1'
+    }
+    It 'names a tracked file deleted from disk' {
+        Remove-Item -LiteralPath (Join-Path $script:root 'lib/b.ps1')
+        (@(Get-PublishTreeChange -RepoRoot $script:root -Path $script:paths) -join '|') | Should -Be 'lib/b.ps1'
+    }
+    It 'names an untracked file that is not ignored' {
+        script:New-File (Join-Path $script:root 'styles/eva/extra.json') '{}'
+        (@(Get-PublishTreeChange -RepoRoot $script:root -Path $script:paths) -join '|') | Should -Be 'styles/eva/extra.json'
+    }
+    It 'ignores an ignored file under a checked folder' {
+        script:New-File (Join-Path $script:root 'styles/eva/background.gif') 'GIF89a'
+        @(Get-PublishTreeChange -RepoRoot $script:root -Path $script:paths).Count | Should -Be 0
+    }
+    It 'ignores changes outside the paths it is given' {
+        script:New-File (Join-Path $script:root 'tests/t.ps1') "# t`n# edited"
+        script:New-File (Join-Path $script:root 'notes.txt') 'untracked'
+        @(Get-PublishTreeChange -RepoRoot $script:root -Path $script:paths).Count | Should -Be 0
+    }
+    It 'checks a single file given by name' {
+        script:New-File (Join-Path $script:root 'CHANGELOG.md') "# Changelog`n- edited"
+        (@(Get-PublishTreeChange -RepoRoot $script:root -Path $script:paths) -join '|') | Should -Be 'CHANGELOG.md'
+    }
+    It 'throws when the folder is not a git repo' {
+        $plain = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $plain -Force | Out-Null
+        { Get-PublishTreeChange -RepoRoot $plain -Path $script:paths } | Should -Throw -ExpectedMessage 'git status failed in*'
     }
 }
