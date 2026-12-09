@@ -27,9 +27,12 @@ BeforeAll {
     # into an error record, which is TERMINATING under $ErrorActionPreference
     # = 'Stop' (Pester's default inside test blocks). git chats on stderr for
     # perfectly successful commands -- CRLF warnings, the default-branch hint --
-    # so route it to $null and trust the exit code instead.
+    # so route it to $null and trust the exit code instead. Continue, because
+    # on 5.1 even a redirected stderr line is an error record and Stop would
+    # end the helper before the exit code is read.
     function script:Invoke-Git {
         param([Parameter(ValueFromRemainingArguments = $true)][string[]]$GitArgs)
+        $ErrorActionPreference = 'Continue'
         & git @GitArgs 2>$null | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs -join ' ') failed ($LASTEXITCODE)" }
     }
@@ -148,5 +151,14 @@ Describe 'Get-PublishStagePlan' {
         script:New-File (Join-Path $bare 'fonts.json') '{}'
         { Get-PublishStagePlan -RepoRoot $bare -Allowlist @('fonts.json') } |
             Should -Throw '*git*'
+    }
+
+    It 'throws its own message when git cannot read the folder, under Stop' {
+        # Only Windows PowerShell 5.1 can fail this one.
+        $ErrorActionPreference = 'Stop'
+        $dir = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path (Join-Path $dir '.git') -Force | Out-Null
+        { Get-PublishStagePlan -RepoRoot $dir -Allowlist @('lib') } |
+            Should -Throw -ExpectedMessage 'git ls-files failed for allowlist item: lib'
     }
 }

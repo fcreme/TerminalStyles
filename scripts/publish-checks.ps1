@@ -30,10 +30,19 @@ function Get-PublishTreeChange {
         [Parameter(Mandatory)][string[]]$Path
     )
 
-    # stderr to $null and judge by exit code: on Windows PowerShell 5.1 stderr
-    # text from a native command is a terminating error under 'Stop'.
-    # --no-optional-locks keeps a status read from rewriting the index.
-    $lines = @(& git -C $RepoRoot --no-optional-locks status --porcelain -- @Path 2>$null)
+    # Continue, because on Windows PowerShell 5.1 a redirected stderr line is
+    # an error record, and under the caller's Stop it would end the caller
+    # before the exit code below is read. 2>$null alone does not prevent that.
+    $ErrorActionPreference = 'Continue'
+
+    # Same normalisation as Get-PublishStagePlan: outside Windows git reads a
+    # backslash as an escape, so 'lib\sub' would match 'libsub'.
+    $gitPaths = @($Path | ForEach-Object { $_ -replace '\\', '/' })
+
+    # stderr goes to $null and the exit code decides. --no-optional-locks keeps
+    # a status read from rewriting the index, and --untracked-files=normal keeps
+    # a maintainer's status.showUntrackedFiles from hiding untracked files.
+    $lines = @(& git -C $RepoRoot --no-optional-locks status --porcelain --untracked-files=normal -- @gitPaths 2>$null)
     if ($LASTEXITCODE -ne 0) {
         throw "git status failed in $RepoRoot."
     }
@@ -46,6 +55,40 @@ function Get-PublishTreeChange {
     # and a comma-wrapped array comes out of @() as ONE element holding the
     # array (an empty result would count as 1, and a clean tree as changed).
     return $list.ToArray()
+}
+
+function Get-PublishCommit {
+    # The commit HEAD names in -RepoRoot; throws when git cannot say.
+    [OutputType([string])]
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    # Continue, for the reason given in Get-PublishTreeChange.
+    $ErrorActionPreference = 'Continue'
+
+    $commit = ("$(& git -C $RepoRoot rev-parse HEAD 2>$null)").Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $commit) {
+        throw "Could not read the commit to publish in $RepoRoot."
+    }
+    return $commit
+}
+
+function Get-PublishTagCommit {
+    # The commit tag v<Version> names, or $null when there is no such tag or git
+    # could not answer. An annotated tag answers with its commit, not the tag
+    # object (^{commit}).
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)][string]$RepoRoot,
+        [Parameter(Mandatory)][string]$Version
+    )
+
+    # Continue, for the reason given in Get-PublishTreeChange.
+    $ErrorActionPreference = 'Continue'
+
+    $ref = "refs/tags/v$Version" + '^{commit}'
+    $sha = ("$(& git -C $RepoRoot rev-parse -q --verify $ref 2>$null)").Trim()
+    if ($LASTEXITCODE -eq 0 -and $sha) { return $sha }
+    return $null
 }
 
 function Get-ReleaseNotesProblem {
@@ -65,7 +108,7 @@ function Get-ReleaseNotesProblem {
     }
     if ($Notes -match ('^v' + [regex]::Escape($Version) + ':')) { return $null }
 
-    $other = [regex]::Match($Notes, '^v(\d+(?:\.\d+)+):')
+    $other = [regex]::Match($Notes, '^v(\d+(?:\.\d+)+):', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
     if ($other.Success) {
         return "The ReleaseNotes in TerminalStyles.psd1 are for $($other.Groups[1].Value), not $Version. Write the notes for $Version, $opening."
     }

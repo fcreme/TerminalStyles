@@ -60,14 +60,11 @@ $checkedPaths = @($allowlist) + @('CHANGELOG.md', 'scripts/publish.ps1',
                                   'scripts/Get-PublishStagePlan.ps1', 'scripts/publish-checks.ps1')
 $changed = @(Get-PublishTreeChange -RepoRoot $repoRoot -Path $checkedPaths)
 if ($changed.Count -gt 0) {
-    throw ("These files differ from the commit, and the package would be built from them as they are on disk: " +
+    throw ("These files differ from the commit, and the publish would read them as they are on disk: " +
            ($changed -join ', ') + ". Commit them, or set them aside, then run this again. Nothing was staged or published.")
 }
 
-$commit = ("$(& git -C $repoRoot rev-parse HEAD 2>$null)").Trim()
-if ($LASTEXITCODE -ne 0 -or -not $commit) {
-    throw "Could not read the commit to publish in $repoRoot."
-}
+$commit = Get-PublishCommit -RepoRoot $repoRoot
 
 $psd = Import-PowerShellDataFile -LiteralPath (Join-Path $repoRoot 'TerminalStyles.psd1')
 $version = [string]$psd.ModuleVersion
@@ -253,7 +250,14 @@ Write-Host ''
 Write-Host "Published TerminalStyles $($manifest.Version) to $Repository from commit $commit." -ForegroundColor Green
 if ($Repository -eq 'PSGallery') {
     Write-Host "Verify at: https://www.powershellgallery.com/packages/TerminalStyles/$($manifest.Version)" -ForegroundColor Gray
-    Write-Host "When Find-PSResource -Name TerminalStyles -Version $($manifest.Version) returns it, tag that commit and push only that tag:" -ForegroundColor Gray
-    Write-Host "  git tag v$($manifest.Version) $commit" -ForegroundColor Gray
-    Write-Host "  git push origin v$($manifest.Version)" -ForegroundColor Gray
+    $taggedCommit = Get-PublishTagCommit -RepoRoot $repoRoot -Version $manifest.Version
+    if (-not $taggedCommit) {
+        Write-Host "When Find-PSResource -Name TerminalStyles -Version $($manifest.Version) returns it, tag that commit and push only that tag:" -ForegroundColor Gray
+        Write-Host "  git tag v$($manifest.Version) $commit" -ForegroundColor Gray
+        Write-Host "  git push origin v$($manifest.Version)" -ForegroundColor Gray
+    } elseif ($taggedCommit -eq $commit) {
+        Write-Host "v$($manifest.Version) already tags that commit." -ForegroundColor Gray
+    } else {
+        Write-Host "v$($manifest.Version) already exists and tags commit $taggedCommit, not $commit." -ForegroundColor Yellow
+    }
 }

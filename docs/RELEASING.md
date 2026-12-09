@@ -50,10 +50,14 @@ How to publish a new version of TerminalStyles.
    gh pr create --fill
    ```
 
-   Merge it once its **Tests** checks pass on all four legs, and publish from
-   a clean checkout of the merge commit. Those tests are what catch a version,
-   a CHANGELOG and release notes that disagree, and the Gallery cannot take a
-   version back.
+   Merge it once its **Tests** checks pass on all four legs. Those tests are
+   what catch a version, a CHANGELOG and release notes that disagree, and the
+   Gallery cannot take a version back. Then publish from the merge commit:
+
+   ```powershell
+   git switch main
+   git pull --ff-only
+   ```
 
 5. **Dry-run the publish script** first. It refuses when a file it ships or
    reads differs from the commit, when the release notes are not written for
@@ -166,16 +170,35 @@ When you skip a version:
    code instead. `release-drift.yml` fails on any unpublished tag that is not
    recorded there, so a new gap stays visible instead of healing quietly.
 
-`tests/Unshipped-Versions.Tests.ps1` checks that every version in that file has a dated section in `CHANGELOG.md`. It cannot ask for tags: CI checks out without them.
+`tests/Unshipped-Versions.Tests.ps1` checks that every version in that file,
+and the newer version it names as having carried its code, has a
+`## [<version>]` section in `CHANGELOG.md`. It cannot ask for tags: CI checks
+out without them.
 
 ## If a version is published but never tagged
 
 `release-drift.yml` also fails, on every tag push and every Monday, on any
 version the Gallery lists with no `v<version>` tag. Without the tag, that
 version's Live Gallery check never ran, and it has no GitHub release, which
-is what Scoop and Homebrew install from. Tag the commit it was published from
-(`scripts/publish.ps1` printed it), push only that tag, and publish its
-GitHub release as in step 8.
+is what Scoop and Homebrew install from.
+
+Tag the commit it was published from (`scripts/publish.ps1` printed it) and
+push only that tag, as in step 7. Then stage that commit again, because
+`out/TerminalStyles` may hold a later run's files by now, or nothing:
+
+```powershell
+git switch --detach <commit>
+pwsh -File .\scripts\publish.ps1 -WhatIf
+```
+
+Publish its GitHub release from that stage as in step 8, then
+`git switch main`.
+
+If a newer version is already on the Gallery, add `--latest=false` to
+`gh release create`, so the newer version's release stays the one Scoop and
+Homebrew install. And expect the Live Gallery check this tag starts to fail:
+it waits for the Gallery to name this version as its newest, which it never
+will.
 
 ## Troubleshooting
 
@@ -196,7 +219,7 @@ The `scripts/publish.ps1` allowlist controls what ships. Currently:
   entry in the allowlist on purpose: `tstyles.ps1` loads `lib/*.ps1` by
   enumeration, so a new file needs registering in neither place. Unlike
   `terminals.ps1`, a missing `lib/` file does **not** fail the import — the
-  module loads clean and then dies at first use — so `Get-PublishStagePlan`
+  module loads clean and then dies at first use — so `scripts/publish.ps1`
   refuses to stage a directory entry that contains an untracked, unignored file
 - `styles/` (every theme, including each one's `prompt.sh`)
 - `shell/` — the zsh/bash runtime (`tstyles.sh`) and the Terminal.app
@@ -212,12 +235,21 @@ script itself.
 ## Quick reference
 
 ```powershell
+# Steps 1-4 first: bump, notes, CHANGELOG, and a release pull request,
+# merged once its Tests checks pass on all four legs. Then, on main:
+git switch main
+git pull --ff-only
+
 # Dry run
 pwsh -File .\scripts\publish.ps1 -WhatIf
 
-# Publish
+# Publish; it ends by printing the commit it published from
 pwsh -File .\scripts\publish.ps1
 
-# Verify after publish
-Find-PSResource -Name TerminalStyles -Repository PSGallery
+# Once this returns the new version, tag that commit and push only that tag
+Find-PSResource -Name TerminalStyles -Version <new-version> -Repository PSGallery
+git tag v<new-version> <commit>
+git push origin v<new-version>
+
+# Then steps 8-10: the GitHub release, the Live Gallery check, the smoke test
 ```

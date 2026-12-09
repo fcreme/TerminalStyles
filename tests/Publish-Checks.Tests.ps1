@@ -9,6 +9,10 @@
 #   Get-PublishTreeChange: names every file under the given paths that differs
 #     from HEAD (edited, added and never committed, deleted, untracked and not
 #     ignored), and nothing else.
+#   Get-PublishCommit: the commit HEAD names, or its own error when git cannot
+#     say, whatever the caller's $ErrorActionPreference.
+#   Get-PublishTagCommit: the commit tag v<version> names (an annotated tag
+#     answers with its commit, not the tag object), or nothing.
 #   Get-ReleaseNotesProblem: answers whether the release notes belong to the
 #     version, with a sentence that says which version they were written for
 #     when they are another one's, and nothing when they are right.
@@ -27,10 +31,12 @@ BeforeAll {
         [System.IO.File]::WriteAllText($Path, $Content, $script:enc)
     }
 
-    # stderr to $null and judge by exit code: 5.1 turns native stderr into a
-    # terminating error under $ErrorActionPreference = 'Stop'.
+    # stderr to $null and judge by exit code. Continue, because on 5.1 even a
+    # redirected stderr line is an error record, and under Stop it would end
+    # the helper before the exit code is read.
     function script:Invoke-Git {
         param([Parameter(ValueFromRemainingArguments = $true)][string[]]$GitArgs)
+        $ErrorActionPreference = 'Continue'
         & git @GitArgs 2>$null | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs -join ' ') failed ($LASTEXITCODE)" }
     }
@@ -138,9 +144,80 @@ Describe 'Get-PublishTreeChange' {
         (@(Get-PublishTreeChange -RepoRoot $script:root -Path $script:paths) -join '|') | Should -Be 'CHANGELOG.md'
     }
     It 'throws when the folder is not a git repo' {
+        # Only Windows PowerShell 5.1 can fail this one.
+        $ErrorActionPreference = 'Stop'
         $plain = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
         New-Item -ItemType Directory -Path $plain -Force | Out-Null
         { Get-PublishTreeChange -RepoRoot $plain -Path $script:paths } | Should -Throw -ExpectedMessage 'git status failed in*'
+    }
+    It 'reports an untracked file even when status.showUntrackedFiles is no' {
+        script:Invoke-Git -C $script:root config status.showUntrackedFiles no
+        script:New-File (Join-Path $script:root 'lib/new.ps1') '# new'
+        @(Get-PublishTreeChange -RepoRoot $script:root -Path 'lib') | Should -Be @('lib/new.ps1')
+    }
+    It 'reads a backslashed path as the folder it names' {
+        script:New-File (Join-Path $script:root 'lib/sub/x.ps1') '# x'
+        script:Invoke-Git -C $script:root add -A
+        script:Invoke-Git -C $script:root commit -m sub --quiet
+        script:New-File (Join-Path $script:root 'lib/sub/x.ps1') "# x`n# edited"
+        @(Get-PublishTreeChange -RepoRoot $script:root -Path 'lib\sub') | Should -Be @('lib/sub/x.ps1')
+    }
+}
+
+Describe 'Get-PublishCommit' {
+    BeforeAll {
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) { $script:noGit = $true }
+    }
+    BeforeEach {
+        if ($script:noGit) { Set-ItResult -Skipped -Because 'git is not available'; return }
+    }
+
+    It 'returns the commit HEAD names' {
+        $root = script:New-TreeFixture
+        $want = ("$(& git -C $root rev-parse HEAD)").Trim()
+        $got = Get-PublishCommit -RepoRoot $root
+        $got | Should -Be $want
+        $got | Should -Match '^[0-9a-f]{40}$'
+    }
+    It 'throws its own message outside a git repo, under Stop' {
+        # Only Windows PowerShell 5.1 can fail this one.
+        $ErrorActionPreference = 'Stop'
+        $plain = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $plain -Force | Out-Null
+        { Get-PublishCommit -RepoRoot $plain } | Should -Throw -ExpectedMessage 'Could not read the commit to publish in*'
+    }
+}
+
+Describe 'Get-PublishTagCommit' {
+    BeforeAll {
+        if (-not (Get-Command git -ErrorAction SilentlyContinue)) { $script:noGit = $true }
+    }
+    BeforeEach {
+        if ($script:noGit) { Set-ItResult -Skipped -Because 'git is not available'; return }
+        $script:root = script:New-TreeFixture
+        $script:head = ("$(& git -C $script:root rev-parse HEAD)").Trim()
+    }
+
+    It 'returns nothing when there is no such tag' {
+        Get-PublishTagCommit -RepoRoot $script:root -Version '1.2.3' | Should -BeNullOrEmpty
+    }
+    It 'returns the commit a lightweight tag names' {
+        script:Invoke-Git -C $script:root tag v1.2.3
+        Get-PublishTagCommit -RepoRoot $script:root -Version '1.2.3' | Should -Be $script:head
+    }
+    It 'returns the commit an annotated tag names, not the tag object' {
+        script:Invoke-Git -C $script:root tag -a v1.2.3 -m x
+        $tagObject = ("$(& git -C $script:root rev-parse v1.2.3)").Trim()
+        $got = Get-PublishTagCommit -RepoRoot $script:root -Version '1.2.3'
+        $got | Should -Be $script:head
+        $got | Should -Not -Be $tagObject
+    }
+    It 'returns nothing outside a git repo, under Stop' {
+        # Only Windows PowerShell 5.1 can fail this one.
+        $ErrorActionPreference = 'Stop'
+        $plain = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Path $plain -Force | Out-Null
+        Get-PublishTagCommit -RepoRoot $plain -Version '1.2.3' | Should -BeNullOrEmpty
     }
 }
 
@@ -151,6 +228,10 @@ Describe 'Get-ReleaseNotesProblem' {
     It 'names the version the notes were written for' {
         Get-ReleaseNotesProblem -Notes 'v1.2.2: Older.' -Version '1.2.3' |
             Should -Be "The ReleaseNotes in TerminalStyles.psd1 are for 1.2.2, not 1.2.3. Write the notes for 1.2.3, opening with 'v1.2.3: '."
+    }
+    It 'names the other version whatever the case of its v' {
+        Get-ReleaseNotesProblem -Notes 'V1.2.2: x' -Version '1.2.3' |
+            Should -BeExactly "The ReleaseNotes in TerminalStyles.psd1 are for 1.2.2, not 1.2.3. Write the notes for 1.2.3, opening with 'v1.2.3: '."
     }
     It 'does not take notes for 1.2.30 as notes for 1.2.3' {
         Get-ReleaseNotesProblem -Notes 'v1.2.30: Later.' -Version '1.2.3' | Should -BeLike '*are for 1.2.30, not 1.2.3.*'

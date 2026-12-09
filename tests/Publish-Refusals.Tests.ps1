@@ -18,10 +18,12 @@ BeforeAll {
         [System.IO.File]::WriteAllText($Path, $Content, $script:enc)
     }
 
-    # stderr to $null and judge by exit code: 5.1 turns native stderr into a
-    # terminating error under $ErrorActionPreference = 'Stop'.
+    # stderr to $null and judge by exit code. Continue, because on 5.1 even a
+    # redirected stderr line is an error record, and under Stop it would end
+    # the helper before the exit code is read.
     function script:Invoke-Git {
         param([Parameter(ValueFromRemainingArguments = $true)][string[]]$GitArgs)
+        $ErrorActionPreference = 'Continue'
         & git @GitArgs 2>$null | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs -join ' ') failed ($LASTEXITCODE)" }
     }
