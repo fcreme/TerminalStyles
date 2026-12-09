@@ -16,6 +16,8 @@
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
 
 BeforeAll {
+    . (Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts/publish-checks.ps1')
+
     $script:repoRoot  = Split-Path $PSScriptRoot -Parent
     $script:manifest  = Join-Path $script:repoRoot 'TerminalStyles.psd1'
     $script:changelog = Join-Path $script:repoRoot 'CHANGELOG.md'
@@ -44,9 +46,7 @@ Describe 'the release metadata agrees with itself' {
         # PSGallery shows these on the version's page and they cannot be
         # changed after upload, so notes describing the wrong release are
         # permanent.
-        $script:notes | Should -Not -BeNullOrEmpty
-        $script:notes | Should -Match ("^v" + [regex]::Escape($script:version) + ":") `
-            -Because "ReleaseNotes should open with 'v$($script:version):'"
+        Get-ReleaseNotesProblem -Notes $script:notes -Version $script:version | Should -BeNullOrEmpty
     }
 
     It 'the [Unreleased] compare link points at this version' {

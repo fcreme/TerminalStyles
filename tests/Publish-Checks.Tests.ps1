@@ -9,6 +9,9 @@
 #   Get-PublishTreeChange: names every file under the given paths that differs
 #     from HEAD (edited, added and never committed, deleted, untracked and not
 #     ignored), and nothing else.
+#   Get-ReleaseNotesProblem: answers whether the release notes belong to the
+#     version, with a sentence that says which version they were written for
+#     when they are another one's, and nothing when they are right.
 
 BeforeAll {
     . (Join-Path (Split-Path $PSScriptRoot -Parent) 'scripts/publish-checks.ps1')
@@ -138,5 +141,26 @@ Describe 'Get-PublishTreeChange' {
         $plain = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
         New-Item -ItemType Directory -Path $plain -Force | Out-Null
         { Get-PublishTreeChange -RepoRoot $plain -Path $script:paths } | Should -Throw -ExpectedMessage 'git status failed in*'
+    }
+}
+
+Describe 'Get-ReleaseNotesProblem' {
+    It 'accepts notes that open with v<version>:' {
+        Get-ReleaseNotesProblem -Notes 'v1.2.3: Faster picker.' -Version '1.2.3' | Should -BeNullOrEmpty
+    }
+    It 'names the version the notes were written for' {
+        Get-ReleaseNotesProblem -Notes 'v1.2.2: Older.' -Version '1.2.3' |
+            Should -Be "The ReleaseNotes in TerminalStyles.psd1 are for 1.2.2, not 1.2.3. Write the notes for 1.2.3, opening with 'v1.2.3: '."
+    }
+    It 'does not take notes for 1.2.30 as notes for 1.2.3' {
+        Get-ReleaseNotesProblem -Notes 'v1.2.30: Later.' -Version '1.2.3' | Should -BeLike '*are for 1.2.30, not 1.2.3.*'
+    }
+    It 'reads the dots in the version as dots' {
+        Get-ReleaseNotesProblem -Notes 'v1x2x3: Odd.' -Version '1.2.3' |
+            Should -Be "The ReleaseNotes in TerminalStyles.psd1 do not open with 'v1.2.3:'. Open them with 'v1.2.3: ', so nobody can mistake them for another version's."
+    }
+    It 'calls blank notes missing' -ForEach @(@{ Notes = $null }, @{ Notes = '' }, @{ Notes = '   ' }) {
+        Get-ReleaseNotesProblem -Notes $Notes -Version '1.2.3' |
+            Should -Be "TerminalStyles.psd1 has no ReleaseNotes. Write the notes for 1.2.3, opening with 'v1.2.3: '."
     }
 }

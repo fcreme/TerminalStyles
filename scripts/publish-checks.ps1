@@ -48,6 +48,30 @@ function Get-PublishTreeChange {
     return $list.ToArray()
 }
 
+function Get-ReleaseNotesProblem {
+    # $null when the release notes open with 'v<Version>:', otherwise one
+    # sentence saying what is wrong. The Gallery shows the notes on the version's
+    # page and `tstyles update` shows them to everyone who updates; neither can
+    # be changed after the upload.
+    [OutputType([string])]
+    param(
+        [string]$Notes,
+        [Parameter(Mandatory)][string]$Version
+    )
+
+    $opening = "opening with 'v${Version}: '"
+    if ([string]::IsNullOrWhiteSpace($Notes)) {
+        return "TerminalStyles.psd1 has no ReleaseNotes. Write the notes for $Version, $opening."
+    }
+    if ($Notes -match ('^v' + [regex]::Escape($Version) + ':')) { return $null }
+
+    $other = [regex]::Match($Notes, '^v(\d+(?:\.\d+)+):')
+    if ($other.Success) {
+        return "The ReleaseNotes in TerminalStyles.psd1 are for $($other.Groups[1].Value), not $Version. Write the notes for $Version, $opening."
+    }
+    return "The ReleaseNotes in TerminalStyles.psd1 do not open with 'v${Version}:'. Open them with 'v${Version}: ', so nobody can mistake them for another version's."
+}
+
 function Resolve-PublishApiKey {
     [OutputType([string])]
     param([string]$ApiKey)

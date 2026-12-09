@@ -107,6 +107,16 @@ Describe 'publish.ps1 refuses a tree that differs from its commit' {
         { & $publish -WhatIf 6>$null } | Should -Throw -ExpectedMessage '*lib/stub.ps1*'
         [System.IO.Directory]::Exists((Join-Path $root 'out/TerminalStyles')) | Should -BeFalse
     }
+    It 'refuses release notes written for another version' {
+        $root = New-PublishFixture -Version '1.2.3' -Notes 'v1.2.2: Older.'
+        { & (Join-Path $root 'scripts/publish.ps1') -WhatIf 6>$null } | Should -Throw -ExpectedMessage '*are for 1.2.2, not 1.2.3*Nothing was staged*'
+        [System.IO.Directory]::Exists((Join-Path $root 'out/TerminalStyles')) | Should -BeFalse
+    }
+    It 'refuses entries under Unreleased before staging anything' {
+        $root = New-PublishFixture -Unreleased '- Pending change.'
+        { & (Join-Path $root 'scripts/publish.ps1') -WhatIf 6>$null } | Should -Throw -ExpectedMessage '*still has 1 entry under*Nothing was staged*'
+        [System.IO.Directory]::Exists((Join-Path $root 'out/TerminalStyles')) | Should -BeFalse
+    }
     It 'gets past every check on a tree that matches its commit' {
         $root = New-PublishFixture
         $publish = Join-Path $root 'scripts/publish.ps1'
@@ -114,6 +124,8 @@ Describe 'publish.ps1 refuses a tree that differs from its commit' {
         try { & $publish -WhatIf 6>$null } catch { $err = $_.Exception.Message }
         $err | Should -Not -BeNullOrEmpty -Because 'the fixture manifest stops Test-ModuleManifest'
         $err | Should -Not -BeLike '*differ from the commit*'
+        $err | Should -Not -BeLike '*ReleaseNotes*'
+        $err | Should -Not -BeLike '*still has*'
         [System.IO.File]::Exists((Join-Path $root 'out/TerminalStyles/lib/stub.ps1')) | Should -BeTrue
     }
 }
