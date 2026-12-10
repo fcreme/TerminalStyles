@@ -140,8 +140,9 @@ Non-goals:
     `Get-CurrentStyleRecord`, read after the existing branches, or `$null`
     when there is no record. This rewrites every style's look with the default
     for new tabs unchanged. `Apply-StyleDirect` would make the child that
-    default. On `'failed'`, print the same two Yellow lines the `WasDefault`
-    branch prints for a module it cannot write.
+    default. On `'failed'`, print two lines in Yellow: the `WasDefault`
+    branch's `  Could not update WezTerm's module: <Get-WezTermModulePath>`,
+    then `  Tabs wearing '<child>' show no background until it is writable.`
 
 ### 2. The closing line (#70, first half)
 
