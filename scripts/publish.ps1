@@ -18,7 +18,6 @@ $stageRoot = Join-Path $repoRoot 'out\TerminalStyles'
 if (Test-Path -LiteralPath $stageRoot) {
     Remove-Item -LiteralPath $stageRoot -Recurse -Force -WhatIf:$false
 }
-New-Item -ItemType Directory -Path $stageRoot -Force -WhatIf:$false | Out-Null
 
 # Allowlist: every item here must exist in the repo root (relative path) AND be
 # tracked by git -- the plan below resolves each entry through `git ls-files`, so
@@ -49,6 +48,60 @@ $allowlist = @(
 )
 
 . (Join-Path $PSScriptRoot 'Get-PublishStagePlan.ps1')
+. (Join-Path $PSScriptRoot 'publish-checks.ps1')
+
+# The package's file list comes from git, but its bytes are read from disk, and
+# every check below reads the same working tree. A file that differs from HEAD
+# would ship under a version that can never be republished, and the tag cut
+# afterwards would name a commit that does not hold it. Refuse before staging,
+# dry run included. The previous stage is already gone, so a refused run leaves
+# nothing for the GitHub release to zip.
+$checkedPaths = @($allowlist) + @('CHANGELOG.md', 'scripts/publish.ps1',
+                                  'scripts/Get-PublishStagePlan.ps1', 'scripts/publish-checks.ps1')
+$changed = @(Get-PublishTreeChange -RepoRoot $repoRoot -Path $checkedPaths)
+if ($changed.Count -gt 0) {
+    throw ("These files differ from the commit, and the publish would read them as they are on disk: " +
+           ($changed -join ', ') + ". Commit them, or set them aside, then run this again. Nothing was staged or published.")
+}
+
+$commit = Get-PublishCommit -RepoRoot $repoRoot
+
+$psd = Import-PowerShellDataFile -LiteralPath (Join-Path $repoRoot 'TerminalStyles.psd1')
+$version = [string]$psd.ModuleVersion
+
+$notesProblem = Get-ReleaseNotesProblem -Notes ([string]$psd.PrivateData.PSData.ReleaseNotes) -Version $version
+if ($notesProblem) {
+    throw ("$notesProblem The Gallery shows these notes on the version's page, tstyles update shows them to " +
+           "everyone who updates, and neither can be changed after the upload. Nothing was staged or published.")
+}
+
+# --- 2a. The release must describe the tree it is shipping ---
+#
+# Entries under [Unreleased] are normal BETWEEN releases -- that is what the
+# section is for. At publish time they are not: they mean the working tree
+# carries changes the version's release notes do not mention, and PSGallery
+# versions are immutable, so the mismatch is permanent.
+#
+# This happened twice in one day. 0.8.18's heading was cut and then five more
+# commits landed under [Unreleased]; publishing at that moment would have
+# shipped those five as "0.8.18" with notes describing only half of it. Both
+# times it was caught by reading the file, once minutes before an upload.
+$changelogPath = Join-Path $repoRoot 'CHANGELOG.md'
+if (Test-Path -LiteralPath $changelogPath) {
+    $log = Get-Content -LiteralPath $changelogPath -Raw
+    $unrel = [regex]::Match($log, '(?ms)^## \[Unreleased\]\s*(.*?)(?=^## \[)')
+    if ($unrel.Success) {
+        $pending = @([regex]::Matches($unrel.Groups[1].Value, '(?m)^- '))
+        if ($pending.Count -gt 0) {
+            throw ("CHANGELOG.md still has $($pending.Count) entr$(if($pending.Count -eq 1){'y'}else{'ies'}) under " +
+                   "[Unreleased]. Publishing now would ship them as $version with release notes " +
+                   "that do not mention them, and that cannot be corrected afterwards. Fold them into the " +
+                   "$version section (or cut a new version) first. Nothing was staged or published.")
+        }
+    }
+}
+
+New-Item -ItemType Directory -Path $stageRoot -Force -WhatIf:$false | Out-Null
 $plan = Get-PublishStagePlan -RepoRoot $repoRoot -Allowlist $allowlist
 
 foreach ($relPath in $plan) {
@@ -83,32 +136,6 @@ $manifest = Test-ModuleManifest (Join-Path $stageRoot 'TerminalStyles.psd1')
 # function its own shipped sources define is actually present afterwards. That
 # catches a dropped file, a file that fails to parse, and a file the allowlist
 # forgot -- none of which the manifest check can see.
-# --- 2a. The release must describe the tree it is shipping ---
-#
-# Entries under [Unreleased] are normal BETWEEN releases -- that is what the
-# section is for. At publish time they are not: they mean the working tree
-# carries changes the version's release notes do not mention, and PSGallery
-# versions are immutable, so the mismatch is permanent.
-#
-# This happened twice in one day. 0.8.18's heading was cut and then five more
-# commits landed under [Unreleased]; publishing at that moment would have
-# shipped those five as "0.8.18" with notes describing only half of it. Both
-# times it was caught by reading the file, once minutes before an upload.
-$changelogPath = Join-Path $repoRoot 'CHANGELOG.md'
-if (Test-Path -LiteralPath $changelogPath) {
-    $log = Get-Content -LiteralPath $changelogPath -Raw
-    $unrel = [regex]::Match($log, '(?ms)^## \[Unreleased\]\s*(.*?)(?=^## \[)')
-    if ($unrel.Success) {
-        $pending = @([regex]::Matches($unrel.Groups[1].Value, '(?m)^- '))
-        if ($pending.Count -gt 0) {
-            throw ("CHANGELOG.md still has $($pending.Count) entr$(if($pending.Count -eq 1){'y'}else{'ies'}) under " +
-                   "[Unreleased]. Publishing now would ship them as $($manifest.Version) with release notes " +
-                   "that do not mention them, and that cannot be corrected afterwards. Fold them into the " +
-                   "$($manifest.Version) section (or cut a new version) first.")
-        }
-    }
-}
-
 $smokeScript = Join-Path ([System.IO.Path]::GetTempPath()) ("tstyles-smoke-" + [guid]::NewGuid().ToString('n') + ".ps1")
 @'
 param([Parameter(Mandatory)][string]$StageRoot, [Parameter(Mandatory)][string]$RepoRoot)
@@ -202,7 +229,7 @@ if ($shCount -lt 10) {
 Write-Host "  Line endings: $shCount .sh files staged; no shell or PowerShell file carries a carriage return." -ForegroundColor DarkGray
 
 Write-Host ''
-Write-Host "Staged TerminalStyles $($manifest.Version) at:" -ForegroundColor Cyan
+Write-Host "Staged TerminalStyles $($manifest.Version) from commit $commit at:" -ForegroundColor Cyan
 Write-Host "  $stageRoot" -ForegroundColor Gray
 Write-Host ''
 
@@ -214,35 +241,23 @@ if (-not $PSCmdlet.ShouldProcess($stageRoot, "Publish-PSResource to $Repository"
 }
 
 # --- 4. Resolve the API key (prompt if not provided) ---
-if (-not $ApiKey) {
-    # Refuse before prompting when there is no console. Read-Host
-    # -AsSecureString at EOF is worse than the plain form: it does not return an
-    # empty SecureString and it does not raise a catchable error -- it stops the
-    # pipeline abruptly, so a trap never fires, a try/catch never catches, and
-    # the script simply ends. Publishing from CI or any wrapper with stdin
-    # detached therefore looked like a silent success: no key, no publish, no
-    # error, exit as if done.
-    #
-    # Inlined rather than calling the module's Test-InteractiveConsole: this is
-    # a standalone maintainer script that deliberately does not load
-    # TerminalStyles (it stages and publishes the module, so importing the
-    # thing under test would be circular). Keep the expression identical to
-    # Test-InteractiveConsole in tstyles.ps1.
-    $hasConsole = [Environment]::UserInteractive -and
-                  -not [Console]::IsInputRedirected -and
-                  -not [Console]::IsOutputRedirected
-    if (-not $hasConsole) {
-        throw "No console to prompt for the PSGallery API key. Pass -ApiKey explicitly when running non-interactively."
-    }
-    $secure = Read-Host "PSGallery API key (input hidden)" -AsSecureString
-    $ApiKey = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto(
-        [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
-    if (-not $ApiKey) { throw "No API key provided." }
-}
+$ApiKey = Resolve-PublishApiKey -ApiKey $ApiKey
 
 # --- 5. Publish ---
 Publish-PSResource -Path $stageRoot -ApiKey $ApiKey -Repository $Repository
 
 Write-Host ''
-Write-Host "Published TerminalStyles $($manifest.Version) to $Repository." -ForegroundColor Green
-Write-Host "Verify at: https://www.powershellgallery.com/packages/TerminalStyles/$($manifest.Version)" -ForegroundColor Gray
+Write-Host "Published TerminalStyles $($manifest.Version) to $Repository from commit $commit." -ForegroundColor Green
+if ($Repository -eq 'PSGallery') {
+    Write-Host "Verify at: https://www.powershellgallery.com/packages/TerminalStyles/$($manifest.Version)" -ForegroundColor Gray
+    $taggedCommit = Get-PublishTagCommit -RepoRoot $repoRoot -Version $manifest.Version
+    if (-not $taggedCommit) {
+        Write-Host "When Find-PSResource -Name TerminalStyles -Version $($manifest.Version) returns it, tag that commit and push only that tag:" -ForegroundColor Gray
+        Write-Host "  git tag v$($manifest.Version) $commit" -ForegroundColor Gray
+        Write-Host "  git push origin v$($manifest.Version)" -ForegroundColor Gray
+    } elseif ($taggedCommit -eq $commit) {
+        Write-Host "v$($manifest.Version) already tags that commit." -ForegroundColor Gray
+    } else {
+        Write-Host "v$($manifest.Version) already exists and tags commit $taggedCommit, not $commit." -ForegroundColor Yellow
+    }
+}

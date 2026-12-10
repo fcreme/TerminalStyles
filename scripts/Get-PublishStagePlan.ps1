@@ -8,8 +8,10 @@
 # branch, ~MBs each) and styles/*/.no-background markers. Copying the styles/
 # tree wholesale swept those into the PSGallery package, so the published
 # artifact depended on which themes the release machine had previewed. Driving
-# the copy from `git ls-files` makes the package exactly the committed tree,
-# and identical on every machine.
+# the copy from `git ls-files` makes the package's file list the committed one,
+# identical on every machine. The bytes are still read from disk, so
+# scripts/publish.ps1 first refuses to stage when any of these files differs
+# from the commit (Get-PublishTreeChange, in scripts/publish-checks.ps1).
 #
 # Dot-sourced by publish.ps1 and by tests/Get-PublishStagePlan.Tests.ps1.
 
@@ -28,6 +30,11 @@ function Get-PublishStagePlan {
         [Parameter(Mandatory)][string[]]$Allowlist
     )
 
+    # Continue, because on Windows PowerShell 5.1 a redirected stderr line is
+    # an error record, and under the caller's Stop it would end the caller
+    # before the exit codes below are read. 2>$null alone does not prevent that.
+    $ErrorActionPreference = 'Continue'
+
     if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot '.git'))) {
         throw "Not a git checkout: $RepoRoot -- publish stages from git-tracked files only."
     }
@@ -39,10 +46,8 @@ function Get-PublishStagePlan {
         # git pathspecs are forward-slashed; the allowlist uses Windows separators.
         $pathspec = $item -replace '\\', '/'
 
-        # stderr -> $null, then judge by exit code: on Windows PowerShell 5.1 any
-        # stderr text from a native command becomes a terminating error under
-        # $ErrorActionPreference = 'Stop' (which publish.ps1 sets), and git is
-        # happy to warn on stderr while succeeding.
+        # git is happy to warn on stderr while succeeding, so stderr goes to
+        # $null and the exit code decides.
         $tracked = @(& git -C $RepoRoot ls-files --full-name -- $pathspec 2>$null)
         if ($LASTEXITCODE -ne 0) {
             throw "git ls-files failed for allowlist item: $item"

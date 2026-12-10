@@ -78,7 +78,11 @@ jobs:
               exit 0
           }
 
-          if ($pv -ge $tv) {
+          if ($pv -gt $tv) {
+              Write-Host "PSGallery is on $published, ahead of the newest tag (v$tagVersion). The next step names every published version with no tag."
+              exit 0
+          }
+          if ($pv -eq $tv) {
               Write-Host "PSGallery is up to date."
               exit 0
           }
@@ -92,7 +96,7 @@ jobs:
           Write-Host "This check runs again every Monday until the two agree."
           exit 1
 
-      - name: Every tag, not just the newest
+      - name: Every tag, and every published version
         shell: pwsh
         run: |
           # The step above asks whether the NEWEST tag shipped. It stops asking
@@ -104,6 +108,12 @@ jobs:
           # workflow has been green throughout. v0.8.47 joined them: it shipped
           # `tstyles show` and its release notes were never published, so the
           # Gallery, which renders no README, has never mentioned the command.
+          #
+          # The other direction is the same question from the Gallery's side. A
+          # version published and never tagged never had its Live Gallery check,
+          # which runs on a tag push, and has no GitHub release for Scoop and
+          # Homebrew to install. Every published version had a tag when this was
+          # added: 67 of them, on 2026-12-09.
           #
           # One request lists every published version, so this is a set
           # comparison rather than one call per tag.
@@ -134,17 +144,33 @@ jobs:
           }
 
           $gaps = @($tags | Where-Object { $published -notcontains $_ -and $known -notcontains $_ })
-          if ($gaps.Count -eq 0) {
-              Write-Host "Every tag is on the Gallery, or is recorded in docs/unshipped-versions.txt."
+          $untagged = @($published | Where-Object { $tags -notcontains $_ })
+          if ($gaps.Count -eq 0 -and $untagged.Count -eq 0) {
+              Write-Host "Every tag is on the Gallery, or is recorded in docs/unshipped-versions.txt, and every version on the Gallery has a tag."
               exit 0
           }
 
-          Write-Host "::error::Tagged but never published, and not recorded: $($gaps -join ', ')"
-          Write-Host ""
-          Write-Host "The code in a skipped version ships inside the next one published."
-          Write-Host "Its RELEASE NOTES do not: the Gallery shows only the notes of the"
-          Write-Host "version being viewed, and renders no README, so nobody reads them."
-          Write-Host ""
-          Write-Host "Either publish it, or carry what its notes said into the next notes"
-          Write-Host "you publish and add it to docs/unshipped-versions.txt."
+          if ($gaps.Count -gt 0) {
+              Write-Host "::error::Tagged but never published, and not recorded: $($gaps -join ', ')"
+              Write-Host ""
+              Write-Host "The code in a skipped version ships inside the next one published."
+              Write-Host "Its RELEASE NOTES do not: the Gallery shows only the notes of the"
+              Write-Host "version being viewed, and renders no README, so nobody reads them."
+              Write-Host ""
+              Write-Host "Either publish it, or carry what its notes said into the next notes"
+              Write-Host "you publish and add it to docs/unshipped-versions.txt."
+          }
+          if ($gaps.Count -gt 0 -and $untagged.Count -gt 0) { Write-Host "" }
+          if ($untagged.Count -gt 0) {
+              Write-Host "::error::On the Gallery but never tagged: $($untagged -join ', ')"
+              Write-Host ""
+              Write-Host "The Live Gallery check runs when a tag is pushed, and Scoop and Homebrew"
+              Write-Host "install from the GitHub release a tag carries. A version with no tag had"
+              Write-Host "neither."
+              Write-Host ""
+              Write-Host "Tag the commit each one was published from, push only that tag, and"
+              Write-Host "publish its GitHub release (docs/RELEASING.md):"
+              Write-Host "    git tag v<version> <commit>"
+              Write-Host "    git push origin v<version>"
+          }
           exit 1
