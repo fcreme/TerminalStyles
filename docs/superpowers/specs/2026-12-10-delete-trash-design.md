@@ -89,8 +89,9 @@ Non-goals:
   `Get-AvailableStyles` order: `[pscustomobject]@{ Name; Change }`, where
   Change is `'loses'` or `'switches'`. Unrolled, so callers wrap it in `@()`.
   - A style other than `<dir>` is affected exactly when the image it shows now,
-    `Get-StyleBundledBackground -StyleDir <its dir> -NoFetch`, is a path inside
-    `<dir>` (`Test-PathIsUnderRoot`). This asks the resolver instead of
+    `Get-StyleBundledBackground -StyleDir <its dir> -NoFetch`, sits in a folder
+    that is `<dir>` as the host filesystem compares them
+    (`Test-SameStyleDirectory` on the image's parent folder). This asks the resolver instead of
     repeating its tiers. Only a style tuned from this one can show an image
     from this folder. A style tuned only for font or opacity counts too.
   - Change is `'switches'` when `-RevealDir` is given and the bundled style is
@@ -142,7 +143,11 @@ Non-goals:
     for new tabs unchanged. `Apply-StyleDirect` would make the child that
     default. On `'failed'`, print two lines in Yellow: the `WasDefault`
     branch's `  Could not update WezTerm's module: <Get-WezTermModulePath>`,
-    then `  Tabs wearing '<child>' show no background until it is writable.`
+    then `  Tabs wearing '<child>' still point at its old background, now in the
+    trash, until it is writable.` This step is skipped when the `WasDefault`
+    branch already rewrote the module: that write read every style's look
+    again, the child's included. If it failed, only the second line is printed,
+    since the first already was.
 
 ### 2. The closing line (#70, first half)
 
@@ -169,9 +174,8 @@ Non-goals:
 
 - `tstyles help delete` (lib/help.ps1, delete topic). The sentence "names any
   style tuned from this one that loses its adjustments" also names one that
-  loses "the background it shows from this one". Add a sentence: when the style
-  in use was tuned from this one and its background changes, it is applied
-  again.
+  loses "the background it shows from this one". Add a sentence: "On Windows Terminal and WezTerm, when the style in use was tuned
+  from this one and its background changes, it is applied again."
 - CHANGELOG `[Unreleased]` / `### Fixed`: one entry per fix. Each names the
   mechanism and what the user sees, in the surrounding prose style.
 

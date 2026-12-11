@@ -1718,6 +1718,19 @@ Describe 'the prompt names tuned styles that show this style''s background' {
             @($rows | ForEach-Object Change) | Should -Be @('loses', 'loses')
         }
 
+        It 'finds the children of a folder whose name is spelled in another case, as far as the host filesystem sees one folder' {
+            $real = Get-StyleDir -StyleName 'mine'
+            $miscased = Join-Path (Join-Path $script:dataRoot 'styles') 'MINE'
+            $expected = @(Get-StyleBackgroundChild -StyleDir $real | ForEach-Object Name)
+            $expected.Count | Should -BeGreaterThan 0 -Because 'otherwise the comparison below measures nothing'
+            $got = @(Get-StyleBackgroundChild -StyleDir $miscased | ForEach-Object Name)
+            if (Test-SameStyleDirectory -A $miscased -B $real) {
+                $got | Should -Be $expected
+            } else {
+                $got.Count | Should -Be 0
+            }
+        }
+
         It 'says loses, and the resolver agrees once the folder is gone' {
             $plan = Get-StyleDeletePlan -Name 'mine'
             @($plan.BackgroundChildren | ForEach-Object Name) | Should -Contain 'mine-font'
@@ -1766,7 +1779,6 @@ Describe 'the prompt names tuned styles that show this style''s background' {
         }
     }
 }
-
 
 # The delete moves a style's folder to the trash, and a tuned style with no image
 # of its own shows that folder's. If that tuned style is the one in use, the
@@ -1899,13 +1911,55 @@ Describe 'deleting a style re-applies the tuned style in use that showed its bac
             script:Set-OlderRecord 'eva' 'WezTerm'
             $out = Invoke-TerminalStyleDelete -Name 'mine' -Yes 6>&1 | Out-String -Width 500
             $out | Should -Match "Could not update WezTerm's module: "
-            $out | Should -Match "Tabs wearing 'mine-dark' show no background until it is writable\."
+            $out | Should -Match "Tabs wearing 'mine-dark' still point at its old background, now in the trash, until it is writable\."
             Should -Invoke Write-WezTermTabModule -Times 1 -Exactly
+        }
+
+        It 'writes the tab module once when the style being deleted is also the new-tab default' {
+            Mock Get-TerminalKind { 'WezTerm' }
+            Mock Test-WezTermPerTab { $true }
+            Mock Get-WezTermTabRecord { 'mine-dark' }
+            # The real one regenerates the module in per-tab mode: count that write.
+            Mock Clear-NewTabDefault { Write-WezTermTabModule -DefaultStyle $null }
+            Mock Get-WezTermModulePath { Join-Path $TestDrive 'terminalstyles.lua' }
+            script:Set-OlderRecord 'mine' 'WezTerm'
+            $plan = Get-StyleDeletePlan -Name 'mine'
+            $plan.WasDefault  | Should -BeTrue -Because 'otherwise this is not the case it names'
+            $plan.ReapplyChild | Should -Be 'mine-dark' -Because 'otherwise this is not the case it names'
+            Invoke-TerminalStyleDelete -Name 'mine' -Yes 6>&1 | Out-Null
+            Should -Invoke Write-WezTermTabModule -Times 1 -Exactly
+        }
+
+        It 'says the module could not be written once, and what that means for the child, when both reasons apply' {
+            Mock Get-TerminalKind { 'WezTerm' }
+            Mock Test-WezTermPerTab { $true }
+            Mock Get-WezTermTabRecord { 'mine-dark' }
+            Mock Clear-NewTabDefault { 'failed' }
+            Mock Write-WezTermTabModule { 'failed' }
+            Mock Get-WezTermModulePath { Join-Path $TestDrive 'terminalstyles.lua' }
+            script:Set-OlderRecord 'mine' 'WezTerm'
+            (Get-StyleDeletePlan -Name 'mine').WasDefault | Should -BeTrue -Because 'otherwise this is not the case it names'
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Yes 6>&1 | Out-String -Width 500
+            ([regex]::Matches($out, "Could not update WezTerm's module")).Count | Should -Be 1
+            ([regex]::Matches($out, "Tabs wearing 'mine-dark' still point at its old background")).Count | Should -Be 1
+        }
+
+        It 'finds the profile that wears the child by the colorScheme its own theme.json sets' {
+            script:Initialize-DarkFixture -ProfileScheme 'Dark Scheme'
+            [System.IO.File]::WriteAllText((Join-Path $script:darkDir 'theme.json'), '{"colorScheme":"Dark Scheme"}')
+            $text = [System.IO.File]::ReadAllText($script:fakeSettings) | ConvertFrom-Json
+            $text.schemes = @([pscustomobject]@{ name = 'Dark Scheme' })
+            [System.IO.File]::WriteAllText($script:fakeSettings, ($text | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+            script:Set-OlderRecord 'mine-dark'
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.ReapplyChild | Should -Be 'mine-dark' -Because 'only the scheme its theme.json sets finds the profile'
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $StyleName -eq 'mine-dark' -and $Target -eq 'PS' }
         }
 
         It 'tstyles help delete says the style in use is applied again' {
             $detail = (Get-TerminalStyleHelpData | Where-Object Name -eq 'delete').Detail -join ' '
-            $detail | Should -Match 'When the style in use was tuned from this one and its\s+background changes, it is applied again\.'
+            $detail | Should -Match 'On Windows Terminal and WezTerm, when the style in use was tuned\s+from this one and its background changes, it is applied again\.'
         }
     }
 }

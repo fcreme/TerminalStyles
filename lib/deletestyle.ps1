@@ -294,7 +294,12 @@ function Get-StyleBackgroundChild {
     a font-only or opacity-only tune included, which Get-StyleTuneChild skips
     because its sliders are 0. This asks Get-StyleBundledBackground where each
     style's image comes from instead of repeating its tiers, so the answer
-    cannot drift from what the apply will really paint. Only -NoFetch: the plan
+    cannot drift from what the apply will really paint. A style is affected
+    when its image's parent folder is $StyleDir, compared as the host
+    filesystem compares (Test-SameStyleDirectory, as Get-StyleTuneChild does),
+    so `tstyles delete MINE` still finds a child whose image sits under `mine`:
+    the resolver's first two tiers put the image directly in the folder, and
+    its cache tier is never the style folder. Only -NoFetch: the plan
     is built before the user confirms, and a prompt must not reach the network
     or write a cache or marker for a style they may keep.
 
@@ -320,7 +325,7 @@ function Get-StyleBackgroundChild {
         if (Test-SameStyleDirectory -A $s.FullName -B $StyleDir) { continue }
         $img = Get-StyleBundledBackground -StyleDir $s.FullName -NoFetch
         if (-not $img) { continue }
-        if (-not (Test-PathIsUnderRoot -Path $img -Root $StyleDir)) { continue }
+        if (-not (Test-SameStyleDirectory -A (Split-Path -Parent $img) -B $StyleDir)) { continue }
         $out += [pscustomobject]@{
             Name   = $s.Name
             Change = $(if ($switches) { 'switches' } else { 'loses' })
@@ -1209,6 +1214,8 @@ function Invoke-TerminalStyleDelete {
     # -KnownSchemeName carry the ownership the plan proved while it was still
     # there, or the reset refuses the one profile it is certain about and the
     # RESET line above is a lie.
+    $rewroteModule = $false
+    $moduleStatus = $null
     if ($plan.WasActive) {
         if ($plan.RevealDir) {
             Apply-StyleDirect -StyleName $plan.Name -Target $plan.ResetTarget
@@ -1232,6 +1239,8 @@ function Invoke-TerminalStyleDelete {
         } else {
             Clear-NewTabDefault -Kind (Get-TerminalKind) -PerTab $true
         }
+        $rewroteModule = $true
+        $moduleStatus = $status
         if ($status -eq 'failed') {
             Write-Host "  Could not update WezTerm's module: $(Get-WezTermModulePath)" -ForegroundColor Yellow
             Write-Host "  New tabs may still open in '$($plan.Name)' until it is writable." -ForegroundColor Yellow
@@ -1250,12 +1259,23 @@ function Invoke-TerminalStyleDelete {
             # default. The module is regenerated from the styles on disk, so the
             # child's background is read again; the new-tab default stays as
             # recorded.
-            $rec = Get-CurrentStyleRecord
-            $defaultStyle = if ($rec) { $rec.name } else { $null }
-            $status = Write-WezTermTabModule -DefaultStyle $defaultStyle
-            if ($status -eq 'failed') {
-                Write-Host "  Could not update WezTerm's module: $(Get-WezTermModulePath)" -ForegroundColor Yellow
-                Write-Host "  Tabs wearing '$($plan.ReapplyChild)' show no background until it is writable." -ForegroundColor Yellow
+            if ($rewroteModule) {
+                # The WasDefault branch above already regenerated the module
+                # after the move, and it reads every style's look from disk, the
+                # child's included. Writing again would do the same work twice
+                # and print "Could not update" twice; only the consequence for
+                # this child is new, so that is all a failure adds.
+                if ($moduleStatus -eq 'failed') {
+                    Write-Host "  Tabs wearing '$($plan.ReapplyChild)' still point at its old background, now in the trash, until it is writable." -ForegroundColor Yellow
+                }
+            } else {
+                $rec = Get-CurrentStyleRecord
+                $defaultStyle = if ($rec) { $rec.name } else { $null }
+                $status = Write-WezTermTabModule -DefaultStyle $defaultStyle
+                if ($status -eq 'failed') {
+                    Write-Host "  Could not update WezTerm's module: $(Get-WezTermModulePath)" -ForegroundColor Yellow
+                    Write-Host "  Tabs wearing '$($plan.ReapplyChild)' still point at its old background, now in the trash, until it is writable." -ForegroundColor Yellow
+                }
             }
         } else {
             Apply-StyleDirect -StyleName $plan.ReapplyChild -Target $plan.ReapplyTarget -KeepPrompt:$plan.ReapplyKeepPrompt
