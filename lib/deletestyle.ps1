@@ -528,7 +528,8 @@ function Get-StyleDeletePlan {
         @($plan.BackgroundChildren | ForEach-Object Name) -contains $current) {
         $reapply = $true
         if ($kind -eq 'WindowsTerminal') {
-            $childHeld = Get-StyleDeleteHolder -Target $Target -StyleName $current `                -ThemeScheme (Get-ThemeSchemeName -StyleDir (Get-StyleDir -StyleName $current))
+            $childScheme = Get-ThemeSchemeName -StyleDir (Get-StyleDir -StyleName $current)
+            $childHeld = Get-StyleDeleteHolder -Target $Target -StyleName $current -ThemeScheme $childScheme
             $reapply = $childHeld.Holder -in @('entry', 'defaults')
             if ($childHeld.Holder -eq 'defaults') { $plan.ReapplyTarget = 'defaults' }
         }
