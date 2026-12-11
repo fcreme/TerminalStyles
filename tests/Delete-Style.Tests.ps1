@@ -1768,6 +1768,149 @@ Describe 'the prompt names tuned styles that show this style''s background' {
 }
 
 
+# The delete moves a style's folder to the trash, and a tuned style with no image
+# of its own shows that folder's. If that tuned style is the one in use, the
+# terminal still names an image that is now in the trash until it is applied
+# again, so the delete does that once the move has landed.
+Describe 'deleting a style re-applies the tuned style in use that showed its background' {
+    InModuleScope TerminalStyles {
+        # The fixture, with `mine` carrying an image and `mine-dark` tuned from it
+        # and in use. Run again by a test that needs settings.json to differ; the
+        # real paths are kept by BeforeEach, once, so AfterEach puts back those.
+        function script:Initialize-DarkFixture {
+            param([string]$ProfileScheme = 'mine-dark', $Defaults = $null)
+            script:Initialize-ActiveStyleFixture -ProfileScheme $ProfileScheme -Schemes @('mine-dark') -Defaults $Defaults
+            [System.IO.File]::WriteAllBytes((Join-Path $script:mineDir 'background.png'), [byte[]](1, 2, 3, 4))
+            $dark = script:New-Style $script:root 'mine-dark'
+            [System.IO.File]::WriteAllText((Join-Path $dark 'tune.json'), '{"base":"mine"}')
+            [System.IO.File]::WriteAllText((Join-Path $dark 'profile.ps1'), '# dark prompt')
+            [System.IO.File]::WriteAllText($script:TStylesCurrent, '# dark prompt')
+            $script:darkDir = $dark
+        }
+
+        BeforeEach {
+            $script:realData    = $script:TStylesDataRoot
+            $script:realModule  = $script:TStylesModuleRoot
+            $script:realCurrent = $script:TStylesCurrent
+            script:Initialize-DarkFixture
+
+            Mock Get-TerminalKind             { 'WindowsTerminal' }
+            Mock Test-WezTermPerTab           { $false }
+            Mock Find-WTSettingsPath          { $script:fakeSettings }
+            Mock Get-CurrentWTProfileName     { 'PS' }
+            Mock Show-UpdateNoticeIfAvailable {}
+            Mock Reset-StyleDirect            {}
+            Mock Write-WezTermTabModule       { 'written' }
+            Mock Apply-StyleDirect            { $script:mineStillThere = Test-Path -LiteralPath $script:mineDir }
+        }
+        AfterEach {
+            $script:TStylesDataRoot   = $script:realData
+            $script:TStylesModuleRoot = $script:realModule
+            $script:TStylesCurrent    = $script:realCurrent
+        }
+
+        It 'applies the style in use again, after the move, to the profile that wears it' {
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.ReapplyChild  | Should -Be 'mine-dark'
+            $plan.ReapplyTarget | Should -Be 'PS'
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String -Width 500
+            $out | Should -Match "RE-APPLY 'mine-dark' now, because it is the style in use and its background changes"
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter {
+                $StyleName -eq 'mine-dark' -and $Target -eq 'PS' -and -not $KeepPrompt }
+            $script:mineStillThere | Should -BeFalse -Because 'the re-apply comes after the move lands'
+        }
+
+        It 'applies it to profiles.defaults when that is where it sits' {
+            script:Initialize-DarkFixture -ProfileScheme '' -Defaults ([pscustomobject]@{ colorScheme = 'mine-dark' })
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.ReapplyChild  | Should -Be 'mine-dark' -Because 'otherwise the target below measures nothing'
+            $plan.ReapplyTarget | Should -Be 'defaults'
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $Target -eq 'defaults' }
+        }
+
+        It 'applies nothing, and says nothing, when no profile wears it' {
+            script:Initialize-DarkFixture -ProfileScheme ''
+            (Get-StyleDeletePlan -Name 'mine' -Target 'PS').BackgroundChildren | ForEach-Object Name |
+                Should -Contain 'mine-dark' -Because 'otherwise this is not the case it names'
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.ReapplyChild | Should -BeNullOrEmpty
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String -Width 500
+            $out | Should -Not -Match 'RE-APPLY'
+            $out | Should -Match "'mine-dark' loses the background"
+            Should -Invoke Apply-StyleDirect -Times 0 -Exactly
+        }
+
+        It 'applies again without a prompt when none was loaded' {
+            [System.IO.File]::Delete($script:TStylesCurrent)
+            script:Set-OlderRecord 'mine-dark'
+            (Get-StyleDeletePlan -Name 'mine' -Target 'PS').ReapplyKeepPrompt | Should -BeTrue
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $KeepPrompt }
+        }
+
+        It 'applies nothing when the move fails' {
+            (Get-StyleDeletePlan -Name 'mine' -Target 'PS').ReapplyChild | Should -Be 'mine-dark' `
+                -Because 'otherwise the failed move below measures nothing'
+            Mock Move-StyleDirectoryToTrash { throw 'locked' }
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
+            Should -Invoke Move-StyleDirectoryToTrash -Times 1 -Exactly
+            Should -Invoke Apply-StyleDirect -Times 0 -Exactly
+        }
+
+        It 'applies nothing when the style in use shows no image from this folder' {
+            [System.IO.File]::WriteAllBytes((Join-Path $script:darkDir 'background.png'), [byte[]](5, 6, 7))
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.ReapplyChild | Should -BeNullOrEmpty
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
+            Should -Invoke Apply-StyleDirect -Times 0 -Exactly
+        }
+
+        It 'applies nothing on a terminal whose settings do not name the image' {
+            Mock Get-TerminalKind { 'Kitty' }
+            (Get-StyleDeletePlan -Name 'mine').ReapplyChild | Should -BeNullOrEmpty
+        }
+
+        It 'applies it again in WezTerm outside per-tab mode' {
+            Mock Get-TerminalKind { 'WezTerm' }
+            Mock Test-WezTermPerTab { $false }
+            Invoke-TerminalStyleDelete -Name 'mine' -Yes 6>&1 | Out-Null
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $StyleName -eq 'mine-dark' }
+            Should -Invoke Write-WezTermTabModule -Times 0 -Exactly
+        }
+
+        It 'rewrites the tab module with the new-tab default unchanged' {
+            Mock Get-TerminalKind { 'WezTerm' }
+            Mock Test-WezTermPerTab { $true }
+            Mock Get-WezTermTabRecord { 'mine-dark' }
+            script:Set-OlderRecord 'eva' 'WezTerm'
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Yes 6>&1 | Out-String -Width 500
+            $out | Should -Match "UPDATE WezTerm's tab module now, because 'mine-dark' is this tab's style and its background changes"
+            Should -Invoke Write-WezTermTabModule -Times 1 -Exactly -ParameterFilter { $DefaultStyle -eq 'eva' }
+            Should -Invoke Apply-StyleDirect -Times 0 -Exactly
+        }
+
+        It 'says so when the tab module cannot be written' {
+            Mock Get-TerminalKind { 'WezTerm' }
+            Mock Test-WezTermPerTab { $true }
+            Mock Get-WezTermTabRecord { 'mine-dark' }
+            Mock Write-WezTermTabModule { 'failed' }
+            Mock Get-WezTermModulePath { Join-Path $TestDrive 'terminalstyles.lua' }
+            script:Set-OlderRecord 'eva' 'WezTerm'
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Yes 6>&1 | Out-String -Width 500
+            $out | Should -Match "Could not update WezTerm's module: "
+            $out | Should -Match "Tabs wearing 'mine-dark' show no background until it is writable\."
+            Should -Invoke Write-WezTermTabModule -Times 1 -Exactly
+        }
+
+        It 'tstyles help delete says the style in use is applied again' {
+            $detail = (Get-TerminalStyleHelpData | Where-Object Name -eq 'delete').Detail -join ' '
+            $detail | Should -Match 'When the style in use was tuned from this one and its\s+background changes, it is applied again\.'
+        }
+    }
+}
+
+
 # The trash, read back.
 #
 # `tstyles delete` moves a style to .deleted/<name>-<timestamp> and says so, and

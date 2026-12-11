@@ -432,6 +432,7 @@ function Get-StyleDeletePlan {
         PerTab = $false; WasDefault = $false
         StyleHolder = $null; StyleTarget = $null; LoadsPrompt = $false; ResetTarget = $Target
         Children = @(); BackgroundChildren = @(); KeptCache = $null; KeptProfile = $null
+        ReapplyChild = $null; ReapplyTarget = $Target; ReapplyKeepPrompt = $false
         TrashPath = $null; Consequence = $null; SweepTargets = @()
         ErasesOwnCopy = $false
     }
@@ -473,7 +474,10 @@ function Get-StyleDeletePlan {
     # Captured BEFORE the move: Get-CurrentStyleName answers differently
     # afterwards, and in opposite directions depending on whether the name
     # survives.
-    try { $plan.WasActive = ((Get-CurrentStyleName) -eq $Name) } catch { }
+    # The same read feeds ReapplyChild below, which asks whether the style in use
+    # is a tuned child of this one.
+    $current = $null
+    try { $current = Get-CurrentStyleName; $plan.WasActive = ($current -eq $Name) } catch { }
 
     # The colorScheme this style's theme.json sets, read now for the same reason:
     # after the move there is no folder to read it from. It is the reset's proof
@@ -509,6 +513,30 @@ function Get-StyleDeletePlan {
     # the name survives the delete, and on what it resolves to if it does.
     $plan.Children = @(Get-StyleTuneChild -StyleDir $dir -RevealDir $plan.RevealDir)
     $plan.BackgroundChildren = @(Get-StyleBackgroundChild -StyleDir $dir -RevealDir $plan.RevealDir)
+
+    # The style in use is one of the styles whose background changes: the
+    # terminal's config still names an image that is about to be in the trash,
+    # so the delete applies it again once the move has landed. Only on the
+    # terminals whose config names the image. On Windows Terminal also only
+    # where a profile or profiles.defaults wears it; a style that is merely
+    # the record's answer is not painted anywhere, and applying it would paint
+    # a profile the user never styled. That holder answer also says where it
+    # goes: profiles.defaults when that is where it sits.
+    $kind = $null
+    try { $kind = Get-TerminalKind } catch { }
+    if ($current -and $kind -in @('WindowsTerminal', 'WezTerm') -and
+        @($plan.BackgroundChildren | ForEach-Object Name) -contains $current) {
+        $reapply = $true
+        if ($kind -eq 'WindowsTerminal') {
+            $childHeld = Get-StyleDeleteHolder -Target $Target -StyleName $current `                -ThemeScheme (Get-ThemeSchemeName -StyleDir (Get-StyleDir -StyleName $current))
+            $reapply = $childHeld.Holder -in @('entry', 'defaults')
+            if ($childHeld.Holder -eq 'defaults') { $plan.ReapplyTarget = 'defaults' }
+        }
+        if ($reapply) {
+            $plan.ReapplyChild = $current
+            $plan.ReapplyKeepPrompt = -not [System.IO.File]::Exists($script:TStylesCurrent)
+        }
+    }
 
     $cache = Get-StyleCacheDir -StyleName $Name
     if (Test-Path -LiteralPath $cache) { $plan.KeptCache = $cache }
@@ -734,7 +762,17 @@ function Show-StyleDeletePlan {
         }
     }
 
-        if ($Plan.KeptCache)   { Write-Host "  - KEEP $($Plan.KeptCache)" -ForegroundColor Gray }
+    # Directly after the lines that say the background changes: this is the
+    # action the delete takes about it.
+    if ($Plan.ReapplyChild) {
+        if ($Plan.PerTab) {
+            Write-Host ("  - UPDATE WezTerm's tab module now, because '{0}' is this tab's style and its background changes" -f $Plan.ReapplyChild) -ForegroundColor Yellow
+        } else {
+            Write-Host ("  - RE-APPLY '{0}' now, because it is the style in use and its background changes" -f $Plan.ReapplyChild) -ForegroundColor Yellow
+        }
+    }
+
+    if ($Plan.KeptCache)   { Write-Host "  - KEEP $($Plan.KeptCache)" -ForegroundColor Gray }
     if ($Plan.KeptProfile) { Write-Host "  - KEEP $($Plan.KeptProfile)" -ForegroundColor Gray }
     if ($Plan.IsLink) {
         Write-Host "  - This style is a symlink; only the link is moved, its target is untouched" -ForegroundColor Gray
@@ -1196,6 +1234,30 @@ function Invoke-TerminalStyleDelete {
         if ($status -eq 'failed') {
             Write-Host "  Could not update WezTerm's module: $(Get-WezTermModulePath)" -ForegroundColor Yellow
             Write-Host "  New tabs may still open in '$($plan.Name)' until it is writable." -ForegroundColor Yellow
+        }
+    }
+
+    # After the branches above, and only here, once the move has landed: the
+    # re-apply reads the child's background through its base's folder, so before
+    # the move it would name the image that is about to be in the trash. After
+    # the branches because they are about the style that was deleted; this is
+    # about a different one, which keeps its name.
+    if ($plan.ReapplyChild) {
+        if ($plan.PerTab) {
+            # Not Apply-StyleDirect: this tab is painted by the tab module, and
+            # a per-tab apply would also repaint the tab and rewrite the new-tab
+            # default. The module is regenerated from the styles on disk, so the
+            # child's background is read again; the new-tab default stays as
+            # recorded.
+            $rec = Get-CurrentStyleRecord
+            $defaultStyle = if ($rec) { $rec.name } else { $null }
+            $status = Write-WezTermTabModule -DefaultStyle $defaultStyle
+            if ($status -eq 'failed') {
+                Write-Host "  Could not update WezTerm's module: $(Get-WezTermModulePath)" -ForegroundColor Yellow
+                Write-Host "  Tabs wearing '$($plan.ReapplyChild)' show no background until it is writable." -ForegroundColor Yellow
+            }
+        } else {
+            Apply-StyleDirect -StyleName $plan.ReapplyChild -Target $plan.ReapplyTarget -KeepPrompt:$plan.ReapplyKeepPrompt
         }
     }
 }
