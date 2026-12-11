@@ -1670,6 +1670,103 @@ Describe 'the prompt describes what will actually happen to a tuned child' {
     }
 }
 
+# A tuned style with no image of its own shows its base's, found by name, so
+# deleting the base moves that image to the trash. The prompt named tuned
+# styles only for brightness and saturation, and not at all when both were 0.
+Describe 'the prompt names tuned styles that show this style''s background' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:savedData    = $script:TStylesDataRoot
+            $script:savedModule  = $script:TStylesModuleRoot
+            $script:savedCurrent = $script:TStylesCurrent
+
+            $script:caseRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            $script:dataRoot = Join-Path $script:caseRoot 'data'
+            $script:modRoot  = Join-Path $script:caseRoot 'mod'
+            $script:TStylesDataRoot   = $script:dataRoot
+            $script:TStylesModuleRoot = $script:modRoot
+            $script:TStylesCurrent    = Join-Path $script:caseRoot 'current-style.ps1'
+
+            Mock Invoke-WebRequest { throw 'no network in tests' }
+
+            $png = [byte[]](1, 2, 3, 4)
+            $script:bundledEva = script:New-Style $script:modRoot 'eva'
+            $script:userEva    = script:New-Style $script:dataRoot 'eva' -Tuned
+            [System.IO.File]::WriteAllBytes((Join-Path $script:userEva 'background.png'), $png)
+            $script:evaNight   = script:New-Style $script:dataRoot 'eva-night'
+            [System.IO.File]::WriteAllText((Join-Path $script:evaNight 'tune.json'), '{"base":"eva"}')
+
+            $mine = script:New-Style $script:dataRoot 'mine' -Tuned
+            [System.IO.File]::WriteAllBytes((Join-Path $mine 'background.png'), $png)
+            $dark = script:New-Style $script:dataRoot 'mine-dark'
+            [System.IO.File]::WriteAllText((Join-Path $dark 'tune.json'), '{"base":"mine","brightness":-20,"saturation":0}')
+            $font = script:New-Style $script:dataRoot 'mine-font'
+            [System.IO.File]::WriteAllText((Join-Path $font 'tune.json'), '{"base":"mine"}')
+            $own = script:New-Style $script:dataRoot 'mine-own'
+            [System.IO.File]::WriteAllText((Join-Path $own 'tune.json'), '{"base":"mine"}')
+            [System.IO.File]::WriteAllBytes((Join-Path $own 'background.png'), $png)
+        }
+        AfterEach {
+            $script:TStylesDataRoot   = $script:savedData
+            $script:TStylesModuleRoot = $script:savedModule
+            $script:TStylesCurrent    = $script:savedCurrent
+        }
+
+        It 'names every style showing an image from this folder, font-only tunes included' {
+            $rows = @(Get-StyleBackgroundChild -StyleDir (Get-StyleDir -StyleName 'mine'))
+            @($rows | ForEach-Object Name) | Should -Be @('mine-dark', 'mine-font')
+            @($rows | ForEach-Object Change) | Should -Be @('loses', 'loses')
+        }
+
+        It 'says loses, and the resolver agrees once the folder is gone' {
+            $plan = Get-StyleDeletePlan -Name 'mine'
+            @($plan.BackgroundChildren | ForEach-Object Name) | Should -Contain 'mine-font'
+            $out = Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String -Width 500
+            $out | Should -Match "- 'mine-font' loses the background it shows from 'mine'"
+            $out | Should -Not -Match "'mine-own'"
+            Move-StyleDirectoryToTrash -Plan $plan
+            Get-StyleBundledBackground -StyleDir (Get-StyleDir -StyleName 'mine-font') -NoFetch | Should -BeNullOrEmpty
+        }
+
+        It 'says switches when the bundled style has an image, and the resolver agrees' {
+            [System.IO.File]::WriteAllBytes((Join-Path $script:bundledEva 'background.png'), [byte[]](9, 9, 9))
+            $plan = Get-StyleDeletePlan -Name 'eva'
+            $plan.RevealDir | Should -Not -BeNullOrEmpty
+            $out = Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String -Width 500
+            $out | Should -Match "- 'eva-night' shows the bundled 'eva' background instead of the one from your 'eva'"
+            Move-StyleDirectoryToTrash -Plan $plan
+            Get-StyleBundledBackground -StyleDir (Get-StyleDir -StyleName 'eva-night') -NoFetch |
+                Should -BeLike (Join-Path $script:modRoot '*')
+        }
+
+        It 'says switches for a bundled style not downloaded yet' {
+            # bundled eva has no image, no cache, no marker: Test-StyleResolved is false
+            (@(Get-StyleBackgroundChild -StyleDir (Get-StyleDir -StyleName 'eva') -RevealDir (Join-Path (Join-Path $script:modRoot 'styles') 'eva'))[0]).Change |
+                Should -Be 'switches'
+        }
+
+        It 'says loses when the bundled style is known to have no image' {
+            $cache = Get-StyleCacheDir -StyleName 'eva'
+            New-Item -ItemType Directory -Path $cache -Force | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $cache '.no-background'),
+                ('{"schemaVersion":1,"kind":"absent","at":"' + [datetime]::UtcNow.ToString('o') + '"}'))
+            (@(Get-StyleBackgroundChild -StyleDir (Get-StyleDir -StyleName 'eva') -RevealDir (Join-Path (Join-Path $script:modRoot 'styles') 'eva'))[0]).Change |
+                Should -Be 'loses'
+        }
+
+        It 'plans without fetching or writing anything' {
+            Get-StyleDeletePlan -Name 'eva' | Out-Null
+            Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+            Test-Path -LiteralPath (Get-StyleCacheDir -StyleName 'eva') | Should -BeFalse
+        }
+
+        It 'tstyles help delete names the background too' {
+            $detail = (Get-TerminalStyleHelpData | Where-Object Name -eq 'delete').Detail -join ' '
+            $detail | Should -Match 'or the background it\s+shows from this one'
+        }
+    }
+}
+
 
 # The trash, read back.
 #

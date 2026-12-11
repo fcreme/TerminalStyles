@@ -283,6 +283,52 @@ function Get-StyleTuneChild {
     return @($out)
 }
 
+function Get-StyleBackgroundChild {
+    <#
+    .SYNOPSIS
+    Styles that show an image from $StyleDir, and what the delete does to it.
+
+    .DESCRIPTION
+    A tuned style with no image of its own shows its base's, found by name, so
+    moving $StyleDir to the trash takes that image from every style showing it:
+    a font-only or opacity-only tune included, which Get-StyleTuneChild skips
+    because its sliders are 0. This asks Get-StyleBundledBackground where each
+    style's image comes from instead of repeating its tiers, so the answer
+    cannot drift from what the apply will really paint. Only -NoFetch: the plan
+    is built before the user confirms, and a prompt must not reach the network
+    or write a cache or marker for a style they may keep.
+
+    Change is 'switches' when the name will resolve to -RevealDir and that
+    style would show an image (its own, or one not downloaded yet), else
+    'loses'.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$StyleDir,
+        # Where the name will resolve after the delete, when it survives at all.
+        [AllowEmptyString()][AllowNull()][string]$RevealDir
+    )
+
+    $switches = $false
+    if ($RevealDir) {
+        $own = Get-StyleBundledBackground -StyleDir $RevealDir -NoInherit -NoFetch
+        $switches = [bool]$own -or -not (Test-StyleResolved -StyleDir $RevealDir -NoInherit)
+    }
+
+    $out = @()
+    foreach ($s in (Get-AvailableStyles)) {
+        if (Test-SameStyleDirectory -A $s.FullName -B $StyleDir) { continue }
+        $img = Get-StyleBundledBackground -StyleDir $s.FullName -NoFetch
+        if (-not $img) { continue }
+        if (-not (Test-PathIsUnderRoot -Path $img -Root $StyleDir)) { continue }
+        $out += [pscustomobject]@{
+            Name   = $s.Name
+            Change = $(if ($switches) { 'switches' } else { 'loses' })
+        }
+    }
+    return @($out)
+}
+
 function Test-PathIsStyleDirChild {
     <#
     .SYNOPSIS
@@ -385,7 +431,7 @@ function Get-StyleDeletePlan {
         IsLink = $false; RevealDir = $null; WasActive = $false; SchemeName = $null
         PerTab = $false; WasDefault = $false
         StyleHolder = $null; StyleTarget = $null; LoadsPrompt = $false; ResetTarget = $Target
-        Children = @(); KeptCache = $null; KeptProfile = $null
+        Children = @(); BackgroundChildren = @(); KeptCache = $null; KeptProfile = $null
         TrashPath = $null; Consequence = $null; SweepTargets = @()
         ErasesOwnCopy = $false
     }
@@ -462,6 +508,7 @@ function Get-StyleDeletePlan {
     # After RevealDir on purpose: what a tuned child keeps depends on whether
     # the name survives the delete, and on what it resolves to if it does.
     $plan.Children = @(Get-StyleTuneChild -StyleDir $dir -RevealDir $plan.RevealDir)
+    $plan.BackgroundChildren = @(Get-StyleBackgroundChild -StyleDir $dir -RevealDir $plan.RevealDir)
 
     $cache = Get-StyleCacheDir -StyleName $Name
     if (Test-Path -LiteralPath $cache) { $plan.KeptCache = $cache }
@@ -679,7 +726,15 @@ function Show-StyleDeletePlan {
         }
     }
 
-    if ($Plan.KeptCache)   { Write-Host "  - KEEP $($Plan.KeptCache)" -ForegroundColor Gray }
+    foreach ($b in $Plan.BackgroundChildren) {
+        if ($b.Change -eq 'switches') {
+            Write-Host ("  - '{0}' shows the bundled '{1}' background instead of the one from your '{1}'" -f $b.Name, $Plan.Name) -ForegroundColor Yellow
+        } else {
+            Write-Host ("  - '{0}' loses the background it shows from '{1}'" -f $b.Name, $Plan.Name) -ForegroundColor Yellow
+        }
+    }
+
+        if ($Plan.KeptCache)   { Write-Host "  - KEEP $($Plan.KeptCache)" -ForegroundColor Gray }
     if ($Plan.KeptProfile) { Write-Host "  - KEEP $($Plan.KeptProfile)" -ForegroundColor Gray }
     if ($Plan.IsLink) {
         Write-Host "  - This style is a symlink; only the link is moved, its target is untouched" -ForegroundColor Gray
