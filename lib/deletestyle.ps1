@@ -283,6 +283,57 @@ function Get-StyleTuneChild {
     return @($out)
 }
 
+function Get-StyleBackgroundChild {
+    <#
+    .SYNOPSIS
+    Styles that show an image from $StyleDir, and what the delete does to it.
+
+    .DESCRIPTION
+    A tuned style with no image of its own shows its base's, found by name, so
+    moving $StyleDir to the trash takes that image from every style showing it:
+    a font-only or opacity-only tune included, which Get-StyleTuneChild skips
+    because its sliders are 0. This asks Get-StyleBundledBackground where each
+    style's image comes from instead of repeating its tiers, so the answer
+    cannot drift from what the apply will really paint. A style is affected
+    when its image's parent folder is $StyleDir, compared as the host
+    filesystem compares (Test-SameStyleDirectory, as Get-StyleTuneChild does),
+    so `tstyles delete MINE` still finds a child whose image sits under `mine`:
+    the resolver's first two tiers put the image directly in the folder, and
+    its cache tier is never the style folder. Only -NoFetch: the plan
+    is built before the user confirms, and a prompt must not reach the network
+    or write a cache or marker for a style they may keep.
+
+    Change is 'switches' when the name will resolve to -RevealDir and that
+    style would show an image (its own, or one not downloaded yet), else
+    'loses'.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$StyleDir,
+        # Where the name will resolve after the delete, when it survives at all.
+        [AllowEmptyString()][AllowNull()][string]$RevealDir
+    )
+
+    $switches = $false
+    if ($RevealDir) {
+        $own = Get-StyleBundledBackground -StyleDir $RevealDir -NoInherit -NoFetch
+        $switches = [bool]$own -or -not (Test-StyleResolved -StyleDir $RevealDir -NoInherit)
+    }
+
+    $out = @()
+    foreach ($s in (Get-AvailableStyles)) {
+        if (Test-SameStyleDirectory -A $s.FullName -B $StyleDir) { continue }
+        $img = Get-StyleBundledBackground -StyleDir $s.FullName -NoFetch
+        if (-not $img) { continue }
+        if (-not (Test-SameStyleDirectory -A (Split-Path -Parent $img) -B $StyleDir)) { continue }
+        $out += [pscustomobject]@{
+            Name   = $s.Name
+            Change = $(if ($switches) { 'switches' } else { 'loses' })
+        }
+    }
+    return @($out)
+}
+
 function Test-PathIsStyleDirChild {
     <#
     .SYNOPSIS
@@ -385,8 +436,10 @@ function Get-StyleDeletePlan {
         IsLink = $false; RevealDir = $null; WasActive = $false; SchemeName = $null
         PerTab = $false; WasDefault = $false
         StyleHolder = $null; StyleTarget = $null; LoadsPrompt = $false; ResetTarget = $Target
-        Children = @(); KeptCache = $null; KeptProfile = $null
+        Children = @(); BackgroundChildren = @(); KeptCache = $null; KeptProfile = $null
+        ReapplyChild = $null; ReapplyTarget = $Target; ReapplyKeepPrompt = $false
         TrashPath = $null; Consequence = $null; SweepTargets = @()
+        ErasesOwnCopy = $false
     }
 
     # Before Get-StyleDir: its parameter is a Mandatory [string], so an empty
@@ -426,7 +479,10 @@ function Get-StyleDeletePlan {
     # Captured BEFORE the move: Get-CurrentStyleName answers differently
     # afterwards, and in opposite directions depending on whether the name
     # survives.
-    try { $plan.WasActive = ((Get-CurrentStyleName) -eq $Name) } catch { }
+    # The same read feeds ReapplyChild below, which asks whether the style in use
+    # is a tuned child of this one.
+    $current = $null
+    try { $current = Get-CurrentStyleName; $plan.WasActive = ($current -eq $Name) } catch { }
 
     # The colorScheme this style's theme.json sets, read now for the same reason:
     # after the move there is no folder to read it from. It is the reset's proof
@@ -461,6 +517,32 @@ function Get-StyleDeletePlan {
     # After RevealDir on purpose: what a tuned child keeps depends on whether
     # the name survives the delete, and on what it resolves to if it does.
     $plan.Children = @(Get-StyleTuneChild -StyleDir $dir -RevealDir $plan.RevealDir)
+    $plan.BackgroundChildren = @(Get-StyleBackgroundChild -StyleDir $dir -RevealDir $plan.RevealDir)
+
+    # The style in use is one of the styles whose background changes: the
+    # terminal's config still names an image that is about to be in the trash,
+    # so the delete applies it again once the move has landed. Only on the
+    # terminals whose config names the image. On Windows Terminal also only
+    # where a profile or profiles.defaults wears it; a style that is merely
+    # the record's answer is not painted anywhere, and applying it would paint
+    # a profile the user never styled. That holder answer also says where it
+    # goes: profiles.defaults when that is where it sits.
+    $kind = $null
+    try { $kind = Get-TerminalKind } catch { }
+    if ($current -and $kind -in @('WindowsTerminal', 'WezTerm') -and
+        @($plan.BackgroundChildren | ForEach-Object Name) -contains $current) {
+        $reapply = $true
+        if ($kind -eq 'WindowsTerminal') {
+            $childScheme = Get-ThemeSchemeName -StyleDir (Get-StyleDir -StyleName $current)
+            $childHeld = Get-StyleDeleteHolder -Target $Target -StyleName $current -ThemeScheme $childScheme
+            $reapply = $childHeld.Holder -in @('entry', 'defaults')
+            if ($childHeld.Holder -eq 'defaults') { $plan.ReapplyTarget = 'defaults' }
+        }
+        if ($reapply) {
+            $plan.ReapplyChild = $current
+            $plan.ReapplyKeepPrompt = -not [System.IO.File]::Exists($script:TStylesCurrent)
+        }
+    }
 
     $cache = Get-StyleCacheDir -StyleName $Name
     if (Test-Path -LiteralPath $cache) { $plan.KeptCache = $cache }
@@ -468,7 +550,11 @@ function Get-StyleDeletePlan {
     if (Test-Path -LiteralPath $prof) { $plan.KeptProfile = $prof }
 
     # What confirming this delete will also erase for good.
-    $plan.SweepTargets = @(Get-StyleTrashSweepTarget)
+    # One clock for both reads, so the ERASE lines and the closing line cannot
+    # disagree about which folders are past their days.
+    $now = Get-Date
+    $plan.SweepTargets = @(Get-StyleTrashSweepTarget -Now $now)
+    $plan.ErasesOwnCopy = (@(Get-StyleTrashEntry -Now $now | Where-Object { $_.Expired -and $_.StyleName -eq $Name }).Count -gt 0)
 
     # InvariantCulture, because Get-StyleTrashTimestamp reads this back with it.
     # `Get-Date -Format` formats through CurrentCulture, and therefore through
@@ -533,7 +619,7 @@ function Get-StyleTrashEntry {
         # and neither listing it as recoverable nor offering to move it is honest.
         if (-not (Test-PathIsStyleDirChild -Path $d.FullName -Root $trashRoot)) { continue }
 
-        $deletedAt = Get-StyleTrashTimestamp -Name $d.Name -Fallback $d.LastWriteTime
+        $deletedAt = Get-StyleTrashTimestamp -Name $d.Name -Fallback $d.LastWriteTime -Now $Now
         $expiresAt = $deletedAt.AddDays($script:TStylesTrashKeepDays)
 
         # The name WITHOUT the stamp this tool appended. A restore lands at
@@ -674,6 +760,24 @@ function Show-StyleDeletePlan {
         }
     }
 
+    foreach ($b in $Plan.BackgroundChildren) {
+        if ($b.Change -eq 'switches') {
+            Write-Host ("  - '{0}' shows the bundled '{1}' background instead of the one from your '{1}'" -f $b.Name, $Plan.Name) -ForegroundColor Yellow
+        } else {
+            Write-Host ("  - '{0}' loses the background it shows from '{1}'" -f $b.Name, $Plan.Name) -ForegroundColor Yellow
+        }
+    }
+
+    # Directly after the lines that say the background changes: this is the
+    # action the delete takes about it.
+    if ($Plan.ReapplyChild) {
+        if ($Plan.PerTab) {
+            Write-Host ("  - UPDATE WezTerm's tab module now, because '{0}' is this tab's style and its background changes" -f $Plan.ReapplyChild) -ForegroundColor Yellow
+        } else {
+            Write-Host ("  - RE-APPLY '{0}' now, because it is the style in use and its background changes" -f $Plan.ReapplyChild) -ForegroundColor Yellow
+        }
+    }
+
     if ($Plan.KeptCache)   { Write-Host "  - KEEP $($Plan.KeptCache)" -ForegroundColor Gray }
     if ($Plan.KeptProfile) { Write-Host "  - KEEP $($Plan.KeptProfile)" -ForegroundColor Gray }
     if ($Plan.IsLink) {
@@ -690,7 +794,14 @@ function Show-StyleDeletePlan {
     # Scoped to THIS style. Unqualified, it was the opposite of what the line
     # above describes. It named the undo as a file-manager move because that was
     # the only undo there was; `tstyles restore` is the one the tool performs.
-    Write-Host "  - Nothing of '$($Plan.Name)' is erased: tstyles restore $($Plan.Name) puts it back." -ForegroundColor Gray
+    # When one of the ERASE lines above is an earlier deletion of this same name,
+    # "nothing of it is erased" contradicts that line; what is kept is the copy
+    # being deleted now.
+    if ($Plan.ErasesOwnCopy) {
+        Write-Host "  - The '$($Plan.Name)' you are deleting now is not erased: tstyles restore $($Plan.Name) puts it back." -ForegroundColor Gray
+    } else {
+        Write-Host "  - Nothing of '$($Plan.Name)' is erased: tstyles restore $($Plan.Name) puts it back." -ForegroundColor Gray
+    }
     Write-Host ""
 }
 
@@ -721,11 +832,24 @@ function Get-StyleTrashTimestamp {
     Anything whose name does not carry a stamp -- trash from before this, or a
     folder some other hand put there -- falls back to LastWriteTime, which is
     the previous behaviour rather than a folder that can never be swept.
+
+    A stamp that lies in the future is not believed either. Releases 0.8.20 to
+    0.8.23 wrote it in the current culture's calendar, and th-TH (the Thai
+    Buddhist calendar) writes the year 2569; read back with the invariant
+    Gregorian culture that is a date 543 years away, so the folder never
+    expired, was listed with about 198,000 days left, and sorted ahead of a
+    newer deletion of the same name. A clock that was set wrong yields the same
+    thing. Anything later than $Now plus one day takes the Fallback, the same
+    as an unstamped folder. The day is slack, not a guess: stamps are local
+    time, and a move east puts a fresh one hours ahead of the clock. There is
+    no lower bound. A stamp that is too early only expires a folder sooner,
+    and the delete lists every folder it erases before anyone confirms.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][AllowEmptyString()][string]$Name,
-        [Parameter(Mandatory)][datetime]$Fallback
+        [Parameter(Mandatory)][datetime]$Fallback,
+        [datetime]$Now = (Get-Date)
     )
 
     # [regex]::Match rather than -match: the automatic $Matches is shared state,
@@ -738,6 +862,7 @@ function Get-StyleTrashTimestamp {
                                       [cultureinfo]::InvariantCulture,
                                       [System.Globalization.DateTimeStyles]::None,
                                       [ref]$parsed)) {
+            if ($parsed -gt $Now.AddDays(1)) { return $Fallback }
             return $parsed
         }
     }
@@ -1089,6 +1214,8 @@ function Invoke-TerminalStyleDelete {
     # -KnownSchemeName carry the ownership the plan proved while it was still
     # there, or the reset refuses the one profile it is certain about and the
     # RESET line above is a lie.
+    $rewroteModule = $false
+    $moduleStatus = $null
     if ($plan.WasActive) {
         if ($plan.RevealDir) {
             Apply-StyleDirect -StyleName $plan.Name -Target $plan.ResetTarget
@@ -1112,9 +1239,46 @@ function Invoke-TerminalStyleDelete {
         } else {
             Clear-NewTabDefault -Kind (Get-TerminalKind) -PerTab $true
         }
+        $rewroteModule = $true
+        $moduleStatus = $status
         if ($status -eq 'failed') {
             Write-Host "  Could not update WezTerm's module: $(Get-WezTermModulePath)" -ForegroundColor Yellow
             Write-Host "  New tabs may still open in '$($plan.Name)' until it is writable." -ForegroundColor Yellow
+        }
+    }
+
+    # After the branches above, and only here, once the move has landed: the
+    # re-apply reads the child's background through its base's folder, so before
+    # the move it would name the image that is about to be in the trash. After
+    # the branches because they are about the style that was deleted; this is
+    # about a different one, which keeps its name.
+    if ($plan.ReapplyChild) {
+        if ($plan.PerTab) {
+            # Not Apply-StyleDirect: this tab is painted by the tab module, and
+            # a per-tab apply would also repaint the tab and rewrite the new-tab
+            # default. The module is regenerated from the styles on disk, so the
+            # child's background is read again; the new-tab default stays as
+            # recorded.
+            if ($rewroteModule) {
+                # The WasDefault branch above already regenerated the module
+                # after the move, and it reads every style's look from disk, the
+                # child's included. Writing again would do the same work twice
+                # and print "Could not update" twice; only the consequence for
+                # this child is new, so that is all a failure adds.
+                if ($moduleStatus -eq 'failed') {
+                    Write-Host "  Tabs wearing '$($plan.ReapplyChild)' still point at its old background, now in the trash, until it is writable." -ForegroundColor Yellow
+                }
+            } else {
+                $rec = Get-CurrentStyleRecord
+                $defaultStyle = if ($rec) { $rec.name } else { $null }
+                $status = Write-WezTermTabModule -DefaultStyle $defaultStyle
+                if ($status -eq 'failed') {
+                    Write-Host "  Could not update WezTerm's module: $(Get-WezTermModulePath)" -ForegroundColor Yellow
+                    Write-Host "  Tabs wearing '$($plan.ReapplyChild)' still point at its old background, now in the trash, until it is writable." -ForegroundColor Yellow
+                }
+            }
+        } else {
+            Apply-StyleDirect -StyleName $plan.ReapplyChild -Target $plan.ReapplyTarget -KeepPrompt:$plan.ReapplyKeepPrompt
         }
     }
 }

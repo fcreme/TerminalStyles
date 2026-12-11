@@ -416,6 +416,21 @@ Describe 'the trash sweep measures time since deletion, not since the style was 
         }
 
         Context 'Get-StyleTrashTimestamp' {
+            It 'falls back for a stamp more than a day in the future' {
+                # Releases 0.8.20-0.8.23 stamped in the current culture; th-TH writes 2569.
+                $now = [datetime]::new(2026, 12, 10, 12, 0, 0)
+                $fb  = [datetime]::new(2026, 11, 1)
+                Get-StyleTrashTimestamp -Name 'mine-25691210-120000' -Fallback $fb -Now $now | Should -Be $fb
+                Get-StyleTrashTimestamp -Name 'mine-20261212-120000' -Fallback $fb -Now $now | Should -Be $fb
+            }
+
+            It 'still reads a stamp less than a day ahead' {
+                # Stamps are local time; a move east puts a fresh one hours ahead.
+                $now = [datetime]::new(2026, 12, 10, 12, 0, 0)
+                Get-StyleTrashTimestamp -Name 'mine-20261211-000000' -Fallback ([datetime]::new(2020, 1, 1)) -Now $now |
+                    Should -Be ([datetime]::new(2026, 12, 11, 0, 0, 0))
+            }
+
             It 'reads the deletion time out of the trash folder name' {
                 Get-StyleTrashTimestamp -Name 'mine-20260401-131415' -Fallback (Get-Date).AddDays(-30) |
                     Should -Be ([datetime]::new(2026, 4, 1, 13, 14, 15))
@@ -1655,6 +1670,300 @@ Describe 'the prompt describes what will actually happen to a tuned child' {
     }
 }
 
+# A tuned style with no image of its own shows its base's, found by name, so
+# deleting the base moves that image to the trash. The prompt named tuned
+# styles only for brightness and saturation, and not at all when both were 0.
+Describe 'the prompt names tuned styles that show this style''s background' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:savedData    = $script:TStylesDataRoot
+            $script:savedModule  = $script:TStylesModuleRoot
+            $script:savedCurrent = $script:TStylesCurrent
+
+            $script:caseRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            $script:dataRoot = Join-Path $script:caseRoot 'data'
+            $script:modRoot  = Join-Path $script:caseRoot 'mod'
+            $script:TStylesDataRoot   = $script:dataRoot
+            $script:TStylesModuleRoot = $script:modRoot
+            $script:TStylesCurrent    = Join-Path $script:caseRoot 'current-style.ps1'
+
+            Mock Invoke-WebRequest { throw 'no network in tests' }
+
+            $png = [byte[]](1, 2, 3, 4)
+            $script:bundledEva = script:New-Style $script:modRoot 'eva'
+            $script:userEva    = script:New-Style $script:dataRoot 'eva' -Tuned
+            [System.IO.File]::WriteAllBytes((Join-Path $script:userEva 'background.png'), $png)
+            $script:evaNight   = script:New-Style $script:dataRoot 'eva-night'
+            [System.IO.File]::WriteAllText((Join-Path $script:evaNight 'tune.json'), '{"base":"eva"}')
+
+            $mine = script:New-Style $script:dataRoot 'mine' -Tuned
+            [System.IO.File]::WriteAllBytes((Join-Path $mine 'background.png'), $png)
+            $dark = script:New-Style $script:dataRoot 'mine-dark'
+            [System.IO.File]::WriteAllText((Join-Path $dark 'tune.json'), '{"base":"mine","brightness":-20,"saturation":0}')
+            $font = script:New-Style $script:dataRoot 'mine-font'
+            [System.IO.File]::WriteAllText((Join-Path $font 'tune.json'), '{"base":"mine"}')
+            $own = script:New-Style $script:dataRoot 'mine-own'
+            [System.IO.File]::WriteAllText((Join-Path $own 'tune.json'), '{"base":"mine"}')
+            [System.IO.File]::WriteAllBytes((Join-Path $own 'background.png'), $png)
+        }
+        AfterEach {
+            $script:TStylesDataRoot   = $script:savedData
+            $script:TStylesModuleRoot = $script:savedModule
+            $script:TStylesCurrent    = $script:savedCurrent
+        }
+
+        It 'names every style showing an image from this folder, font-only tunes included' {
+            $rows = @(Get-StyleBackgroundChild -StyleDir (Get-StyleDir -StyleName 'mine'))
+            @($rows | ForEach-Object Name) | Should -Be @('mine-dark', 'mine-font')
+            @($rows | ForEach-Object Change) | Should -Be @('loses', 'loses')
+        }
+
+        It 'finds the children of a folder whose name is spelled in another case, as far as the host filesystem sees one folder' {
+            $real = Get-StyleDir -StyleName 'mine'
+            $miscased = Join-Path (Join-Path $script:dataRoot 'styles') 'MINE'
+            $expected = @(Get-StyleBackgroundChild -StyleDir $real | ForEach-Object Name)
+            $expected.Count | Should -BeGreaterThan 0 -Because 'otherwise the comparison below measures nothing'
+            $got = @(Get-StyleBackgroundChild -StyleDir $miscased | ForEach-Object Name)
+            if (Test-SameStyleDirectory -A $miscased -B $real) {
+                $got | Should -Be $expected
+            } else {
+                $got.Count | Should -Be 0
+            }
+        }
+
+        It 'says loses, and the resolver agrees once the folder is gone' {
+            $plan = Get-StyleDeletePlan -Name 'mine'
+            @($plan.BackgroundChildren | ForEach-Object Name) | Should -Contain 'mine-font'
+            $out = Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String -Width 500
+            $out | Should -Match "- 'mine-font' loses the background it shows from 'mine'"
+            $out | Should -Not -Match "'mine-own'"
+            Move-StyleDirectoryToTrash -Plan $plan
+            Get-StyleBundledBackground -StyleDir (Get-StyleDir -StyleName 'mine-font') -NoFetch | Should -BeNullOrEmpty
+        }
+
+        It 'says switches when the bundled style has an image, and the resolver agrees' {
+            [System.IO.File]::WriteAllBytes((Join-Path $script:bundledEva 'background.png'), [byte[]](9, 9, 9))
+            $plan = Get-StyleDeletePlan -Name 'eva'
+            $plan.RevealDir | Should -Not -BeNullOrEmpty
+            $out = Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String -Width 500
+            $out | Should -Match "- 'eva-night' shows the bundled 'eva' background instead of the one from your 'eva'"
+            Move-StyleDirectoryToTrash -Plan $plan
+            Get-StyleBundledBackground -StyleDir (Get-StyleDir -StyleName 'eva-night') -NoFetch |
+                Should -BeLike (Join-Path $script:modRoot '*')
+        }
+
+        It 'says switches for a bundled style not downloaded yet' {
+            # bundled eva has no image, no cache, no marker: Test-StyleResolved is false
+            (@(Get-StyleBackgroundChild -StyleDir (Get-StyleDir -StyleName 'eva') -RevealDir (Join-Path (Join-Path $script:modRoot 'styles') 'eva'))[0]).Change |
+                Should -Be 'switches'
+        }
+
+        It 'says loses when the bundled style is known to have no image' {
+            $cache = Get-StyleCacheDir -StyleName 'eva'
+            New-Item -ItemType Directory -Path $cache -Force | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $cache '.no-background'),
+                ('{"schemaVersion":1,"kind":"absent","at":"' + [datetime]::UtcNow.ToString('o') + '"}'))
+            (@(Get-StyleBackgroundChild -StyleDir (Get-StyleDir -StyleName 'eva') -RevealDir (Join-Path (Join-Path $script:modRoot 'styles') 'eva'))[0]).Change |
+                Should -Be 'loses'
+        }
+
+        It 'plans without fetching or writing anything' {
+            Get-StyleDeletePlan -Name 'eva' | Out-Null
+            Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+            Test-Path -LiteralPath (Get-StyleCacheDir -StyleName 'eva') | Should -BeFalse
+        }
+
+        It 'tstyles help delete names the background too' {
+            $detail = (Get-TerminalStyleHelpData | Where-Object Name -eq 'delete').Detail -join ' '
+            $detail | Should -Match 'or the background it\s+shows from this one'
+        }
+    }
+}
+
+# The delete moves a style's folder to the trash, and a tuned style with no image
+# of its own shows that folder's. If that tuned style is the one in use, the
+# terminal still names an image that is now in the trash until it is applied
+# again, so the delete does that once the move has landed.
+Describe 'deleting a style re-applies the tuned style in use that showed its background' {
+    InModuleScope TerminalStyles {
+        # The fixture, with `mine` carrying an image and `mine-dark` tuned from it
+        # and in use. Run again by a test that needs settings.json to differ; the
+        # real paths are kept by BeforeEach, once, so AfterEach puts back those.
+        function script:Initialize-DarkFixture {
+            param([string]$ProfileScheme = 'mine-dark', $Defaults = $null)
+            script:Initialize-ActiveStyleFixture -ProfileScheme $ProfileScheme -Schemes @('mine-dark') -Defaults $Defaults
+            [System.IO.File]::WriteAllBytes((Join-Path $script:mineDir 'background.png'), [byte[]](1, 2, 3, 4))
+            $dark = script:New-Style $script:root 'mine-dark'
+            [System.IO.File]::WriteAllText((Join-Path $dark 'tune.json'), '{"base":"mine"}')
+            [System.IO.File]::WriteAllText((Join-Path $dark 'profile.ps1'), '# dark prompt')
+            [System.IO.File]::WriteAllText($script:TStylesCurrent, '# dark prompt')
+            $script:darkDir = $dark
+        }
+
+        BeforeEach {
+            $script:realData    = $script:TStylesDataRoot
+            $script:realModule  = $script:TStylesModuleRoot
+            $script:realCurrent = $script:TStylesCurrent
+            script:Initialize-DarkFixture
+
+            Mock Get-TerminalKind             { 'WindowsTerminal' }
+            Mock Test-WezTermPerTab           { $false }
+            Mock Find-WTSettingsPath          { $script:fakeSettings }
+            Mock Get-CurrentWTProfileName     { 'PS' }
+            Mock Show-UpdateNoticeIfAvailable {}
+            Mock Reset-StyleDirect            {}
+            Mock Write-WezTermTabModule       { 'written' }
+            Mock Apply-StyleDirect            { $script:mineStillThere = Test-Path -LiteralPath $script:mineDir }
+        }
+        AfterEach {
+            $script:TStylesDataRoot   = $script:realData
+            $script:TStylesModuleRoot = $script:realModule
+            $script:TStylesCurrent    = $script:realCurrent
+        }
+
+        It 'applies the style in use again, after the move, to the profile that wears it' {
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.ReapplyChild  | Should -Be 'mine-dark'
+            $plan.ReapplyTarget | Should -Be 'PS'
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String -Width 500
+            $out | Should -Match "RE-APPLY 'mine-dark' now, because it is the style in use and its background changes"
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter {
+                $StyleName -eq 'mine-dark' -and $Target -eq 'PS' -and -not $KeepPrompt }
+            $script:mineStillThere | Should -BeFalse -Because 'the re-apply comes after the move lands'
+        }
+
+        It 'applies it to profiles.defaults when that is where it sits' {
+            script:Initialize-DarkFixture -ProfileScheme '' -Defaults ([pscustomobject]@{ colorScheme = 'mine-dark' })
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.ReapplyChild  | Should -Be 'mine-dark' -Because 'otherwise the target below measures nothing'
+            $plan.ReapplyTarget | Should -Be 'defaults'
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $Target -eq 'defaults' }
+        }
+
+        It 'applies nothing, and says nothing, when no profile wears it' {
+            script:Initialize-DarkFixture -ProfileScheme ''
+            (Get-StyleDeletePlan -Name 'mine' -Target 'PS').BackgroundChildren | ForEach-Object Name |
+                Should -Contain 'mine-dark' -Because 'otherwise this is not the case it names'
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.ReapplyChild | Should -BeNullOrEmpty
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String -Width 500
+            $out | Should -Not -Match 'RE-APPLY'
+            $out | Should -Match "'mine-dark' loses the background"
+            Should -Invoke Apply-StyleDirect -Times 0 -Exactly
+        }
+
+        It 'applies again without a prompt when none was loaded' {
+            [System.IO.File]::Delete($script:TStylesCurrent)
+            script:Set-OlderRecord 'mine-dark'
+            (Get-StyleDeletePlan -Name 'mine' -Target 'PS').ReapplyKeepPrompt | Should -BeTrue
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $KeepPrompt }
+        }
+
+        It 'applies nothing when the move fails' {
+            (Get-StyleDeletePlan -Name 'mine' -Target 'PS').ReapplyChild | Should -Be 'mine-dark' `
+                -Because 'otherwise the failed move below measures nothing'
+            Mock Move-StyleDirectoryToTrash { throw 'locked' }
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
+            Should -Invoke Move-StyleDirectoryToTrash -Times 1 -Exactly
+            Should -Invoke Apply-StyleDirect -Times 0 -Exactly
+        }
+
+        It 'applies nothing when the style in use shows no image from this folder' {
+            [System.IO.File]::WriteAllBytes((Join-Path $script:darkDir 'background.png'), [byte[]](5, 6, 7))
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.ReapplyChild | Should -BeNullOrEmpty
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
+            Should -Invoke Apply-StyleDirect -Times 0 -Exactly
+        }
+
+        It 'applies nothing on a terminal whose settings do not name the image' {
+            Mock Get-TerminalKind { 'Kitty' }
+            (Get-StyleDeletePlan -Name 'mine').ReapplyChild | Should -BeNullOrEmpty
+        }
+
+        It 'applies it again in WezTerm outside per-tab mode' {
+            Mock Get-TerminalKind { 'WezTerm' }
+            Mock Test-WezTermPerTab { $false }
+            Invoke-TerminalStyleDelete -Name 'mine' -Yes 6>&1 | Out-Null
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $StyleName -eq 'mine-dark' }
+            Should -Invoke Write-WezTermTabModule -Times 0 -Exactly
+        }
+
+        It 'rewrites the tab module with the new-tab default unchanged' {
+            Mock Get-TerminalKind { 'WezTerm' }
+            Mock Test-WezTermPerTab { $true }
+            Mock Get-WezTermTabRecord { 'mine-dark' }
+            script:Set-OlderRecord 'eva' 'WezTerm'
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Yes 6>&1 | Out-String -Width 500
+            $out | Should -Match "UPDATE WezTerm's tab module now, because 'mine-dark' is this tab's style and its background changes"
+            Should -Invoke Write-WezTermTabModule -Times 1 -Exactly -ParameterFilter { $DefaultStyle -eq 'eva' }
+            Should -Invoke Apply-StyleDirect -Times 0 -Exactly
+        }
+
+        It 'says so when the tab module cannot be written' {
+            Mock Get-TerminalKind { 'WezTerm' }
+            Mock Test-WezTermPerTab { $true }
+            Mock Get-WezTermTabRecord { 'mine-dark' }
+            Mock Write-WezTermTabModule { 'failed' }
+            Mock Get-WezTermModulePath { Join-Path $TestDrive 'terminalstyles.lua' }
+            script:Set-OlderRecord 'eva' 'WezTerm'
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Yes 6>&1 | Out-String -Width 500
+            $out | Should -Match "Could not update WezTerm's module: "
+            $out | Should -Match "Tabs wearing 'mine-dark' still point at its old background, now in the trash, until it is writable\."
+            Should -Invoke Write-WezTermTabModule -Times 1 -Exactly
+        }
+
+        It 'writes the tab module once when the style being deleted is also the new-tab default' {
+            Mock Get-TerminalKind { 'WezTerm' }
+            Mock Test-WezTermPerTab { $true }
+            Mock Get-WezTermTabRecord { 'mine-dark' }
+            # The real one regenerates the module in per-tab mode: count that write.
+            Mock Clear-NewTabDefault { Write-WezTermTabModule -DefaultStyle $null }
+            Mock Get-WezTermModulePath { Join-Path $TestDrive 'terminalstyles.lua' }
+            script:Set-OlderRecord 'mine' 'WezTerm'
+            $plan = Get-StyleDeletePlan -Name 'mine'
+            $plan.WasDefault  | Should -BeTrue -Because 'otherwise this is not the case it names'
+            $plan.ReapplyChild | Should -Be 'mine-dark' -Because 'otherwise this is not the case it names'
+            Invoke-TerminalStyleDelete -Name 'mine' -Yes 6>&1 | Out-Null
+            Should -Invoke Write-WezTermTabModule -Times 1 -Exactly
+        }
+
+        It 'says the module could not be written once, and what that means for the child, when both reasons apply' {
+            Mock Get-TerminalKind { 'WezTerm' }
+            Mock Test-WezTermPerTab { $true }
+            Mock Get-WezTermTabRecord { 'mine-dark' }
+            Mock Clear-NewTabDefault { 'failed' }
+            Mock Write-WezTermTabModule { 'failed' }
+            Mock Get-WezTermModulePath { Join-Path $TestDrive 'terminalstyles.lua' }
+            script:Set-OlderRecord 'mine' 'WezTerm'
+            (Get-StyleDeletePlan -Name 'mine').WasDefault | Should -BeTrue -Because 'otherwise this is not the case it names'
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Yes 6>&1 | Out-String -Width 500
+            ([regex]::Matches($out, "Could not update WezTerm's module")).Count | Should -Be 1
+            ([regex]::Matches($out, "Tabs wearing 'mine-dark' still point at its old background")).Count | Should -Be 1
+        }
+
+        It 'finds the profile that wears the child by the colorScheme its own theme.json sets' {
+            script:Initialize-DarkFixture -ProfileScheme 'Dark Scheme'
+            [System.IO.File]::WriteAllText((Join-Path $script:darkDir 'theme.json'), '{"colorScheme":"Dark Scheme"}')
+            $text = [System.IO.File]::ReadAllText($script:fakeSettings) | ConvertFrom-Json
+            $text.schemes = @([pscustomobject]@{ name = 'Dark Scheme' })
+            [System.IO.File]::WriteAllText($script:fakeSettings, ($text | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+            script:Set-OlderRecord 'mine-dark'
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.ReapplyChild | Should -Be 'mine-dark' -Because 'only the scheme its theme.json sets finds the profile'
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-Null
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $StyleName -eq 'mine-dark' -and $Target -eq 'PS' }
+        }
+
+        It 'tstyles help delete says the style in use is applied again' {
+            $detail = (Get-TerminalStyleHelpData | Where-Object Name -eq 'delete').Detail -join ' '
+            $detail | Should -Match 'On Windows Terminal and WezTerm, when the style in use was tuned\s+from this one and its background changes, it is applied again\.'
+        }
+    }
+}
+
 
 # The trash, read back.
 #
@@ -1703,6 +2012,27 @@ Describe 'the trash can be read back, and a style put back' {
         }
 
         Context 'Get-StyleTrashEntry' {
+            It 'dates a folder stamped in the Thai calendar by its LastWriteTime' {
+                $thai = Join-Path (Get-StyleTrashRoot) 'gone-25691101-120000'
+                New-Item -ItemType Directory -Path $thai -Force | Out-Null
+                [System.IO.Directory]::SetLastWriteTime($thai, (Get-Date).AddDays(-30))
+
+                $row = @(Get-StyleTrashEntry) | Where-Object Name -eq 'gone-25691101-120000'
+                $row.Expired  | Should -BeTrue
+                $row.DaysLeft | Should -BeLessThan 0
+                @(Get-StyleTrashSweepTarget | ForEach-Object Name) | Should -Contain 'gone-25691101-120000'
+            }
+
+            It 'puts a newer deletion of the name first, ahead of a Thai-dated one' {
+                $thai = Join-Path (Get-StyleTrashRoot) 'gone-25691101-120000'
+                New-Item -ItemType Directory -Path $thai -Force | Out-Null
+                [System.IO.Directory]::SetLastWriteTime($thai, (Get-Date).AddDays(-5))
+                $newer = script:New-TrashAged -Name 'gone' -DaysAgo 1
+
+                (@(Get-StyleTrashEntry | Where-Object StyleName -eq 'gone')[0]).Path | Should -Be $newer `
+                    -Because 'tstyles restore takes the first match, newest first'
+            }
+
             It 'says what is in there, when it went, and how long it has left' {
                 script:New-TrashAged -Name 'fresh'  -DaysAgo 2  | Out-Null
                 script:New-TrashAged -Name 'stale'  -DaysAgo 30 | Out-Null
@@ -1868,6 +2198,25 @@ Describe 'the trash can be read back, and a style put back' {
                 $out = Show-StyleDeletePlan -Plan (Get-StyleDeletePlan -Name 'mine') 6>&1 | Out-String
                 $out | Should -Match '- ERASE precious-'
                 $out | Should -Match "Nothing of 'mine' is erased"
+            }
+
+            It 'says the copy being deleted now is kept when an older copy of the name is erased' {
+                script:New-TrashAged -Name 'mine' -DaysAgo 30 | Out-Null
+                $plan = Get-StyleDeletePlan -Name 'mine'
+                $plan.ErasesOwnCopy | Should -BeTrue
+                $out = Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String -Width 500
+                $out | Should -Match '- ERASE mine-\d{8}-\d{6}, deleted over'
+                $out | Should -Match "The 'mine' you are deleting now is not erased: tstyles restore mine puts it back\."
+                $out | Should -Not -Match "Nothing of 'mine' is erased"
+            }
+
+            It 'keeps the usual closing line when only other names are erased' {
+                script:New-TrashAged -Name 'precious' -DaysAgo 30 | Out-Null
+                script:New-TrashAged -Name 'mine' -DaysAgo 2 | Out-Null   # inside the window: not erased
+                $plan = Get-StyleDeletePlan -Name 'mine'
+                $plan.ErasesOwnCopy | Should -BeFalse
+                (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String -Width 500) |
+                    Should -Match "Nothing of 'mine' is erased: tstyles restore mine puts it back\."
             }
         }
     }
