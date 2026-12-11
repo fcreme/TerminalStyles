@@ -1905,6 +1905,25 @@ Describe 'the trash can be read back, and a style put back' {
                 $out | Should -Match '- ERASE precious-'
                 $out | Should -Match "Nothing of 'mine' is erased"
             }
+
+            It 'says the copy being deleted now is kept when an older copy of the name is erased' {
+                script:New-TrashAged -Name 'mine' -DaysAgo 30 | Out-Null
+                $plan = Get-StyleDeletePlan -Name 'mine'
+                $plan.ErasesOwnCopy | Should -BeTrue
+                $out = Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String -Width 500
+                $out | Should -Match '- ERASE mine-\d{8}-\d{6}, deleted over'
+                $out | Should -Match "The 'mine' you are deleting now is not erased: tstyles restore mine puts it back\."
+                $out | Should -Not -Match "Nothing of 'mine' is erased"
+            }
+
+            It 'keeps the usual closing line when only other names are erased' {
+                script:New-TrashAged -Name 'precious' -DaysAgo 30 | Out-Null
+                script:New-TrashAged -Name 'mine' -DaysAgo 2 | Out-Null   # inside the window: not erased
+                $plan = Get-StyleDeletePlan -Name 'mine'
+                $plan.ErasesOwnCopy | Should -BeFalse
+                (Show-StyleDeletePlan -Plan $plan 6>&1 | Out-String -Width 500) |
+                    Should -Match "Nothing of 'mine' is erased: tstyles restore mine puts it back\."
+            }
         }
     }
 }

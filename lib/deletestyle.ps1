@@ -387,6 +387,7 @@ function Get-StyleDeletePlan {
         StyleHolder = $null; StyleTarget = $null; LoadsPrompt = $false; ResetTarget = $Target
         Children = @(); KeptCache = $null; KeptProfile = $null
         TrashPath = $null; Consequence = $null; SweepTargets = @()
+        ErasesOwnCopy = $false
     }
 
     # Before Get-StyleDir: its parameter is a Mandatory [string], so an empty
@@ -468,7 +469,11 @@ function Get-StyleDeletePlan {
     if (Test-Path -LiteralPath $prof) { $plan.KeptProfile = $prof }
 
     # What confirming this delete will also erase for good.
-    $plan.SweepTargets = @(Get-StyleTrashSweepTarget)
+    # One clock for both reads, so the ERASE lines and the closing line cannot
+    # disagree about which folders are past their days.
+    $now = Get-Date
+    $plan.SweepTargets = @(Get-StyleTrashSweepTarget -Now $now)
+    $plan.ErasesOwnCopy = (@(Get-StyleTrashEntry -Now $now | Where-Object { $_.Expired -and $_.StyleName -eq $Name }).Count -gt 0)
 
     # InvariantCulture, because Get-StyleTrashTimestamp reads this back with it.
     # `Get-Date -Format` formats through CurrentCulture, and therefore through
@@ -690,7 +695,14 @@ function Show-StyleDeletePlan {
     # Scoped to THIS style. Unqualified, it was the opposite of what the line
     # above describes. It named the undo as a file-manager move because that was
     # the only undo there was; `tstyles restore` is the one the tool performs.
-    Write-Host "  - Nothing of '$($Plan.Name)' is erased: tstyles restore $($Plan.Name) puts it back." -ForegroundColor Gray
+    # When one of the ERASE lines above is an earlier deletion of this same name,
+    # "nothing of it is erased" contradicts that line; what is kept is the copy
+    # being deleted now.
+    if ($Plan.ErasesOwnCopy) {
+        Write-Host "  - The '$($Plan.Name)' you are deleting now is not erased: tstyles restore $($Plan.Name) puts it back." -ForegroundColor Gray
+    } else {
+        Write-Host "  - Nothing of '$($Plan.Name)' is erased: tstyles restore $($Plan.Name) puts it back." -ForegroundColor Gray
+    }
     Write-Host ""
 }
 
