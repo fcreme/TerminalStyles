@@ -416,6 +416,21 @@ Describe 'the trash sweep measures time since deletion, not since the style was 
         }
 
         Context 'Get-StyleTrashTimestamp' {
+            It 'falls back for a stamp more than a day in the future' {
+                # Releases 0.8.20-0.8.23 stamped in the current culture; th-TH writes 2569.
+                $now = [datetime]::new(2026, 12, 10, 12, 0, 0)
+                $fb  = [datetime]::new(2026, 11, 1)
+                Get-StyleTrashTimestamp -Name 'mine-25691210-120000' -Fallback $fb -Now $now | Should -Be $fb
+                Get-StyleTrashTimestamp -Name 'mine-20261212-120000' -Fallback $fb -Now $now | Should -Be $fb
+            }
+
+            It 'still reads a stamp less than a day ahead' {
+                # Stamps are local time; a move east puts a fresh one hours ahead.
+                $now = [datetime]::new(2026, 12, 10, 12, 0, 0)
+                Get-StyleTrashTimestamp -Name 'mine-20261211-000000' -Fallback ([datetime]::new(2020, 1, 1)) -Now $now |
+                    Should -Be ([datetime]::new(2026, 12, 11, 0, 0, 0))
+            }
+
             It 'reads the deletion time out of the trash folder name' {
                 Get-StyleTrashTimestamp -Name 'mine-20260401-131415' -Fallback (Get-Date).AddDays(-30) |
                     Should -Be ([datetime]::new(2026, 4, 1, 13, 14, 15))
@@ -1703,6 +1718,27 @@ Describe 'the trash can be read back, and a style put back' {
         }
 
         Context 'Get-StyleTrashEntry' {
+            It 'dates a folder stamped in the Thai calendar by its LastWriteTime' {
+                $thai = Join-Path (Get-StyleTrashRoot) 'gone-25691101-120000'
+                New-Item -ItemType Directory -Path $thai -Force | Out-Null
+                [System.IO.Directory]::SetLastWriteTime($thai, (Get-Date).AddDays(-30))
+
+                $row = @(Get-StyleTrashEntry) | Where-Object Name -eq 'gone-25691101-120000'
+                $row.Expired  | Should -BeTrue
+                $row.DaysLeft | Should -BeLessThan 0
+                @(Get-StyleTrashSweepTarget | ForEach-Object Name) | Should -Contain 'gone-25691101-120000'
+            }
+
+            It 'puts a newer deletion of the name first, ahead of a Thai-dated one' {
+                $thai = Join-Path (Get-StyleTrashRoot) 'gone-25691101-120000'
+                New-Item -ItemType Directory -Path $thai -Force | Out-Null
+                [System.IO.Directory]::SetLastWriteTime($thai, (Get-Date).AddDays(-5))
+                $newer = script:New-TrashAged -Name 'gone' -DaysAgo 1
+
+                (@(Get-StyleTrashEntry | Where-Object StyleName -eq 'gone')[0]).Path | Should -Be $newer `
+                    -Because 'tstyles restore takes the first match, newest first'
+            }
+
             It 'says what is in there, when it went, and how long it has left' {
                 script:New-TrashAged -Name 'fresh'  -DaysAgo 2  | Out-Null
                 script:New-TrashAged -Name 'stale'  -DaysAgo 30 | Out-Null

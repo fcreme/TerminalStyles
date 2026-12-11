@@ -533,7 +533,7 @@ function Get-StyleTrashEntry {
         # and neither listing it as recoverable nor offering to move it is honest.
         if (-not (Test-PathIsStyleDirChild -Path $d.FullName -Root $trashRoot)) { continue }
 
-        $deletedAt = Get-StyleTrashTimestamp -Name $d.Name -Fallback $d.LastWriteTime
+        $deletedAt = Get-StyleTrashTimestamp -Name $d.Name -Fallback $d.LastWriteTime -Now $Now
         $expiresAt = $deletedAt.AddDays($script:TStylesTrashKeepDays)
 
         # The name WITHOUT the stamp this tool appended. A restore lands at
@@ -721,11 +721,24 @@ function Get-StyleTrashTimestamp {
     Anything whose name does not carry a stamp -- trash from before this, or a
     folder some other hand put there -- falls back to LastWriteTime, which is
     the previous behaviour rather than a folder that can never be swept.
+
+    A stamp that lies in the future is not believed either. Releases 0.8.20 to
+    0.8.23 wrote it in the current culture's calendar, and th-TH (the Thai
+    Buddhist calendar) writes the year 2569; read back with the invariant
+    Gregorian culture that is a date 543 years away, so the folder never
+    expired, was listed with about 198,000 days left, and sorted ahead of a
+    newer deletion of the same name. A clock that was set wrong yields the same
+    thing. Anything later than $Now plus one day takes the Fallback, the same
+    as an unstamped folder. The day is slack, not a guess: stamps are local
+    time, and a move east puts a fresh one hours ahead of the clock. There is
+    no lower bound. A stamp that is too early only expires a folder sooner,
+    and the delete lists every folder it erases before anyone confirms.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][AllowEmptyString()][string]$Name,
-        [Parameter(Mandatory)][datetime]$Fallback
+        [Parameter(Mandatory)][datetime]$Fallback,
+        [datetime]$Now = (Get-Date)
     )
 
     # [regex]::Match rather than -match: the automatic $Matches is shared state,
@@ -738,6 +751,7 @@ function Get-StyleTrashTimestamp {
                                       [cultureinfo]::InvariantCulture,
                                       [System.Globalization.DateTimeStyles]::None,
                                       [ref]$parsed)) {
+            if ($parsed -gt $Now.AddDays(1)) { return $Fallback }
             return $parsed
         }
     }
