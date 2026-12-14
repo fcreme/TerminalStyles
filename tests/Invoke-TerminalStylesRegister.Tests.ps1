@@ -1071,10 +1071,12 @@ Describe 'a real engine can answer what register asks' {
             Mock Get-TStylesPlatform { 'Linux' }
             $profilePath = & $script:real -NoProfile -NonInteractive -Command '$PROFILE'
             $installed   = & $script:real -NoProfile -NonInteractive -Command '@(Get-Module -ListAvailable -Name TerminalStyles).Count'
+            $allHosts    = & $script:real -NoProfile -NonInteractive -Command '$PROFILE.CurrentUserAllHosts'
 
             $bare = @(Resolve-PowerShellProfileTarget -IncludeMissing)
             $bare.Count | Should -Be 1 -Because 'uninstall asks this way'
             $bare[0].ProfilePath | Should -Be $profilePath
+            $bare[0].AllHostsPath | Should -Be $allHosts -Because 'uninstall reads profile.ps1 for a hand import too'
 
             $without = @(Resolve-PowerShellProfileTarget -IncludeMissing -LoaderKind Name)
             $without[0].ProfilePath | Should -Be $profilePath

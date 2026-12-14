@@ -309,6 +309,255 @@ Describe 'the uninstall consent listing names what it will change' {
                 $script:TStylesDataRoot = $saved
             }
         }
+
+        Context 'the $PROFILE listing names only what it will change' {
+            # It listed every $PROFILE that exists under "Strip the loader block
+            # from:", a file with no block in it included, and never looked for
+            # an `Import-Module TerminalStyles` the user added outside the
+            # markers -- the line the Gallery instructions tell people to add,
+            # and a red error in every new pwsh tab once the module is gone.
+            # Consent is refused (the Describe's Confirm-Action), so every file
+            # here is only read.
+            BeforeAll {
+                function New-ProfileFile([string]$Name, [string]$Text) {
+                    $p = Join-Path $script:h $Name
+                    [System.IO.File]::WriteAllText($p, $Text, [System.Text.UTF8Encoding]::new($false))
+                    $p
+                }
+                function New-ProfileTarget([string]$Path, [string]$Label = 'PowerShell 7') {
+                    [pscustomobject]@{ ProfilePath = $Path; Label = $Label; Labels = @($Label) }
+                }
+                # The confirmation: everything above its last bullet.
+                function Get-Screen([string]$Out) {
+                    $at = $Out.IndexOf("Will NOT modify Windows Terminal's settings.json.")
+                    $at | Should -BeGreaterOrEqual 0 -Because 'the confirmation must have been printed'
+                    $Out.Substring(0, $at)
+                }
+                $script:begin  = '# ===== TerminalStyles BEGIN ====='
+                $script:end    = '# ===== TerminalStyles END ====='
+                $script:import = 'Import-Module TerminalStyles -DisableNameChecking'
+            }
+
+            It 'lists a $PROFILE with a block, and not one without' {
+                $with    = New-ProfileFile 'carries-block.ps1' "# mine`n$script:begin`n$script:import`n$script:end`n"
+                $without = New-ProfileFile 'no-block.ps1' "# mine, and no loader`n"
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -ProfileTarget @(
+                           (New-ProfileTarget $with 'PowerShell 7'),
+                           (New-ProfileTarget $without 'PowerShell 7 (preview)')) 6>&1 | Out-String -Width 500
+                $screen = Get-Screen $out
+
+                $screen | Should -Match ('(?m)^  - Strip the loader block from:\s*\r?\n      PowerShell 7: ' + [regex]::Escape($with) + '\s*$')
+                $out | Should -Not -Match ([regex]::Escape($without)) -Because 'nothing in it will change'
+                $out | Should -Match 'Cancelled'
+            }
+
+            It 'says it leaves a half-written block and an unreadable file as they are' {
+                $half = New-ProfileFile 'half.ps1' "# mine`n$script:begin`n$script:import`n"
+                # A directory at the path: unreadable on every leg, with no chmod.
+                $unread = Join-Path $script:h 'unread.ps1'
+                New-Item -ItemType Directory -Path $unread -Force | Out-Null
+                { [System.IO.File]::ReadAllBytes($unread) } | Should -Throw -Because 'the fixture has to be unreadable on this leg'
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -ProfileTarget @(
+                           (New-ProfileTarget $half), (New-ProfileTarget $unread 'PowerShell 7 (preview)')) 6>&1 |
+                       Out-String -Width 500
+                $screen = Get-Screen $out
+
+                $screen | Should -Match ('(?m)^  - Leave as they are:\s*\r?\n' +
+                    '      ' + [regex]::Escape("$half (its BEGIN marker has no END; fix it by hand)") + '\s*\r?\n' +
+                    '      ' + [regex]::Escape("$unread (could not be read)") + '\s*$')
+                $screen | Should -Not -Match 'Strip the loader block from' -Because 'neither file will be changed'
+                $screen | Should -Not -Match 'a line you added' -Because 'our own import under the orphan BEGIN is not one'
+            }
+
+            It 'names a hand-added import, by file and line, before asking' {
+                $p = New-ProfileFile 'hand.ps1' ("Import-Module PSReadLine`n$script:begin`n$script:import`n$script:end`n" +
+                                                 "$script:import`n")
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -ProfileTarget @(New-ProfileTarget $p) 6>&1 |
+                       Out-String -Width 500
+                $screen = Get-Screen $out
+
+                $screen | Should -Match ('(?m)^  - Leave in place a line you added that imports TerminalStyles:\s*\r?\n' +
+                    '      ' + [regex]::Escape("$p, line 5: $script:import") + '\s*\r?\n' +
+                    '      ' + [regex]::Escape('(not ours to remove; once the module is gone, every new pwsh tab shows a red error until you delete it)') + '\s*$')
+                ([regex]::Matches($screen, ', line \d+: ')).Count | Should -Be 1 -Because 'the import inside our block is ours'
+                $screen | Should -Match ('(?m)^      PowerShell 7: ' + [regex]::Escape($p) + '\s*$') -Because 'its block is still stripped'
+                Should -Invoke Confirm-Action -Times 1 -Exactly
+            }
+
+            It 'names a hand import in profile.ps1 when no $PROFILE exists' {
+                # profile.ps1 ($PROFILE.CurrentUserAllHosts) loads in every pwsh
+                # tab too, and is a common home for an import. It is read, never
+                # written: the block only ever goes in $PROFILE.
+                $dir = Join-Path $script:h 'config'
+                New-Item -ItemType Directory -Path $dir -Force | Out-Null
+                $missing  = Join-Path $dir 'Microsoft.PowerShell_profile.ps1'
+                $allHosts = Join-Path $dir 'profile.ps1'
+                [System.IO.File]::WriteAllText($allHosts, "Set-Alias ll Get-ChildItem`nImport-Module TerminalStyles`n",
+                    [System.Text.UTF8Encoding]::new($false))
+                $target = [pscustomobject]@{ ProfilePath = $missing; AllHostsPath = $allHosts; Exists = $false
+                                             Label = 'PowerShell 7'; Labels = @('PowerShell 7') }
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -ProfileTarget @($target) 6>&1 | Out-String -Width 500
+                $screen = Get-Screen $out
+
+                $screen | Should -Match ('(?m)^  - Leave in place a line you added that imports TerminalStyles:\s*\r?\n' +
+                    '      ' + [regex]::Escape("$allHosts, line 2: Import-Module TerminalStyles") + '\s*$')
+                $screen | Should -Not -Match 'Strip the loader block from' -Because 'there is no $PROFILE to strip'
+                $screen | Should -Not -Match 'Leave as they are'
+                $out | Should -Not -Match ([regex]::Escape($missing))
+                [System.IO.File]::Exists($missing) | Should -BeFalse
+            }
+        }
+    }
+}
+
+Describe 'Get-ProfileLoaderState' {
+    # The one reader of a $PROFILE: register's classification and uninstall's
+    # listing and sign-off all ask it, so they cannot disagree about a file.
+    InModuleScope TerminalStyles {
+        BeforeAll {
+            $script:begin  = '# ===== TerminalStyles BEGIN ====='
+            $script:end    = '# ===== TerminalStyles END ====='
+            $script:import = 'Import-Module TerminalStyles -DisableNameChecking'
+            function New-Profile([string]$Text) {
+                $p = Join-Path $TestDrive ([guid]::NewGuid().ToString('n') + '.ps1')
+                [System.IO.File]::WriteAllText($p, $Text, [System.Text.UTF8Encoding]::new($false))
+                $p
+            }
+        }
+
+        It 'calls a complete block block, and names a hand import after it' {
+            $text = "Import-Module PSReadLine`n$script:begin`n$script:import`n$script:end`n$script:import`n"
+            $p = New-Profile $text
+
+            $s = Get-ProfileLoaderState -Path $p
+
+            $s.State | Should -Be 'block'
+            @($s.HandImports | ForEach-Object { $_.Line }) | Should -Be @(5)
+            @($s.HandImports | ForEach-Object { $_.Text }) | Should -Be @($script:import)
+            $s.Text | Should -BeExactly $text
+            $s.Encoding.CodePage | Should -Be (Get-RcFileEncoding).CodePage
+            $s.Error | Should -BeNullOrEmpty
+        }
+
+        It 'does not count our own import line under an orphan BEGIN' {
+            $p = New-Profile "# mine`n$script:begin`nImport-Module '/x/TerminalStyles.psd1' -DisableNameChecking`n# more`n"
+
+            $s = Get-ProfileLoaderState -Path $p
+
+            $s.State | Should -Be 'malformed'
+            @($s.HandImports).Count | Should -Be 0
+        }
+
+        It 'means by each state what the strip means by it' {
+            # A block whose markers differ from ours only in case is one the
+            # strip cannot take out: Unregister-ShellLoader calls it malformed.
+            $cases = @(
+                @{ Text = "# mine`n$script:begin`n$script:import`n$script:end`n"; State = 'block'; Strip = 'removed' }
+                @{ Text = "# mine`n$($script:begin.ToLower())`n$script:import`n$($script:end.ToLower())`n"; State = 'malformed'; Strip = 'malformed' }
+                @{ Text = "# mine`n$script:begin`n$script:import`n"; State = 'malformed'; Strip = 'malformed' }
+                @{ Text = "# mine`n"; State = 'none'; Strip = 'none' }
+            )
+            foreach ($c in $cases) {
+                $p = New-Profile $c.Text
+                (Get-ProfileLoaderState -Path $p).State | Should -BeExactly $c.State
+                Unregister-ShellLoader -Path $p | Should -BeExactly $c.Strip
+            }
+        }
+
+        It 'recognises using module and #Requires, and skips a commented import' {
+            $p = New-Profile "# Import-Module TerminalStyles`nusing module TerminalStyles`n#Requires -Modules TerminalStyles`nipmo terminalstyles`n"
+
+            $s = Get-ProfileLoaderState -Path $p
+
+            $s.State | Should -Be 'none'
+            @($s.HandImports | ForEach-Object { $_.Line }) | Should -Be @(2, 3, 4)
+        }
+
+        It 'reads past a byte-order mark and a CR, and trims the line it names' {
+            # Windows PowerShell saves a profile with a UTF-8 byte-order mark,
+            # and #Requires sits on its first line. Read through
+            # Read-RcFileText, the mark is three characters at the start of Text.
+            $p = Join-Path $TestDrive ([guid]::NewGuid().ToString('n') + '.ps1')
+            $body = [System.Text.Encoding]::ASCII.GetBytes("#Requires -Modules TerminalStyles`r`n  Import-Module TerminalStyles  `r`n")
+            [System.IO.File]::WriteAllBytes($p, [byte[]](@(0xEF, 0xBB, 0xBF) + $body))
+
+            $s = Get-ProfileLoaderState -Path $p
+
+            @($s.HandImports | ForEach-Object { $_.Line }) | Should -Be @(1, 2)
+            @($s.HandImports | ForEach-Object { $_.Text }) | Should -Be @('#Requires -Modules TerminalStyles', 'Import-Module TerminalStyles')
+        }
+
+        It 'answers none for a missing file, and unreadable with the reason for one it cannot read' {
+            $s = Get-ProfileLoaderState -Path (Join-Path $TestDrive 'absent.ps1')
+            $s.State | Should -Be 'none'
+            $s.Text | Should -BeExactly ''
+            @($s.HandImports).Count | Should -Be 0
+
+            $p = New-Profile "$script:import`n"
+            Mock Read-RcFileText { throw 'denied' }
+            $s = Get-ProfileLoaderState -Path $p
+            $s.State | Should -Be 'unreadable'
+            $s.Error | Should -Be 'denied'
+            @($s.HandImports).Count | Should -Be 0 -Because 'nothing was read'
+        }
+    }
+}
+
+Describe 'each $PROFILE target carries its engine''s profile.ps1' {
+    # Uninstall reads $PROFILE.CurrentUserAllHosts for hand imports as well, so
+    # discovery asks for it in the one launch it already makes. The stand-in
+    # engines answer only what they are asked, and record the question.
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:d = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            New-Item -ItemType Directory -Path $script:d -Force | Out-Null
+            function New-AllHostsEngine([string]$Name, [string]$ProfilePath, [string]$AllHosts) {
+                $path = Join-Path $script:d "$Name.ps1"
+                [System.IO.File]::WriteAllText($path, @'
+param([switch]$NoProfile, [switch]$NonInteractive, [string]$Command)
+[System.IO.File]::WriteAllText($PSCommandPath + '.question', $Command)
+if ($Command -match 'PROFILE=') { 'PROFILE=__PROFILE__' }
+if ($Command -match 'ALLHOSTS=' -and '__ALLHOSTS__') { 'ALLHOSTS=__ALLHOSTS__' }
+'@.Replace('__PROFILE__', $ProfilePath).Replace('__ALLHOSTS__', $AllHosts), [System.Text.UTF8Encoding]::new($false))
+                $path
+            }
+        }
+
+        It 'asks for it in the same launch, and keeps an engine whose only file is profile.ps1' {
+            $prof = Join-Path $script:d 'Microsoft.PowerShell_profile.ps1'
+            $all  = Join-Path $script:d 'profile.ps1'
+            [System.IO.File]::WriteAllText($all, "# mine`n")
+            $script:engine = New-AllHostsEngine 'seven' $prof $all
+            Mock Get-PowerShellEngineCandidate { [pscustomobject]@{ Exe = $script:engine; Label = 'PowerShell 7' } }
+
+            $t = @(Get-PowerShellProfileTarget)
+
+            $t.Count | Should -Be 1
+            $t[0].ProfilePath  | Should -Be $prof
+            $t[0].AllHostsPath | Should -Be $all
+            $t[0].Exists       | Should -BeFalse -Because 'Exists still describes $PROFILE'
+            # A Windows engine strips double quotes from a -Command string.
+            [System.IO.File]::ReadAllText("$script:engine.question") | Should -Not -Match '"'
+        }
+
+        It 'leaves out an engine with neither file, and has no AllHostsPath where the engine gave none' {
+            # Control: the widening keeps out what has nothing to read.
+            $prof = Join-Path $script:d 'Microsoft.PowerShell_profile.ps1'
+            $script:engine = New-AllHostsEngine 'seven' $prof (Join-Path $script:d 'profile.ps1')
+            Mock Get-PowerShellEngineCandidate { [pscustomobject]@{ Exe = $script:engine; Label = 'PowerShell 7' } }
+            @(Get-PowerShellProfileTarget).Count | Should -Be 0
+
+            [System.IO.File]::WriteAllText($prof, "# mine`n")
+            $script:engine = New-AllHostsEngine 'five' $prof ''
+            $t = @(Get-PowerShellProfileTarget)
+            $t.Count | Should -Be 1
+            $t[0].Exists | Should -BeTrue
+            $t[0].AllHostsPath | Should -BeNullOrEmpty
+        }
     }
 }
 

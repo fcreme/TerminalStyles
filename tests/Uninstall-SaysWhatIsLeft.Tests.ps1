@@ -1133,5 +1133,140 @@ Describe 'tstyles uninstall' {
                 $out | Should -Match '(?m)^TerminalStyles uninstalled\.\s*$'
             }
         }
+
+        Context 'a line you added that imports TerminalStyles' {
+            # Nothing looked for an `Import-Module TerminalStyles` outside our
+            # markers, the line the Gallery instructions tell people to add. Once
+            # the module is gone it is a red error in every new pwsh tab, and the
+            # command signed off "Open a new pwsh tab to confirm the loader is
+            # gone." over it.
+            #
+            # Sandboxed as the Gallery context above: the data root through both
+            # seams, the module path narrowed to TestDrive, -HomeDir, both
+            # $PROFILE seams pinned, and the Gallery remover removing only the
+            # TestDrive copy.
+            BeforeAll {
+                function Split-UninstallOutput([string]$Out) {
+                    $at = $Out.IndexOf("Will NOT modify Windows Terminal's settings.json.")
+                    $at | Should -BeGreaterOrEqual 0 -Because 'the confirmation must have been printed'
+                    [pscustomobject]@{ Screen = $Out.Substring(0, $at); After = $Out.Substring($at) }
+                }
+                # Our block, then a hand import on the line after its END.
+                function New-ProfileWithHandImport([string]$Path) {
+                    [System.IO.File]::WriteAllText($Path,
+                        ("# mine`n# ===== TerminalStyles BEGIN =====`nImport-Module TerminalStyles -DisableNameChecking`n" +
+                         "# ===== TerminalStyles END =====`nImport-Module TerminalStyles -DisableNameChecking`n"),
+                        [System.Text.UTF8Encoding]::new($false))
+                    [pscustomobject]@{ ProfilePath = $Path; Label = 'PowerShell 7'; Labels = @('PowerShell 7') }
+                }
+            }
+            BeforeEach {
+                $script:h = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+                $script:data = Join-Path $script:h 'data'
+                New-Item -ItemType Directory -Path $script:data -Force | Out-Null
+                $script:savedData = $script:TStylesDataRoot
+                $script:TStylesDataRoot = $script:data
+                Mock Get-TStylesDataRoot { $script:data }
+                Mock Get-TerminalStylesInstallKind { 'PSResourceGet' }
+                Mock Get-PowerShellProfileTarget { @() }
+                Mock Get-OtherEngineModuleRoot { }
+                Mock Confirm-Action { $true }
+                Mock Uninstall-Module { throw 'Uninstall-Module reached without a plan' }
+
+                $script:mods = Join-Path $script:h 'Modules'
+                $script:copy = Join-Path (Join-Path $script:mods 'TerminalStyles') '9.9.9'
+                New-Item -ItemType Directory -Path $script:copy -Force | Out-Null
+                New-ModuleManifest -Path (Join-Path $script:copy 'TerminalStyles.psd1') -ModuleVersion '9.9.9'
+                $script:savedModulePath = $env:PSModulePath
+                $env:PSModulePath = $script:mods
+                Mock Uninstall-PSResource { Remove-Item -LiteralPath $script:copy -Recurse -Force }
+            }
+            AfterEach {
+                $env:PSModulePath = $script:savedModulePath
+                $script:TStylesDataRoot = $script:savedData
+                Should -Invoke Uninstall-Module -Times 0 -Exactly
+            }
+
+            It 'a hand import left after the module is gone gets the red-error warning, and no "loader is gone" line' {
+                $prof = Join-Path $script:h 'Microsoft.PowerShell_profile.ps1'
+                $target = New-ProfileWithHandImport $prof
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -Yes -ProfileTarget @($target) `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+                $parts = Split-UninstallOutput $out
+
+                Test-Path -LiteralPath $script:copy | Should -BeFalse -Because 'the fixture needs the module gone'
+                [System.IO.File]::ReadAllText($prof) | Should -Not -Match 'TerminalStyles BEGIN' -Because 'our block was stripped'
+                $parts.Screen | Should -Match ([regex]::Escape("$prof, line 5: Import-Module TerminalStyles -DisableNameChecking"))
+                # Line 2 now: the strip took the three lines above it.
+                $parts.After | Should -Match ('(?m)^(TerminalStyles uninstalled, EXCEPT|\.\.\.and) a line you added that imports TerminalStyles:\s*\r?\n' +
+                    '  ' + [regex]::Escape("$prof, line 2: Import-Module TerminalStyles -DisableNameChecking") + '\s*\r?\n' +
+                    [regex]::Escape('Delete it by hand: the module is gone, so every new pwsh tab shows a red error until you do.') + '\s*$')
+                $out | Should -Not -Match 'if you no longer want it'
+                $out | Should -Not -Match 'Open a new pwsh tab to confirm the loader is gone'
+                $out | Should -Not -Match '(?m)^TerminalStyles uninstalled\.\s*$'
+            }
+
+            It 'with another copy still installed it only says to delete the line if you no longer want it' {
+                # A bootstrap copy beside the Gallery one: the import may still
+                # find a module, so no red error is promised.
+                New-ModuleManifest -Path (Join-Path $script:data 'TerminalStyles.psd1') -ModuleVersion '9.9.1'
+                $prof = Join-Path $script:h 'Microsoft.PowerShell_profile.ps1'
+                $target = New-ProfileWithHandImport $prof
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -Yes -ProfileTarget @($target) `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+                $after = (Split-UninstallOutput $out).After
+
+                $after | Should -Match 'a second copy of TerminalStyles, installed another way' -Because 'the fixture needs the other copy found'
+                $after | Should -Match ('(?m)^\.\.\.and a line you added that imports TerminalStyles:\s*\r?\n' +
+                    '  ' + [regex]::Escape("$prof, line 2: Import-Module TerminalStyles -DisableNameChecking") + '\s*\r?\n' +
+                    [regex]::Escape('Delete it by hand if you no longer want it.') + '\s*$')
+                $out | Should -Not -Match 'every new pwsh tab shows a red error until you do'
+                $out | Should -Not -Match 'Open a new pwsh tab to confirm the loader is gone'
+            }
+
+            It 'hands the strip only a $PROFILE that exists, and names an import in profile.ps1 at the end' {
+                # A target from an engine whose $PROFILE was never created but
+                # whose profile.ps1 holds the import. Step 3 is only observed:
+                # it must not be handed the missing file.
+                $dir = Join-Path $script:h 'config'
+                New-Item -ItemType Directory -Path $dir -Force | Out-Null
+                $missing  = Join-Path $dir 'Microsoft.PowerShell_profile.ps1'
+                $allHosts = Join-Path $dir 'profile.ps1'
+                [System.IO.File]::WriteAllText($allHosts, "Import-Module TerminalStyles`n", [System.Text.UTF8Encoding]::new($false))
+                $target = [pscustomobject]@{ ProfilePath = $missing; AllHostsPath = $allHosts; Exists = $false
+                                             Label = 'PowerShell 7'; Labels = @('PowerShell 7') }
+                Mock Remove-PowerShellProfileLoader { [pscustomobject]@{ Removed = 0; Problems = @(); Unreadable = @() } }
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -Yes -ProfileTarget @($target) `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+
+                Should -Invoke Remove-PowerShellProfileLoader -Times 1 -Exactly -ParameterFilter {
+                    @($Target | Where-Object { $_ }).Count -eq 0
+                }
+                (Split-UninstallOutput $out).After |
+                    Should -Match ('(?m)^  ' + [regex]::Escape("$allHosts, line 1: Import-Module TerminalStyles") + '\s*$')
+                $out | Should -Not -Match 'Open a new pwsh tab to confirm the loader is gone'
+                [System.IO.File]::Exists($missing) | Should -BeFalse
+            }
+
+            It 'a $PROFILE that held only our block still closes on the "loader is gone" line' {
+                # Control: the guard must not swallow that line on the ordinary path.
+                $prof = Join-Path $script:h 'Microsoft.PowerShell_profile.ps1'
+                [System.IO.File]::WriteAllText($prof,
+                    "# mine`n# ===== TerminalStyles BEGIN =====`nImport-Module TerminalStyles -DisableNameChecking`n# ===== TerminalStyles END =====`n",
+                    [System.Text.UTF8Encoding]::new($false))
+                $target = [pscustomobject]@{ ProfilePath = $prof; Label = 'PowerShell 7'; Labels = @('PowerShell 7') }
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -Yes -ProfileTarget @($target) `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+
+                [System.IO.File]::ReadAllText($prof) | Should -Not -Match 'TerminalStyles'
+                $out | Should -Match '(?m)^TerminalStyles uninstalled\.\s*$'
+                $out | Should -Match 'Open a new pwsh tab to confirm the loader is gone'
+                $out | Should -Not -Match 'a line you added'
+            }
+        }
     }
 }
