@@ -89,11 +89,12 @@ folder too: PowerShell 7 and Windows PowerShell 5.1 each keep their own, so a
 copy installed from one is out of the other's reach, and is named with the
 command to run in that engine.
 
-Uninstall removes the copy that is loaded, and looks for a second copy
-installed another way: a bootstrap install beside a PSGallery one, either way
-round, or any other copy beside a Scoop or Homebrew one. It leaves that copy
-alone, and names it in the confirmation and again at the end, with the command
-that removes it (for a bootstrap copy,
+Uninstall removes the copy that is loaded (a Scoop or Homebrew copy is left to
+that package manager, and its uninstall command is named at the end), and looks
+for a second copy installed another way: a bootstrap install beside a PSGallery
+one, either way round, or any other copy beside a Scoop or Homebrew one. It
+leaves that copy alone, and names it in the confirmation and again at the end,
+with the command that removes it (for a bootstrap copy,
 `Import-Module '<data dir>/TerminalStyles.psd1' -Force -DisableNameChecking; tstyles uninstall`).
 The one exception is `-DeleteData`, which deletes a bootstrap copy with the
 data folder it is in, and the confirmation says so in red. A module copy a
