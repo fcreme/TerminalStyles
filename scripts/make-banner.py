@@ -14,15 +14,16 @@ picture can be held to what it says.
 
 Needs Pillow and a JetBrains Mono install (tstyles font 'JetBrains Mono').
 """
-import hashlib, json, os, glob, sys
+import hashlib, json, math, os, glob, sys
 from PIL import Image, ImageDraw, ImageFont
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 SCALE = 2                      # render at 2x so it stays crisp on a retina screen
-# Sized to the content: the wordmark is about 525px wide at this size and
-# the swatch strip about 670, so anything wider is dead space.
-W, H = 772 * SCALE, 368 * SCALE
+# Sized to the content: the wordmark is about 525px wide at this size, and
+# the width grows with the swatch strip so its "N themes" label is never cut
+# off -- at 18 swatches the fixed 772 already clipped it to "18 the".
+H = 368 * SCALE
 BG, ACCENT, FG, MUTED = '#0a0808', '#e04848', '#e8dcc8', '#8a7d6a'   # umbrella's own palette
 
 WORD = [
@@ -38,15 +39,7 @@ FONTS = os.path.expanduser('~/Library/Fonts')
 mono  = ImageFont.truetype(f'{FONTS}/JetBrainsMono-Bold.ttf', 34 * SCALE)
 small = ImageFont.truetype(f'{FONTS}/JetBrainsMono-Regular.ttf', 17 * SCALE)
 
-im = Image.new('RGB', (W, H), BG)
-d  = ImageDraw.Draw(im)
-
 x0, y0, lh = 58 * SCALE, 34 * SCALE, 40 * SCALE
-for i, line in enumerate(WORD):
-    d.text((x0, y0 + i * lh), line, font=mono, fill=ACCENT)
-
-ty = y0 + len(WORD) * lh + 22 * SCALE
-d.text((x0 + 26 * SCALE, ty), 'switch terminal themes live', font=small, fill=FG)
 
 # Every bundled style's real accent, in the order tstyles lists them. Read from
 # each scheme.json rather than picked, so the strip cannot drift from the set.
@@ -58,14 +51,27 @@ for sd in sorted(glob.glob(os.path.join(REPO, 'styles', '*'))):
         accents.append(s.get('brightRed') or s.get('red'))
 
 sw, gap = 28 * SCALE, 7 * SCALE
+label_font = ImageFont.truetype(f'{FONTS}/JetBrainsMono-Regular.ttf', 13 * SCALE)
+label = f'{len(accents)} themes'
+strip_end = x0 + 26 * SCALE + len(accents) * (sw + gap)
+W = max(772 * SCALE, math.ceil(strip_end + 14 * SCALE + label_font.getlength(label) + x0))
+
+im = Image.new('RGB', (W, H), BG)
+d  = ImageDraw.Draw(im)
+
+for i, line in enumerate(WORD):
+    d.text((x0, y0 + i * lh), line, font=mono, fill=ACCENT)
+
+ty = y0 + len(WORD) * lh + 22 * SCALE
+d.text((x0 + 26 * SCALE, ty), 'switch terminal themes live', font=small, fill=FG)
+
 sx = x0 + 26 * SCALE
 sy = ty + 42 * SCALE
 for c in accents:
     d.rectangle([sx, sy, sx + sw, sy + 9 * SCALE], fill=c)
     sx += sw + gap
 
-d.text((sx + 14 * SCALE, sy - 4 * SCALE), f'{len(accents)} themes',
-       font=ImageFont.truetype(f'{FONTS}/JetBrainsMono-Regular.ttf', 13 * SCALE), fill=MUTED)
+d.text((sx + 14 * SCALE, sy - 4 * SCALE), label, font=label_font, fill=MUTED)
 
 # Written into the repo, not onto the gifs branch. That branch exists to keep
 # 32MB of style animations off main; a 22KB banner never needed to be there,

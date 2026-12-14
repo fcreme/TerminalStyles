@@ -5,7 +5,7 @@
     Author            = 'Felipe Cremerius'
     CompanyName       = 'fcreme'
     Copyright         = '(c) 2026 Felipe Cremerius. MIT.'
-    Description       = 'Theme your terminal from PowerShell: 18 bundled color schemes with an arrow-key picker that previews each theme live in your current tab (Enter keeps, Esc reverts). Switch color scheme, cursor, font, opacity, and background image in one command, and install curated coding fonts (JetBrains Mono, Fira Code, Cascadia Code and more) straight from their official sources. Works on Windows Terminal, macOS Terminal.app, iTerm2, and any terminal that supports OSC color sequences -- and can style zsh and bash as well as PowerShell. Runs on PowerShell 7 and Windows PowerShell 5.1, on Windows, macOS, and Linux.'
+    Description       = 'Theme your terminal from PowerShell: 19 bundled color schemes with an arrow-key picker that previews each theme live in your current tab (Enter keeps, Esc reverts). Switch color scheme, cursor, font, opacity, and background image in one command, and install curated coding fonts (JetBrains Mono, Fira Code, Cascadia Code and more) straight from their official sources. Works on Windows Terminal, macOS Terminal.app, iTerm2, and any terminal that supports OSC color sequences -- and can style zsh and bash as well as PowerShell. Runs on PowerShell 7 and Windows PowerShell 5.1, on Windows, macOS, and Linux.'
     PowerShellVersion = '5.1'
 
     FunctionsToExport = @('Invoke-TerminalStyle', 'Invoke-TerminalStylesUpdate')
