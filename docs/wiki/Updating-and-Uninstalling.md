@@ -78,8 +78,9 @@ image the next time WezTerm reloads its config, since its file goes with the
 data folder). A `$PROFILE` it will not change although it may hold the
 loader — a block hand-edited down to a stray `BEGIN`, or a file it cannot
 read — is listed under "Leave as they are:" with the reason. If it cannot
-strip one (a read-only profile, or that stray `BEGIN`), it names that file at
-the end instead of closing on "TerminalStyles uninstalled." The same goes for
+strip one (a read-only profile, or that stray `BEGIN`, also one left beside a
+block it did take out), it names that file at the end instead of closing on
+"TerminalStyles uninstalled." The same goes for
 anything else it could not remove — a copy of the module still installed,
 an install file, the WezTerm module, or what `-DeleteData` could not delete:
 each is checked after the attempt and named at the end with what finishes

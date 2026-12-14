@@ -702,6 +702,28 @@ Describe 'register backs up the pristine $PROFILE, once' {
 
             [System.IO.File]::ReadAllBytes($script:p) | Should -Be $bytes
         }
+
+        It 'refuses a block whose markers differ from ours only in case, with or without -Force' {
+            # The block test is case-sensitive, as the strip and the placement
+            # are, so `terminalstyles begin` / `end` is not a block this command
+            # can replace; the BEGIN test ignores case, so it is half-written.
+            # The installer gives the same answer
+            # (tests/Profile-LoaderPlacement.Tests.ps1).
+            $before = "# mine`r`n$($script:begin.ToLowerInvariant())`r`nImport-Module TerminalStyles`r`n$($script:end.ToLowerInvariant())`r`n# mine2`r`n"
+            [System.IO.File]::WriteAllText($script:p, $before, [System.Text.UTF8Encoding]::new($false))
+            $bytes = [System.IO.File]::ReadAllBytes($script:p)
+
+            foreach ($force in $false, $true) {
+                $out = Invoke-TerminalStylesRegister -Yes -Force:$force -Targets @((script:Target)) 6>&1 | Out-String -Width 500
+
+                $out | Should -Match ([regex]::Escape("! $script:p has a TerminalStyles BEGIN marker"))
+                $out | Should -Match 'Not registered in'
+                $out | Should -Not -Match 'Registered in ' -Because "nothing was written (-Force:$force)"
+                $out | Should -Not -Match 'will auto-load'
+                [System.IO.File]::ReadAllBytes($script:p) | Should -Be $bytes -Because "-Force:$force must leave it alone"
+            }
+            @(script:Baks).Count | Should -Be 0
+        }
     }
 }
 

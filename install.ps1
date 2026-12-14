@@ -828,7 +828,12 @@ function Register-LoaderInProfile {
     # write: the pattern matches nothing there, so this used to append a second,
     # complete block under the orphan. The same rule as lib/update.ps1's register
     # (`(-not HasLoader) -and (content contains BEGIN)`); the caller says so.
-    if (($existing -notmatch $blockPattern) -and ($existing -match $escBegin)) { return 'malformed' }
+    # The block test is case-sensitive, as the placement below and register's
+    # (Get-ProfileLoaderState) are; the BEGIN test ignores case, as register's
+    # does. Asked ignoring case, markers that differ from ours only in case
+    # passed for a block here, and the file got a second, real block appended
+    # under them, while register refused the same file.
+    if (($existing -cnotmatch $blockPattern) -and ($existing -match $escBegin)) { return 'malformed' }
 
     $migrated = $false
     if ($existing.Trim().Length -gt 0) {
@@ -935,15 +940,21 @@ function Register-InstallProfiles {
     if (($failedProfiles.Count + $refusedProfiles.Count) -gt 0) {
         Write-Host ""
         Write-Host "  TerminalStyles is installed, but will NOT auto-load in:" -ForegroundColor Yellow
-        foreach ($f in @($failedProfiles + $refusedProfiles)) {
+        # Each file directly above the advice that fits it. Listed together,
+        # a refused file's row sat right above "Fix the permissions", which is
+        # no remedy for a half-written block.
+        foreach ($f in $refusedProfiles) {
+            Write-Host ("    {0}  ({1})" -f $f.Label, $f.ProfilePath) -ForegroundColor Yellow
+        }
+        if ($refusedProfiles.Count -gt 0) {
+            Write-Host "  Complete or delete the half-written block by hand, then re-run the installer." -ForegroundColor Yellow
+        }
+        foreach ($f in $failedProfiles) {
             Write-Host ("    {0}  ({1})" -f $f.Label, $f.ProfilePath) -ForegroundColor Yellow
         }
         if ($failedProfiles.Count -gt 0) {
             Write-Host "  Fix the permissions and re-run the installer, or add this line yourself:" -ForegroundColor Yellow
             Write-Host "    $LoaderImport" -ForegroundColor Cyan
-        }
-        if ($refusedProfiles.Count -gt 0) {
-            Write-Host "  Complete or delete the half-written block by hand, then re-run the installer." -ForegroundColor Yellow
         }
         Write-Host ""
     }

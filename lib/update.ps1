@@ -80,9 +80,10 @@ function Get-ModuleImportTarget {
     #   otherwise  the name -- Scoop and PSResourceGet copies are on the module
     #              path, and by name the highest installed version loads.
     #
-    # Returns Kind = 'Path' or 'Name' and the Value. Quoting stays with each
-    # caller: register keeps the double-quoted form install.ps1 mirrors, the
-    # shim single-quotes and doubles apostrophes.
+    # Returns Kind = 'Path' or 'Name' and the Value, unquoted. Each caller
+    # quotes a path itself, both by single-quoting it through
+    # EscapeSingleQuotedStringContent: register with Get-LoaderImportLine,
+    # which install.ps1 mirrors, and the shim inline.
     [CmdletBinding()]
     param()
     switch (Get-TerminalStylesInstallKind) {
@@ -1405,7 +1406,9 @@ function Remove-PowerShellProfileLoader {
 
     .OUTPUTS
     [pscustomobject] Removed    = how many blocks went
-                     Problems   = the $PROFILE paths still carrying one
+                     Problems   = the $PROFILE paths still carrying one, or
+                                  part of one: a BEGIN marker still there
+                                  after a block went
                      Unreadable = the $PROFILE paths it could not read: nothing
                                   was removed from them, and whether they carry
                                   a block is not known
@@ -1436,8 +1439,24 @@ function Remove-PowerShellProfileLoader {
             # 'deleted' is a ~/.bash_profile's, never a $PROFILE's; counted as
             # removed so a status added for the rc half cannot drop out here.
             { $_ -in @('removed', 'deleted') } {
-                Write-Host "  Removed loader from $($t.ProfilePath)" -ForegroundColor Green
                 $removed++
+                # Read again (Get-ProfileLoaderState): a complete block came
+                # out, and an orphan BEGIN beside it stays, with the import line
+                # under it that every new tab still runs. The installer before
+                # this release appended a block below an orphan BEGIN, so real
+                # profiles carry one above. This said "Removed loader from" for
+                # that file, and uninstall closed on "TerminalStyles
+                # uninstalled." and "the loader is gone" over it. 'unreadable'
+                # here is a file the strip has just read and written, and is
+                # reported as what the strip did.
+                $left = (Get-ProfileLoaderState -Path $t.ProfilePath).State
+                if ($left -eq 'block' -or $left -eq 'malformed') {
+                    Write-Host ("  ! removed a loader block from {0}, but a TerminalStyles BEGIN marker is still in it." -f $t.ProfilePath) -ForegroundColor Red
+                    Write-Host "    Delete what is left of that block by hand." -ForegroundColor Red
+                    $problems += $t.ProfilePath
+                } else {
+                    Write-Host "  Removed loader from $($t.ProfilePath)" -ForegroundColor Green
+                }
             }
             'malformed' {
                 Write-Host ("  ! {0} has a TerminalStyles BEGIN marker with no matching END." -f $t.ProfilePath) -ForegroundColor Red
@@ -2139,7 +2158,8 @@ function Invoke-TerminalStylesUninstall {
     # problems join the rc half's: an unwritable or malformed $PROFILE was
     # reported per file and then dropped, so the sign-off below could not know
     # about it. One it could not read comes back apart from those, as the rc
-    # half's does.
+    # half's does. So does one that still holds a BEGIN marker after its block
+    # came out: each file is read again there, by Get-ProfileLoaderState.
     $profileSweep    = Remove-PowerShellProfileLoader -Target $profileSweepTargets
     $profileProblems = @($profileSweep.Problems)
     $profileUnread   = @($profileSweep.Unreadable | Where-Object { $_ })
@@ -2205,12 +2225,21 @@ function Invoke-TerminalStylesUninstall {
     # has gone, a leftover docs/ is a file, not an install.
     $moduleLeft = if ($kind -eq 'Bootstrap') { Test-Path -LiteralPath (Join-Path $dataDir 'TerminalStyles.psd1') }
                   else                       { $installLeft.Count -gt 0 }
-    # What three pieces of advice below rest on: step 1 removed the module those
-    # loaders import, and none of it is left. Not the same as nothing left
-    # either -- a checkout had no installed copy to remove, and the loaders
-    # still import it.
+    # Step 1 removed the module those loaders import, and none of it is left.
+    # Not the same as nothing left either -- a checkout had no installed copy
+    # to remove, and the loaders still import it.
     $moduleGone = if ($kind -eq 'Bootstrap') { -not $moduleLeft }
                   else                       { $moduleRemoved -and -not $moduleLeft }
+    # And nothing left that a loader block or an import line could still load:
+    # that module is gone and no copy installed another way is left. The ONE
+    # answer every "the module is gone" sentence below rests on -- a leftover
+    # block, an unread file, a hand import and a VS Code style. They asked two
+    # questions: only the hand import's counted a second copy, so a half-written
+    # block importing the bootstrap copy named a few lines up was said to open
+    # every new tab on a red error, and `tstyles shell-remove` to be out of
+    # reach, under the command that runs that copy's tstyles. A bootstrap
+    # install's leftover docs/ is not something to import ($moduleLeft above).
+    $nothingLeftToImport = $moduleGone -and $otherCopies.Count -eq 0
     $lead = @{ Opened = $false }
 
     if ($installLeft.Count -gt 0) {
@@ -2280,7 +2309,7 @@ function Invoke-TerminalStylesUninstall {
         foreach ($p in $allProblems) {
             Write-Host ("  {0}" -f $p) -ForegroundColor Yellow
         }
-        if ($moduleGone) {
+        if ($nothingLeftToImport) {
             # Single-quoted: a backtick opens an escape in a double-quoted
             # string, and `t is a tab.
             Write-Host 'Delete those blocks by hand -- the module is gone, so `tstyles shell-remove`' -ForegroundColor Yellow
@@ -2300,8 +2329,9 @@ function Invoke-TerminalStylesUninstall {
         # A leftover $PROFILE block is not inert in that way, and saying so is
         # the difference between "untidy" and "every new tab opens broken": the
         # block is an Import-Module of the module step 1 has just removed. Not
-        # said when step 1 left it installed -- the import then still works.
-        if ($profileProblems.Count -gt 0 -and $moduleGone) {
+        # said while a copy it may still import is left, this install's or one
+        # installed another way.
+        if ($profileProblems.Count -gt 0 -and $nothingLeftToImport) {
             Write-Host "A PowerShell profile is not inert like that: the block there imports a module" -ForegroundColor Gray
             Write-Host "step 1 has just removed, so every new tab opens on a red error until you delete it." -ForegroundColor Gray
         }
@@ -2317,7 +2347,7 @@ function Invoke-TerminalStylesUninstall {
         Write-UninstallLeftoverLead -State $lead -What $(if ($oneUnread) { 'any loader block in this file, which it could not read:' } else { 'any loader block in these files, which it could not read:' })
         foreach ($p in $allUnread) { Write-Host ("  {0}" -f $p) -ForegroundColor Yellow }
         $check = if ($oneUnread) { 'Check it by hand once it can be read' } else { 'Check them by hand once they can be read' }
-        if ($moduleGone) {
+        if ($nothingLeftToImport) {
             Write-Host ('{0}: the module is gone, so tstyles cannot.' -f $check) -ForegroundColor Yellow
         } else {
             Write-Host ('{0}.' -f $check) -ForegroundColor Yellow
@@ -2329,7 +2359,7 @@ function Invoke-TerminalStylesUninstall {
     if ($handLeft.Count -gt 0) {
         Write-UninstallLeftoverLead -State $lead -What 'a line you added that imports TerminalStyles:'
         foreach ($h in $handLeft) { Write-Host ("  {0}, line {1}: {2}" -f $h.Path, $h.Line, $h.Text) -ForegroundColor Yellow }
-        if ($moduleGone -and $otherCopies.Count -eq 0 -and $installLeft.Count -eq 0) {
+        if ($nothingLeftToImport) {
             Write-Host 'Delete it by hand: the module is gone, so every new pwsh tab shows a red error until you do.' -ForegroundColor Yellow
         } else {
             Write-Host 'Delete it by hand if you no longer want it.' -ForegroundColor Yellow
@@ -2349,7 +2379,7 @@ function Invoke-TerminalStylesUninstall {
         Write-Host "Take its keys out of those files by hand: the terminal colors in" -ForegroundColor Yellow
         Write-Host "workbench.colorCustomizations, and terminal.integrated.fontFamily, fontSize," -ForegroundColor Yellow
         Write-Host "fontWeight and cursorStyle. Or restore a settings.json.bak-* copy beside one," -ForegroundColor Yellow
-        if ($moduleGone) {
+        if ($nothingLeftToImport) {
             Write-Host "if there is one -- restoring it also undoes your edits since. The module is" -ForegroundColor Yellow
             Write-Host "gone, so tstyles cannot." -ForegroundColor Yellow
         } else {
@@ -2384,7 +2414,8 @@ function Invoke-TerminalStylesUninstall {
     # profile file -- the same sentence, about the same file, in both directions.
     # A $PROFILE it could not read is not clean either: nothing says the loader
     # is gone from it. Nor is one with an import the user added: the new tab
-    # would show that line still loading, or failing to.
+    # would show that line still loading, or failing to. A BEGIN marker left
+    # after its block came out is among the problems (Remove-PowerShellProfileLoader).
     if ($profileProblems.Count -eq 0 -and $profileUnread.Count -eq 0 -and $handLeft.Count -eq 0) {
         Write-Host "Open a new pwsh tab to confirm the loader is gone." -ForegroundColor Gray
     }

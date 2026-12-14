@@ -1439,12 +1439,16 @@ Describe 'Register-LoaderInProfile refuses a half-written block' {
 
     It 'tells a refused file from a failed one in the footer' {
         $d = New-Dir
+        # One the loader lands in: the only entry handed back.
+        $clean = Join-Path $d 'clean.ps1'
+        Write-Utf8 $clean "# mine`r`n"
         $refused = Join-Path $d 'refused.ps1'
         Write-Utf8 $refused $script:half
         # A directory where the profile should be: reading it throws.
         $failed = Join-Path $d 'failed.ps1'
         New-Item -ItemType Directory -Path $failed | Out-Null
         $planned = @(
+            [pscustomobject]@{ Label = 'PowerShell 7 (preview)'; ProfilePath = $clean; Engines = @() }
             [pscustomobject]@{ Label = 'PowerShell 7'; ProfilePath = $refused; Engines = @() }
             [pscustomobject]@{ Label = 'Windows PowerShell 5.1'; ProfilePath = $failed; Engines = @() }
         )
@@ -1454,19 +1458,27 @@ Describe 'Register-LoaderInProfile refuses a half-written block' {
         $lines = @($out | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } |
             ForEach-Object { "$($_.MessageData)" })
         $objects = @($out | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] })
-        $objects.Count | Should -Be 0
+        $objects.Count | Should -Be 1 -Because 'the loader landed in one file'
+        $objects[0].ProfilePath | Should -Be $clean
+        [System.IO.File]::ReadAllText($clean) | Should -Match ([regex]::Escape($script:body))
 
         $lines | Should -Contain ("  ! $refused has a TerminalStyles BEGIN marker with no matching END.")
         $lines | Should -Contain "    Nothing was written. Complete or delete that block by hand and run this"
         $lines | Should -Contain "    again -- registering around it would leave two markers we cannot tell apart."
         $lines | Should -Contain "  TerminalStyles is installed, but will NOT auto-load in:"
-        $lines | Should -Contain ("    PowerShell 7  ($refused)")
-        $lines | Should -Contain ("    Windows PowerShell 5.1  ($failed)")
+        $lines | Should -Not -Contain ("    PowerShell 7 (preview)  ($clean)") -Because 'it will auto-load there'
 
-        $fix = @(0..($lines.Count - 1) | Where-Object { $lines[$_] -like '*Fix the permissions*' })
-        $fix.Count | Should -Be 1
-        $failedAt = [array]::IndexOf($lines, "    Windows PowerShell 5.1  ($failed)")
-        $fix[0] | Should -BeGreaterThan $failedAt
+        # Each file directly above the advice that fits it, and that advice
+        # given once: "Fix the permissions" is no remedy for a half-written
+        # block, and listed together the refused file's row sat right above it.
+        $refusedAt = [array]::IndexOf($lines, "    PowerShell 7  ($refused)")
+        $failedAt  = [array]::IndexOf($lines, "    Windows PowerShell 5.1  ($failed)")
+        $refusedAt | Should -BeGreaterOrEqual 0
+        $failedAt  | Should -BeGreaterOrEqual 0
+        $lines[$refusedAt + 1] | Should -BeExactly '  Complete or delete the half-written block by hand, then re-run the installer.'
+        $lines[$failedAt + 1]  | Should -BeExactly '  Fix the permissions and re-run the installer, or add this line yourself:'
+        $lines[$failedAt + 2]  | Should -BeExactly "    Import-Module 'X' -DisableNameChecking"
+        @($lines | Where-Object { $_ -like '*Fix the permissions*' }).Count | Should -Be 1
         @($lines | Where-Object { $_ -like '*Complete or delete the half-written block by hand, then re-run the installer.*' }).Count | Should -Be 1
     }
 }

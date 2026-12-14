@@ -876,6 +876,53 @@ Describe 'tstyles uninstall' {
                 $out | Should -Not -Match '(?m)^TerminalStyles uninstalled\.\s*$'
             }
 
+            It 'does not say the module is gone while a second copy is left' {
+                # A Gallery uninstall with a bootstrap copy beside it, a
+                # half-written $PROFILE block importing that copy, a $PROFILE it
+                # cannot read and a VS Code style it cannot take out. The advice
+                # under each of those said the module was gone -- that the block
+                # imports a module step 1 has just removed, that tstyles
+                # shell-remove cannot run -- three lines under the command that
+                # runs the bootstrap copy's tstyles. Only the hand-import line
+                # asked whether a copy was left.
+                New-ModuleManifest -Path $script:bootstrap -ModuleVersion '9.9.1'
+                Mock Confirm-Action { $true }
+                Mock Uninstall-PSResource { Remove-Item -LiteralPath $script:copy -Recurse -Force }
+                $escaped = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($script:bootstrap)
+                $half = Join-Path $script:h 'Microsoft.PowerShell_profile.ps1'
+                [System.IO.File]::WriteAllText($half,
+                    "# mine`n# ===== TerminalStyles BEGIN =====`nImport-Module '$escaped' -DisableNameChecking`n",
+                    [System.Text.UTF8Encoding]::new($false))
+                # A directory at the path: unreadable on every leg, with no chmod.
+                $unread = Join-Path $script:h 'unread_profile.ps1'
+                New-Item -ItemType Directory -Path $unread -Force | Out-Null
+                $targets = @(
+                    [pscustomobject]@{ ProfilePath = $half;   Label = 'PowerShell 7'; Labels = @('PowerShell 7') }
+                    [pscustomobject]@{ ProfilePath = $unread; Label = 'PowerShell 7 (preview)'; Labels = @('PowerShell 7 (preview)') }
+                )
+                $script:settings = Join-Path $script:h 'settings.json'
+                Mock Get-VSCodeUninstallTarget { [pscustomobject]@{ Variant = 'Code'; Path = $script:settings } }
+                Mock Reset-StyleVSCodeConfig { @{ Variant = 'Code'; Status = 'failed'; Detail = 'locked' } }
+                Mock Show-VSCodeResetResult { }
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -Yes -ProfileTarget $targets `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+                $after = (Split-UninstallOutput $out).After
+
+                Test-Path -LiteralPath $script:copy | Should -BeFalse -Because 'the fixture needs the Gallery copy gone'
+                @(Get-NamedSecondCopy -SignOff $after) | Should -Be @($script:data) -Because 'the fixture needs the bootstrap copy found'
+                $after | Should -Match ('(?m)^' + [regex]::Escape("To remove it, run: Import-Module '$escaped' -Force -DisableNameChecking; tstyles uninstall") + '\s*$')
+                $after | Should -Match ('(?m)^\.\.\.and the loader block in:\s*\r?\n  ' + [regex]::Escape($half) + '\s*\r?\n' +
+                                       'Delete those blocks by hand\.\s*$')
+                $after | Should -Match ('(?m)^  ' + [regex]::Escape($unread) + '\s*\r?\nCheck it by hand once it can be read\.\s*$')
+                $after | Should -Match ('(?m)^\.\.\.and the style saved in:\s*\r?\n  ' + [regex]::Escape($script:settings) + '\s*$')
+                $after | Should -Match '(?m)^if there is one -- restoring it also undoes your edits since\.\s*$'
+                $out | Should -Not -Match 'module is\s+gone'
+                $out | Should -Not -Match 'just removed'
+                $out | Should -Not -Match '(?m)^TerminalStyles uninstalled\.\s*$'
+                $out | Should -Not -Match 'Open a new pwsh tab to confirm the loader is gone'
+            }
+
             It 'the confirmation names the second copy it will leave alone' {
                 New-ModuleManifest -Path $script:bootstrap -ModuleVersion '9.9.1'
 
@@ -1072,12 +1119,20 @@ Describe 'tstyles uninstall' {
                     Should -Be 1
                 $after | Should -Match 'delete the folders by hand' -Because 'two Gallery folders share that remover'
                 # Each folder above the advice for it, and below the advice before.
-                $gallery = $after.IndexOf('To finish, run Uninstall-PSResource')
-                $scoopAt = $after.IndexOf('To finish, run: scoop')
-                $after.IndexOf($older)       | Should -BeLessThan $gallery
-                $after.IndexOf($script:copy) | Should -BeLessThan $gallery
-                $after.IndexOf("  $scoop")   | Should -BeGreaterThan $gallery
-                $after.IndexOf("  $scoop")   | Should -BeLessThan $scoopAt
+                # Every one found first: IndexOf answers -1 for a folder the
+                # sign-off never named, which is less than any position.
+                $gallery  = $after.IndexOf('To finish, run Uninstall-PSResource')
+                $scoopAt  = $after.IndexOf('To finish, run: scoop')
+                $olderAt  = $after.IndexOf("  $older")
+                $copyAt   = $after.IndexOf("  $($script:copy)")
+                $scoopRow = $after.IndexOf("  $scoop")
+                foreach ($at in $gallery, $scoopAt, $olderAt, $copyAt, $scoopRow) {
+                    $at | Should -BeGreaterOrEqual 0 -Because 'each folder and each remover must be in the sign-off'
+                }
+                $olderAt  | Should -BeLessThan $gallery
+                $copyAt   | Should -BeLessThan $gallery
+                $scoopRow | Should -BeGreaterThan $gallery
+                $scoopRow | Should -BeLessThan $scoopAt
             }
 
             It 'lists the Terminal.app profiles -NewWindow imported, sorted, before and after' {
@@ -1266,6 +1321,87 @@ Describe 'tstyles uninstall' {
                 $out | Should -Match '(?m)^TerminalStyles uninstalled\.\s*$'
                 $out | Should -Match 'Open a new pwsh tab to confirm the loader is gone'
                 $out | Should -Not -Match 'a line you added'
+            }
+        }
+
+        Context 'a stray BEGIN left in a $PROFILE after its block comes out' {
+            # A complete block with an orphan BEGIN beside it. The strip takes the
+            # block, and the orphan and the import line under it stay -- a line
+            # every new tab still runs, and one that fails once the module is
+            # gone. The installer before this release appended a block below an
+            # orphan BEGIN, so real profiles carry one above. Uninstall printed
+            # "Removed loader from" for the file and closed on "TerminalStyles
+            # uninstalled." and "Open a new pwsh tab to confirm the loader is
+            # gone." over it.
+            #
+            # Sandboxed as the Gallery context above: the data root through both
+            # seams, the module path narrowed to TestDrive, -HomeDir, both
+            # $PROFILE seams pinned, and the Gallery remover removing only the
+            # TestDrive copy.
+            BeforeAll {
+                function Split-UninstallOutput([string]$Out) {
+                    $at = $Out.IndexOf("Will NOT modify Windows Terminal's settings.json.")
+                    $at | Should -BeGreaterOrEqual 0 -Because 'the confirmation must have been printed'
+                    [pscustomobject]@{ Screen = $Out.Substring(0, $at); After = $Out.Substring($at) }
+                }
+            }
+            BeforeEach {
+                $script:h = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+                $script:data = Join-Path $script:h 'data'
+                New-Item -ItemType Directory -Path $script:data -Force | Out-Null
+                $script:savedData = $script:TStylesDataRoot
+                $script:TStylesDataRoot = $script:data
+                Mock Get-TStylesDataRoot { $script:data }
+                Mock Get-TerminalStylesInstallKind { 'PSResourceGet' }
+                Mock Get-PowerShellProfileTarget { @() }
+                Mock Get-OtherEngineModuleRoot { }
+                Mock Confirm-Action { $true }
+                Mock Uninstall-Module { throw 'Uninstall-Module reached without a plan' }
+
+                $script:mods = Join-Path $script:h 'Modules'
+                $script:copy = Join-Path (Join-Path $script:mods 'TerminalStyles') '9.9.9'
+                New-Item -ItemType Directory -Path $script:copy -Force | Out-Null
+                New-ModuleManifest -Path (Join-Path $script:copy 'TerminalStyles.psd1') -ModuleVersion '9.9.9'
+                $script:savedModulePath = $env:PSModulePath
+                $env:PSModulePath = $script:mods
+                Mock Uninstall-PSResource { Remove-Item -LiteralPath $script:copy -Recurse -Force }
+            }
+            AfterEach {
+                $env:PSModulePath = $script:savedModulePath
+                $script:TStylesDataRoot = $script:savedData
+                Should -Invoke Uninstall-Module -Times 0 -Exactly
+            }
+
+            It 'names the file as left, with the orphan BEGIN <Where> the block' -ForEach @(
+                @{ Where = 'below' }
+                @{ Where = 'above' }
+            ) {
+                $b = '# ===== TerminalStyles BEGIN ====='
+                $e = '# ===== TerminalStyles END ====='
+                $imp = 'Import-Module TerminalStyles -DisableNameChecking'
+                $text = if ($Where -eq 'below') { "# mine`n$b`n$imp`n$e`n$b`n$imp`n" }
+                        else                    { "# mine`n$b`n$imp`n$b`n$imp`n$e`n" }
+                $prof = Join-Path $script:h 'Microsoft.PowerShell_profile.ps1'
+                [System.IO.File]::WriteAllText($prof, $text, [System.Text.UTF8Encoding]::new($false))
+                (Get-ProfileLoaderState -Path $prof).State | Should -Be 'block' -Because 'the fixture must hold a complete block'
+                $target = [pscustomobject]@{ ProfilePath = $prof; Label = 'PowerShell 7'; Labels = @('PowerShell 7') }
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -Yes -ProfileTarget @($target) `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+                $parts = Split-UninstallOutput $out
+
+                Test-Path -LiteralPath $script:copy | Should -BeFalse -Because 'the fixture needs the module gone'
+                $left = [System.IO.File]::ReadAllText($prof)
+                $left | Should -Be "# mine`n$b`n$imp`n" -Because 'the strip takes the complete block and only that'
+                # Step 3's own line for it says what is left, not a clean removal.
+                $parts.After | Should -Match ('(?m)^  ! removed a loader block from ' + [regex]::Escape($prof) +
+                                              ', but a TerminalStyles BEGIN marker is still in it\.\s*$')
+                $out | Should -Not -Match ('Removed loader from ' + [regex]::Escape($prof))
+                $parts.After | Should -Match ('(?m)^TerminalStyles uninstalled, EXCEPT the loader block in:\s*\r?\n  ' +
+                                              [regex]::Escape($prof) + '\s*$')
+                $parts.After | Should -Match 'step 1 has just removed, so every new tab opens on a red error until you delete it\.'
+                $out | Should -Not -Match '(?m)^TerminalStyles uninstalled\.\s*$'
+                $out | Should -Not -Match 'Open a new pwsh tab to confirm the loader is gone'
             }
         }
     }

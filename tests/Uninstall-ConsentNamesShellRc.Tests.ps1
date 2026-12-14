@@ -337,6 +337,23 @@ Describe 'the uninstall consent listing names what it will change' {
                 $script:end    = '# ===== TerminalStyles END ====='
                 $script:import = 'Import-Module TerminalStyles -DisableNameChecking'
             }
+            # The data root through its function as well as the variable, and the
+            # module path narrowed to TestDrive, as the uninstall contexts of
+            # tests/Uninstall-SaysWhatIsLeft.Tests.ps1 do: the confirmation looks
+            # for a second copy on the module path, in the other engine's folder
+            # and in the data root, and reads its records out of that root.
+            BeforeEach {
+                $script:ctxData = $script:TStylesDataRoot
+                Mock Get-TStylesDataRoot { $script:ctxData }
+                Mock Get-OtherEngineModuleRoot { }
+                $script:savedModulePath = $env:PSModulePath
+                $script:ctxModules = Join-Path $script:h 'Modules'
+                New-Item -ItemType Directory -Path $script:ctxModules -Force | Out-Null
+                $env:PSModulePath = $script:ctxModules
+            }
+            AfterEach {
+                $env:PSModulePath = $script:savedModulePath
+            }
 
             It 'lists a $PROFILE with a block, and not one without' {
                 $with    = New-ProfileFile 'carries-block.ps1' "# mine`n$script:begin`n$script:import`n$script:end`n"

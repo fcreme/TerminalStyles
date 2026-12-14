@@ -163,6 +163,30 @@ Describe 'Remove-PowerShellProfileLoader' {
             }
         }
 
+        Context 'a complete block with an orphan BEGIN beside it' {
+            It 'removes the block, and hands the file back as still carrying part of one' {
+                # The strip takes the complete block; the orphan BEGIN and the
+                # import under it stay, and every new tab still runs that line.
+                # It was reported as a clean "Removed loader from".
+                $p = Join-Path $script:d 'p.ps1'
+                [System.IO.File]::WriteAllText($p,
+                    ("# mine`n# ===== TerminalStyles BEGIN =====`nImport-Module TerminalStyles`n# ===== TerminalStyles END =====`n" +
+                     "# ===== TerminalStyles BEGIN =====`nImport-Module TerminalStyles`n"),
+                    [System.Text.UTF8Encoding]::new($false))
+
+                $all = @(Remove-PowerShellProfileLoader -Target @([pscustomobject]@{ ProfilePath = $p; Label = 'PowerShell 7' }) 6>&1)
+                $said = @($all | Where-Object { $_ -is [System.Management.Automation.InformationRecord] }) -join "`n"
+                $r = @($all | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] })[0]
+
+                [System.IO.File]::ReadAllText($p) |
+                    Should -Be "# mine`n# ===== TerminalStyles BEGIN =====`nImport-Module TerminalStyles`n"
+                $r.Removed | Should -Be 1 -Because 'a block did go'
+                @($r.Problems) | Should -Be @($p)
+                $said | Should -Match ([regex]::Escape("! removed a loader block from $p, but a TerminalStyles BEGIN marker is still in it."))
+                $said | Should -Not -Match 'Removed loader from'
+            }
+        }
+
         Context 'a $PROFILE that cannot be written' {
             It 'reports it and does not throw out of the middle of an uninstall' {
                 # The nix / chezmoi store case. Unguarded, this threw after the
