@@ -176,6 +176,16 @@ function Get-TStylesDataRoot {
     }
 }
 
+function Get-LoaderImportLine {
+    # NOTE: duplicated in lib/update.ps1 -- keep in sync (a test compares them).
+    # Single-quoted, so a $, backtick or double quote in the path is never read
+    # as code each time $PROFILE loads. EscapeSingleQuotedStringContent also
+    # doubles the curly quotes PowerShell treats as single quotes.
+    param([Parameter(Mandatory)][string]$Path)
+    $escaped = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Path)
+    return "Import-Module '$escaped' -DisableNameChecking"
+}
+
 $repo       = 'fcreme/TerminalStyles'
 $branch     = 'main'
 $installDir = Get-TStylesDataRoot
@@ -199,7 +209,7 @@ $loaderEnd   = '# ===== TerminalStyles END ====='
 $loaderImport = if ((Get-TStylesPlatform) -eq 'Windows') {
     'Import-Module "$env:LOCALAPPDATA\TerminalStyles\TerminalStyles.psd1" -DisableNameChecking'
 } else {
-    'Import-Module "{0}" -DisableNameChecking' -f (Join-Path $installDir 'TerminalStyles.psd1')
+    Get-LoaderImportLine -Path (Join-Path $installDir 'TerminalStyles.psd1')
 }
 $loaderBody  = @"
 $loaderBegin

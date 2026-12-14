@@ -172,6 +172,40 @@ Describe 'register writes a loader the install can actually resolve' {
                 -Because 'the bare name resolves to nothing there'
         }
 
+        It 'writes a single-quoted path a $ in it cannot break' {
+            $odd = Join-Path $TestDrive ('has' + [char]0x24 + 'x and `t ' + "'" + 'q' + [char]0x2019)
+            $psd1 = Join-Path $odd 'TerminalStyles.psd1'
+            Mock Get-TerminalStylesInstallKind { 'Homebrew' }
+            Mock Get-ModuleImportTarget { [pscustomobject]@{ Kind = 'Path'; Value = $psd1 } }
+
+            Invoke-TerminalStylesRegister -Yes -Targets @([pscustomobject]@{
+                Label = 'PowerShell 7'; ProfilePath = $script:fakeProfile; Exists = $false; HasLoader = $false })
+
+            $line = @([System.IO.File]::ReadAllText($script:fakeProfile) -split "`r?`n" |
+                Where-Object { $_ -like 'Import-Module *' })[0]
+            $errs = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($line, [ref]$null, [ref]$errs)
+            $errs | Should -BeNullOrEmpty
+            $arg = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true).CommandElements[1]
+            $arg.StringConstantType | Should -Be 'SingleQuoted'
+            $arg.Value | Should -BeExactly $psd1
+        }
+
+        It 'keeps the Windows bootstrap form unchanged in register' {
+            # Control test: the Windows form must expand the variable, so it
+            # stays double-quoted and is not built by Get-LoaderImportLine.
+            Mock Get-TStylesPlatform { 'Windows' }
+            Mock Get-TerminalStylesInstallKind { 'Bootstrap' }
+            Mock Get-ModuleImportTarget { [pscustomobject]@{ Kind = 'Path'; Value = (Join-Path $TestDrive 'x/TerminalStyles.psd1') } }
+
+            Invoke-TerminalStylesRegister -Yes -Targets @([pscustomobject]@{
+                Label = 'PowerShell 7'; ProfilePath = $script:fakeProfile; Exists = $false; HasLoader = $false })
+
+            $line = @([System.IO.File]::ReadAllText($script:fakeProfile) -split "`r?`n" |
+                Where-Object { $_ -like 'Import-Module *' })[0]
+            $line | Should -BeExactly 'Import-Module "$env:LOCALAPPDATA\TerminalStyles\TerminalStyles.psd1" -DisableNameChecking'
+        }
+
         It 'a PSGallery install still gets the bare name' {
             $modRoot = Join-Path $TestDrive 'psgallery-root'
             New-Item -ItemType Directory -Path $modRoot -Force | Out-Null
@@ -1057,28 +1091,50 @@ Describe 'a real engine can answer what register asks' {
     }
 }
 
-Describe 'register and install.ps1 agree on what a loader line looks like' {
+Describe 'register and install.ps1 build the same loader line' {
     # install.ps1 is fetched and piped to iex before the module exists, so it
-    # cannot dot-source lib/ and the two loader forms are necessarily written
-    # twice. They must not drift: register uses the installer's BEGIN/END
+    # cannot dot-source lib/ and Get-LoaderImportLine is necessarily written
+    # twice. The two must not drift: register uses the installer's BEGIN/END
     # markers, so whichever runs last wins, and a mismatch means one of them
-    # silently replaces a working loader with a broken one.
+    # silently replaces a working loader with a different one. Both are called
+    # here and compared, rather than their source text.
     BeforeAll {
-        $script:repoRoot   = Split-Path $PSScriptRoot -Parent
-        $script:installSrc = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot 'install.ps1'))
-        $script:updateSrc  = [System.IO.File]::ReadAllText((Join-Path $script:repoRoot 'lib/update.ps1'))
+        $script:repoRoot = Split-Path $PSScriptRoot -Parent
+        $TStylesInstallNoRun = $true
+        . (Join-Path $script:repoRoot 'install.ps1')
+
+        # Parse a loader line and return its path argument's AST, so a test
+        # asserts what PowerShell would read, not what the text looks like.
+        function script:Get-ImportArgument([string]$Line) {
+            $errs = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($Line, [ref]$null, [ref]$errs)
+            $errs | Should -BeNullOrEmpty
+            $cmd = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)
+            return $cmd.CommandElements[1]
+        }
     }
 
-    It 'the Windows form in install.ps1 also appears in register' {
+    It 'both writers produce the same line for an awkward path' {
+        $p = '/Users/x/' + [char]0x24 + '_ `a ' + "'" + 'b"' + [char]0x2019 + 'c/TerminalStyles.psd1'
+        $mine = & (Get-Module TerminalStyles) { Get-LoaderImportLine -Path $args[0] } $p
+        Get-LoaderImportLine -Path $p | Should -BeExactly $mine
+    }
+
+    It 'the path argument reads back as the original path, never expanded' {
+        $p = '/Users/x/' + [char]0x24 + 'HOME `t ' + "'" + 'q' + '"' + [char]0x2019 + '/TerminalStyles.psd1'
+        foreach ($line in @((Get-LoaderImportLine -Path $p),
+                            (& (Get-Module TerminalStyles) { Get-LoaderImportLine -Path $args[0] } $p))) {
+            $arg = Get-ImportArgument $line
+            $arg | Should -BeOfType [System.Management.Automation.Language.StringConstantExpressionAst]
+            $arg.StringConstantType | Should -Be 'SingleQuoted'
+            $arg.Value | Should -BeExactly $p
+        }
+    }
+
+    It 'keeps the Windows bootstrap form unchanged in install.ps1' {
+        # A top-level constant with no function to call, so its text is read.
+        # The register half is behavioural, in the Describe below.
         $win = 'Import-Module "$env:LOCALAPPDATA\TerminalStyles\TerminalStyles.psd1" -DisableNameChecking'
-        $script:installSrc | Should -BeLike "*$win*" -Because 'this test is anchored on the installer'
-        $script:updateSrc  | Should -BeLike "*$win*" -Because 'register must write what the installer writes'
-    }
-
-    It 'both build the non-Windows form from a resolved path to TerminalStyles.psd1' {
-        $shape = 'Import-Module "{0}" -DisableNameChecking'
-        $script:installSrc | Should -BeLike "*$shape*"
-        $script:updateSrc  | Should -BeLike "*$shape*" `
-            -Because 'off Windows there is no %LOCALAPPDATA% equivalent, so the absolute path is baked in'
+        ([System.IO.File]::ReadAllText((Join-Path $script:repoRoot 'install.ps1'))) | Should -BeLike "*'$win'*"
     }
 }

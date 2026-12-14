@@ -191,7 +191,7 @@ Describe 'package-manager installs' {
                 $line = @([System.IO.File]::ReadAllText($script:fakeProfile) -split "`r?`n" |
                           Where-Object { $_ -match '^Import-Module ' })[0]
                 $expected = Join-Path (($prefix, 'opt', 'terminalstyles', 'libexec') -join $sep) 'TerminalStyles.psd1'
-                $line | Should -Be ('Import-Module "{0}" -DisableNameChecking' -f $expected) `
+                $line | Should -Be ("Import-Module '{0}' -DisableNameChecking" -f $expected) `
                     -Because 'Homebrew''s prefix is not on the module path, and brew upgrade deletes the Cellar folder'
             }
 
@@ -207,9 +207,9 @@ Describe 'package-manager installs' {
                              Where-Object { $_ -match '^Import-Module ' })[0]
                 $shimLine = @([System.IO.File]::ReadAllText((Get-ShellCliPath)) -split "`r?`n" |
                               Where-Object { $_ -match '^Import-Module ' })[0]
-                $regMatch  = [regex]::Match($regLine,  '^Import-Module "([^"]+)" -DisableNameChecking$')
+                $regMatch  = [regex]::Match($regLine,  "^Import-Module '([^']+)' -DisableNameChecking`$")
                 $shimMatch = [regex]::Match($shimLine, "^Import-Module '([^']+)' -DisableNameChecking`$")
-                $regMatch.Success  | Should -BeTrue -Because 'register writes the path in double quotes'
+                $regMatch.Success  | Should -BeTrue -Because 'register writes the path in single quotes'
                 $shimMatch.Success | Should -BeTrue -Because 'the shim writes the path in single quotes'
                 $shimMatch.Groups[1].Value | Should -BeExactly $regMatch.Groups[1].Value
                 $shimMatch.Groups[1].Value | Should -BeLike '*opt*terminalstyles*libexec*TerminalStyles.psd1'

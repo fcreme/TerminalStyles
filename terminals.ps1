@@ -764,12 +764,13 @@ function Sync-ShellRuntime {
         # PSModulePath in any pwsh, whatever shell started it.
         $importTarget = Get-ModuleImportTarget
         $importLine = if ($importTarget.Kind -eq 'Path') {
-            # Doubled for the single-quoted string it is interpolated into. An
+            # Escaped (as Get-LoaderImportLine does, which also doubles the curly
+            # quotes) for the single-quoted string it is interpolated into. An
             # apostrophe in the path -- ~/Documents/O'Brien/... is an ordinary macOS
             # home -- otherwise closed the quote early and produced a shim that
             # could not parse, so every `tstyles` call from zsh died on a syntax
             # error while Sync-ShellRuntime reported success.
-            "Import-Module '$($importTarget.Value.Replace("'", "''"))' -DisableNameChecking"
+            "Import-Module '$([System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($importTarget.Value))' -DisableNameChecking"
         } else {
             "Import-Module $($importTarget.Value) -DisableNameChecking"
         }

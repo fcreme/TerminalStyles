@@ -612,6 +612,16 @@ function Write-RegisterSkip {
     foreach ($c in $commands) { Write-Host "    $c" -ForegroundColor Cyan }
 }
 
+function Get-LoaderImportLine {
+    # NOTE: duplicated in install.ps1 -- keep in sync (a test compares them).
+    # Single-quoted, so a $, backtick or double quote in the path is never read
+    # as code each time $PROFILE loads. EscapeSingleQuotedStringContent also
+    # doubles the curly quotes PowerShell treats as single quotes.
+    param([Parameter(Mandatory)][string]$Path)
+    $escaped = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Path)
+    return "Import-Module '$escaped' -DisableNameChecking"
+}
+
 function Invoke-TerminalStylesRegister {
     # Adds `Import-Module TerminalStyles -DisableNameChecking` to each
     # PowerShell engine's $PROFILE file, wrapped in the same
@@ -665,8 +675,9 @@ function Invoke-TerminalStylesRegister {
     # module directory" and no tstyles command at all. Recovery meant editing
     # $PROFILE by hand, which nothing told the user.
     #
-    # The two forms below must stay identical to install.ps1's -- there is a
-    # test that compares them, because install.ps1 is fetched and piped to iex
+    # The forms below must stay identical to install.ps1's -- the test 'both
+    # writers produce the same line for an awkward path' compares
+    # Get-LoaderImportLine in the two files, because install.ps1 is fetched and piped to iex
     # before the module exists and so cannot dot-source this file.
     # A Homebrew copy is not on the module path either: Homebrew's prefix on
     # Apple silicon, /opt/homebrew, is not one of the folders pwsh searches. It
@@ -680,7 +691,7 @@ function Invoke-TerminalStylesRegister {
     } elseif ((Get-TerminalStylesInstallKind) -eq 'Bootstrap' -and (Get-TStylesPlatform) -eq 'Windows') {
         'Import-Module "$env:LOCALAPPDATA\TerminalStyles\TerminalStyles.psd1" -DisableNameChecking'
     } else {
-        'Import-Module "{0}" -DisableNameChecking' -f $importTarget.Value
+        Get-LoaderImportLine -Path $importTarget.Value
     }
 
     $loaderBody  = @"
