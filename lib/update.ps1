@@ -416,6 +416,13 @@ function Invoke-TerminalStylesUpdate {
     # much. Without it the command the notice recommends failed, and so did the
     # retry hint printed beneath the failure.
     $restoreTls = Enable-Tls12
+    # Held now, called in the finally. The bootstrap installer ends with
+    # `Import-Module <manifest> -Force -Global`, and once that has replaced this
+    # module, this still-running function can no longer resolve the old
+    # module's private names: a call BY NAME to Restore-SecurityProtocol fails
+    # with "The term ... is not recognized". A reference taken beforehand still
+    # runs, so the restore goes through it.
+    $restoreTlsFn = ${function:Restore-SecurityProtocol}
     try {
         $kind = Get-TerminalStylesInstallKind
         switch ($kind) {
@@ -542,18 +549,40 @@ function Invoke-TerminalStylesUpdate {
                 $ProgressPreference = 'SilentlyContinue'
                 try {
                     $installerScript = (Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/fcreme/TerminalStyles/main/install.ps1' -UseBasicParsing).Content
+                    # Read before the installer runs, for the same reason as
+                    # $restoreTlsFn: after its forced import this function can
+                    # no longer call the module's private helpers by name.
+                    $trim = [char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+                    $cmp = if ((Get-TStylesPlatform) -eq 'Windows') { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+                    $root = ([string](Get-TStylesDataRoot)).TrimEnd($trim)
                     Invoke-Expression $installerScript
                     Write-Host ""
                     # From zsh or bash there is no session to reload, as in the
                     # Gallery arm above: the generated tstyles-cli.ps1 imports
                     # the data root by path, and the installer has just
-                    # rewritten it in place. `. $PROFILE` is no zsh command.
+                    # rewritten it in place.
+                    #
+                    # In pwsh the closing line is chosen from what is true now,
+                    # not from what the installer was meant to do: the installer
+                    # ends with a forced import of the data root, so this tab
+                    # runs the new code only if that import happened. Asking
+                    # Get-Module after it returned covers an import that failed
+                    # or never ran. Nothing here suggests `. $PROFILE`, which
+                    # would not reload a module that is already loaded.
                     if ($global:TStylesNoAutoLoad) {
                         Write-Host "Update complete. Your next tstyles command uses it." -ForegroundColor Yellow
                     } else {
-                        Write-Host "Update complete. To use the new tstyles code in THIS session," -ForegroundColor Yellow
-                        Write-Host "open a new pwsh tab, or run:" -ForegroundColor Yellow
-                        Write-Host "  . `$PROFILE" -ForegroundColor Cyan
+                        # Several loaded copies (two bases) count as loaded from
+                        # here if any one of them sits in the data root.
+                        $usingIt = $false
+                        foreach ($m in @(Get-Module -Name TerminalStyles)) {
+                            if ($m -and $m.ModuleBase -and [string]::Equals(([string]$m.ModuleBase).TrimEnd($trim), $root, $cmp)) { $usingIt = $true }
+                        }
+                        if ($usingIt) {
+                            Write-Host "Update complete. This tab is already using it; tabs that were open before keep the old version until you close them." -ForegroundColor Yellow
+                        } else {
+                            Write-Host "Update complete. Open a new pwsh tab to use it." -ForegroundColor Yellow
+                        }
                     }
                 } catch {
                     Write-Host "Update failed: $_" -ForegroundColor Red
@@ -565,7 +594,7 @@ function Invoke-TerminalStylesUpdate {
             }
         }
     } finally {
-        Restore-SecurityProtocol -Previous $restoreTls
+        & $restoreTlsFn -Previous $restoreTls
     }
 }
 
