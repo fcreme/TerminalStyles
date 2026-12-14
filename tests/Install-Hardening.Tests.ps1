@@ -1390,3 +1390,95 @@ if ($Command -match 'PROFILE=') { 'PROFILE=/somewhere/profile.ps1'; "POLICY=$pol
         $out | Should -Not -Match 'Process-scope' -Because 'the launch no longer carries one'
     }
 }
+
+Describe 'Register-LoaderInProfile refuses a half-written block' {
+    # A BEGIN marker with no END: the tempered pattern matches nothing, so the
+    # installer used to append a second, complete block under the orphan. It now
+    # answers 'malformed' before any backup or write, as `tstyles register` does.
+    BeforeAll {
+        $script:installPath = Join-Path (Split-Path $PSScriptRoot -Parent) 'install.ps1'
+        $TStylesInstallNoRun = $true
+        . $script:installPath
+        $script:begin = '# ===== TerminalStyles BEGIN ====='
+        $script:end   = '# ===== TerminalStyles END ====='
+        $script:body  = "$script:begin`r`nImport-Module 'X' -DisableNameChecking`r`n$script:end"
+        $script:half  = "# mine`r`n$script:begin`r`nImport-Module 'X' -DisableNameChecking`r`n"
+        function script:New-Dir {
+            $d = Join-Path $TestDrive ('half-' + [guid]::NewGuid().Guid.Substring(0, 8))
+            New-Item -ItemType Directory -Force -Path (Join-Path $d 'styles') | Out-Null
+            $d
+        }
+        function script:Write-Utf8([string]$Path, [string]$Text) {
+            [System.IO.File]::WriteAllBytes($Path, [System.Text.UTF8Encoding]::new($false).GetBytes($Text))
+        }
+    }
+
+    It 'returns malformed and writes nothing for a BEGIN with no END' {
+        $d = New-Dir
+        $p = Join-Path $d 'profile.ps1'
+        Write-Utf8 $p $script:half
+        $before = [System.IO.File]::ReadAllBytes($p)
+        $r = Register-LoaderInProfile -ProfilePath $p -Label 'PowerShell 7' -InstallDir $d `
+            -LoaderBegin $script:begin -LoaderEnd $script:end -LoaderBody $script:body 6>&1 |
+            Where-Object { $_ -is [string] }
+        $r | Should -Be 'malformed'
+        [System.IO.File]::ReadAllBytes($p) | Should -Be $before
+        @(Get-ChildItem -LiteralPath $d -Filter '*.bak-*' -Force).Count | Should -Be 0
+    }
+
+    It 'returns written for an ordinary profile' {
+        $d = New-Dir
+        $p = Join-Path $d 'profile.ps1'
+        Write-Utf8 $p "# mine`r`n"
+        $r = Register-LoaderInProfile -ProfilePath $p -Label 'PowerShell 7' -InstallDir $d `
+            -LoaderBegin $script:begin -LoaderEnd $script:end -LoaderBody $script:body 6>&1 |
+            Where-Object { $_ -is [string] }
+        $r | Should -Be 'written'
+        [System.IO.File]::ReadAllText($p) | Should -Match ([regex]::Escape($script:body))
+    }
+
+    It 'tells a refused file from a failed one in the footer' {
+        $d = New-Dir
+        # One the loader lands in: the only entry handed back.
+        $clean = Join-Path $d 'clean.ps1'
+        Write-Utf8 $clean "# mine`r`n"
+        $refused = Join-Path $d 'refused.ps1'
+        Write-Utf8 $refused $script:half
+        # A directory where the profile should be: reading it throws.
+        $failed = Join-Path $d 'failed.ps1'
+        New-Item -ItemType Directory -Path $failed | Out-Null
+        $planned = @(
+            [pscustomobject]@{ Label = 'PowerShell 7 (preview)'; ProfilePath = $clean; Engines = @() }
+            [pscustomobject]@{ Label = 'PowerShell 7'; ProfilePath = $refused; Engines = @() }
+            [pscustomobject]@{ Label = 'Windows PowerShell 5.1'; ProfilePath = $failed; Engines = @() }
+        )
+        $out = @(Register-InstallProfiles -Planned $planned -InstallDir $d `
+            -LoaderBegin $script:begin -LoaderEnd $script:end -LoaderBody $script:body `
+            -LoaderImport "Import-Module 'X' -DisableNameChecking" 6>&1)
+        $lines = @($out | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } |
+            ForEach-Object { "$($_.MessageData)" })
+        $objects = @($out | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] })
+        $objects.Count | Should -Be 1 -Because 'the loader landed in one file'
+        $objects[0].ProfilePath | Should -Be $clean
+        [System.IO.File]::ReadAllText($clean) | Should -Match ([regex]::Escape($script:body))
+
+        $lines | Should -Contain ("  ! $refused has a TerminalStyles BEGIN marker with no matching END.")
+        $lines | Should -Contain "    Nothing was written. Complete or delete that block by hand and run this"
+        $lines | Should -Contain "    again -- registering around it would leave two markers we cannot tell apart."
+        $lines | Should -Contain "  TerminalStyles is installed, but will NOT auto-load in:"
+        $lines | Should -Not -Contain ("    PowerShell 7 (preview)  ($clean)") -Because 'it will auto-load there'
+
+        # Each file directly above the advice that fits it, and that advice
+        # given once: "Fix the permissions" is no remedy for a half-written
+        # block, and listed together the refused file's row sat right above it.
+        $refusedAt = [array]::IndexOf($lines, "    PowerShell 7  ($refused)")
+        $failedAt  = [array]::IndexOf($lines, "    Windows PowerShell 5.1  ($failed)")
+        $refusedAt | Should -BeGreaterOrEqual 0
+        $failedAt  | Should -BeGreaterOrEqual 0
+        $lines[$refusedAt + 1] | Should -BeExactly '  Complete or delete the half-written block by hand, then re-run the installer.'
+        $lines[$failedAt + 1]  | Should -BeExactly '  Fix the permissions and re-run the installer, or add this line yourself:'
+        $lines[$failedAt + 2]  | Should -BeExactly "    Import-Module 'X' -DisableNameChecking"
+        @($lines | Where-Object { $_ -like '*Fix the permissions*' }).Count | Should -Be 1
+        @($lines | Where-Object { $_ -like '*Complete or delete the half-written block by hand, then re-run the installer.*' }).Count | Should -Be 1
+    }
+}

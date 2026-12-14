@@ -120,7 +120,7 @@ Describe 'tstyles register writes a non-ASCII bootstrap module path as UTF-8' {
             Invoke-TerminalStylesRegister -Yes -Targets @([pscustomobject]@{
                 Label = 'PowerShell 7'; ProfilePath = $profilePath; Exists = $false; HasLoader = $false }) 6>$null
 
-            $want = 'Import-Module "{0}" -DisableNameChecking' -f (Join-Path $root 'TerminalStyles.psd1')
+            $want = "Import-Module '{0}' -DisableNameChecking" -f (Join-Path $root 'TerminalStyles.psd1')
             [System.IO.File]::ReadAllText($profilePath, [System.Text.UTF8Encoding]::new($false)).Contains($want) |
                 Should -BeTrue -Because 'pwsh reads a $PROFILE with no byte-order mark as UTF-8'
         }
@@ -130,7 +130,7 @@ Describe 'tstyles register writes a non-ASCII bootstrap module path as UTF-8' {
             [void][System.IO.Directory]::CreateDirectory($root)
             Mock Get-TStylesDataRoot { $root }
             $script:TStylesModuleRoot = $root
-            $want = 'Import-Module "{0}" -DisableNameChecking' -f (Join-Path $root 'TerminalStyles.psd1')
+            $want = "Import-Module '{0}' -DisableNameChecking" -f (Join-Path $root 'TerminalStyles.psd1')
             $profilePath = Join-Path $TestDrive ([guid]::NewGuid().ToString('n') + '.ps1')
             $old = "# mine`r`n`r`n# ===== TerminalStyles BEGIN =====`r`n$want`r`n# ===== TerminalStyles END =====`r`n"
             [System.IO.File]::WriteAllText($profilePath, $old, [System.Text.Encoding]::GetEncoding(28591))

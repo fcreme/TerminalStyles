@@ -672,6 +672,24 @@ Describe 'the generated tstyles-cli.ps1 shim' {
             $cli = [System.IO.File]::ReadAllText((Get-ShellCliPath), [System.Text.UTF8Encoding]::new($false))
             $cli | Should -Match "o''brien2"
         }
+
+        It 'escapes a curly apostrophe in the shim the way $PROFILE does' {
+            $awkward = Join-Path $TestDrive ('o' + [char]0x2019 + 'brien')
+            New-Item -ItemType Directory -Path (Join-Path $awkward 'shell') -Force | Out-Null
+            Copy-Item -LiteralPath (Join-Path (Split-Path $PSScriptRoot -Parent) 'shell/tstyles.sh') `
+                      -Destination (Join-Path $awkward 'shell/tstyles.sh') -Force
+            $script:TStylesModuleRoot = $awkward
+            # BOOTSTRAP layout, so the shim bakes a path in.
+            Mock Get-TStylesDataRoot { $script:TStylesModuleRoot }
+            Sync-ShellRuntime | Out-Null
+            $line = @(([System.IO.File]::ReadAllText((Get-ShellCliPath), [System.Text.UTF8Encoding]::new($false))) -split "`r?`n" |
+                      Where-Object { $_ -like 'Import-Module *' })[0]
+            $errs = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseInput($line, [ref]$null, [ref]$errs)
+            $errs | Should -BeNullOrEmpty -Because 'U+2019 is a single quote to PowerShell and must be doubled'
+            $arg = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true).CommandElements[1]
+            $arg.Value | Should -BeExactly (Join-Path $awkward 'TerminalStyles.psd1')
+        }
     }
 }
 

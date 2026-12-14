@@ -373,13 +373,58 @@ Describe 'tstyles update from zsh or bash names no PowerShell command' {
             $out | Should -Match 'next tstyles command'
         }
 
-        It 'a bootstrap update in a pwsh session still names . $PROFILE' {
+        It 'a bootstrap update in a pwsh session says this tab already uses it' {
             $global:TStylesNoAutoLoad = $false
             Mock Get-TerminalStylesInstallKind { 'Bootstrap' }
+            Mock Get-TStylesDataRoot { $TestDrive }
+            Mock Get-Module -ParameterFilter { $Name -eq 'TerminalStyles' } { [pscustomobject]@{ ModuleBase = $TestDrive } }
 
             $out = Invoke-TerminalStylesUpdate -Force 6>&1 | Out-String
 
-            $out | Should -Match '\. \$PROFILE'
+            $out | Should -Match ([regex]::Escape('Update complete. This tab is already using it; tabs'))
+            $out | Should -Match 'keep the old version until you close them'
+            $out | Should -Not -Match '\$PROFILE'
+        }
+
+        It 'a bootstrap update whose reinstall did not load says to open a new tab' {
+            $global:TStylesNoAutoLoad = $false
+            Mock Get-TerminalStylesInstallKind { 'Bootstrap' }
+            Mock Get-TStylesDataRoot { $TestDrive }
+            # Loaded, but from somewhere else: not the install folder.
+            Mock Get-Module -ParameterFilter { $Name -eq 'TerminalStyles' } { [pscustomobject]@{ ModuleBase = (Join-Path $TestDrive 'elsewhere') } }
+
+            $out = Invoke-TerminalStylesUpdate -Force 6>&1 | Out-String
+
+            $out | Should -Match ([regex]::Escape('Update complete. Open a new pwsh tab to use it.'))
+            $out | Should -Not -Match '\$PROFILE'
+            $out | Should -Not -Match 'already using'
+        }
+
+        It 'a bootstrap update with no TerminalStyles loaded says to open a new tab' {
+            $global:TStylesNoAutoLoad = $false
+            Mock Get-TerminalStylesInstallKind { 'Bootstrap' }
+            Mock Get-TStylesDataRoot { $TestDrive }
+            Mock Get-Module -ParameterFilter { $Name -eq 'TerminalStyles' } { $null }
+
+            $out = Invoke-TerminalStylesUpdate -Force 6>&1 | Out-String
+
+            $out | Should -Match ([regex]::Escape('Update complete. Open a new pwsh tab to use it.'))
+            $out | Should -Not -Match 'already using'
+        }
+
+        It 'restores TLS through the function it held, even after the reinstall replaced it' {
+            $global:TStylesNoAutoLoad = $false
+            Mock Get-TerminalStylesInstallKind { 'Bootstrap' }
+            $script:savedRestore = ${function:Restore-SecurityProtocol}
+            try {
+                # The fake installer swaps the name out, as a forced re-import does:
+                # a call BY NAME afterwards reaches this, while a reference taken
+                # before still runs the original.
+                Mock Invoke-Expression { Set-Item function:script:Restore-SecurityProtocol { throw 'called by name after the reinstall' } }
+                $out = Invoke-TerminalStylesUpdate -Force 2>&1 6>&1
+                @($out | Where-Object { $_ -is [System.Management.Automation.ErrorRecord] }).Count | Should -Be 0
+                ($out | Out-String) | Should -Not -Match 'called by name'
+            } finally { Set-Item function:script:Restore-SecurityProtocol $script:savedRestore }
         }
     }
 }

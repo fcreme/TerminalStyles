@@ -464,8 +464,8 @@ function Get-TerminalStyleHelpData {
         }
         [pscustomobject]@{
             Name = 'uninstall'; Usage = 'uninstall'; Summary = 'Remove the module (keeps your styles)'
-            Detail = @("Removes the module and strips the loader from the `$PROFILE of every",
-                       "PowerShell engine on this machine. It also strips the zsh/bash loader",
+            Detail = @("Removes the module and strips the loader from each PowerShell",
+                       "engine's `$PROFILE that carries it. It also strips the zsh/bash loader",
                        "block from your shell rc files -- the same files shell-remove sweeps",
                        "-- so an uninstall does not leave a shell sourcing a runtime it just",
                        "deleted. A ~/.bash_profile shell-init created, holding nothing else,",
@@ -487,8 +487,19 @@ function Get-TerminalStyleHelpData {
                        "",
                        "Your saved styles and state are preserved unless you pass -DeleteData.",
                        "The confirmation names every file it is about to change, `$PROFILE,",
-                       "rc and VS Code's settings.json alike, and the sign-off names anything",
-                       "it could not change or remove, the module itself included.")
+                       "rc and VS Code's settings.json alike, with what it will do to each,",
+                       "and says of any other file it names that it leaves it alone. The",
+                       "sign-off names anything it could not change or remove, the module",
+                       "itself included. A line you added yourself that imports",
+                       "TerminalStyles, in a `$PROFILE or profile.ps1, is named with its file",
+                       "and line, in both places, and left for you to delete: once the module",
+                       "is gone, every new pwsh tab shows a red error until you do.",
+                       "",
+                       "A second copy installed another way, such as a bootstrap install",
+                       "beside a Gallery one, is left alone and named with the command that",
+                       "removes it; -DeleteData deletes a bootstrap copy with the data folder",
+                       "it is in. The Terminal.app profiles -NewWindow imported are named and",
+                       "left in place too: delete them in Terminal > Settings > Profiles.")
             Keys = @(); Examples = @('tstyles uninstall', 'tstyles uninstall -DeleteData')
         }
         [pscustomobject]@{

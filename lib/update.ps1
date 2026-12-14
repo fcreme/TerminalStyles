@@ -80,9 +80,10 @@ function Get-ModuleImportTarget {
     #   otherwise  the name -- Scoop and PSResourceGet copies are on the module
     #              path, and by name the highest installed version loads.
     #
-    # Returns Kind = 'Path' or 'Name' and the Value. Quoting stays with each
-    # caller: register keeps the double-quoted form install.ps1 mirrors, the
-    # shim single-quotes and doubles apostrophes.
+    # Returns Kind = 'Path' or 'Name' and the Value, unquoted. Each caller
+    # quotes a path itself, both by single-quoting it through
+    # EscapeSingleQuotedStringContent: register with Get-LoaderImportLine,
+    # which install.ps1 mirrors, and the shim inline.
     [CmdletBinding()]
     param()
     switch (Get-TerminalStylesInstallKind) {
@@ -416,6 +417,13 @@ function Invoke-TerminalStylesUpdate {
     # much. Without it the command the notice recommends failed, and so did the
     # retry hint printed beneath the failure.
     $restoreTls = Enable-Tls12
+    # Held now, called in the finally. The bootstrap installer ends with
+    # `Import-Module <manifest> -Force -Global`, and once that has replaced this
+    # module, this still-running function can no longer resolve the old
+    # module's private names: a call BY NAME to Restore-SecurityProtocol fails
+    # with "The term ... is not recognized". A reference taken beforehand still
+    # runs, so the restore goes through it.
+    $restoreTlsFn = ${function:Restore-SecurityProtocol}
     try {
         $kind = Get-TerminalStylesInstallKind
         switch ($kind) {
@@ -542,18 +550,40 @@ function Invoke-TerminalStylesUpdate {
                 $ProgressPreference = 'SilentlyContinue'
                 try {
                     $installerScript = (Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/fcreme/TerminalStyles/main/install.ps1' -UseBasicParsing).Content
+                    # Read before the installer runs, for the same reason as
+                    # $restoreTlsFn: after its forced import this function can
+                    # no longer call the module's private helpers by name.
+                    $trim = [char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+                    $cmp = if ((Get-TStylesPlatform) -eq 'Windows') { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }
+                    $root = ([string](Get-TStylesDataRoot)).TrimEnd($trim)
                     Invoke-Expression $installerScript
                     Write-Host ""
                     # From zsh or bash there is no session to reload, as in the
                     # Gallery arm above: the generated tstyles-cli.ps1 imports
                     # the data root by path, and the installer has just
-                    # rewritten it in place. `. $PROFILE` is no zsh command.
+                    # rewritten it in place.
+                    #
+                    # In pwsh the closing line is chosen from what is true now,
+                    # not from what the installer was meant to do: the installer
+                    # ends with a forced import of the data root, so this tab
+                    # runs the new code only if that import happened. Asking
+                    # Get-Module after it returned covers an import that failed
+                    # or never ran. Nothing here suggests `. $PROFILE`, which
+                    # would not reload a module that is already loaded.
                     if ($global:TStylesNoAutoLoad) {
                         Write-Host "Update complete. Your next tstyles command uses it." -ForegroundColor Yellow
                     } else {
-                        Write-Host "Update complete. To use the new tstyles code in THIS session," -ForegroundColor Yellow
-                        Write-Host "open a new pwsh tab, or run:" -ForegroundColor Yellow
-                        Write-Host "  . `$PROFILE" -ForegroundColor Cyan
+                        # Several loaded copies (two bases) count as loaded from
+                        # here if any one of them sits in the data root.
+                        $usingIt = $false
+                        foreach ($m in @(Get-Module -Name TerminalStyles)) {
+                            if ($m -and $m.ModuleBase -and [string]::Equals(([string]$m.ModuleBase).TrimEnd($trim), $root, $cmp)) { $usingIt = $true }
+                        }
+                        if ($usingIt) {
+                            Write-Host "Update complete. This tab is already using it; tabs that were open before keep the old version until you close them." -ForegroundColor Yellow
+                        } else {
+                            Write-Host "Update complete. Open a new pwsh tab to use it." -ForegroundColor Yellow
+                        }
                     }
                 } catch {
                     Write-Host "Update failed: $_" -ForegroundColor Red
@@ -565,7 +595,7 @@ function Invoke-TerminalStylesUpdate {
             }
         }
     } finally {
-        Restore-SecurityProtocol -Previous $restoreTls
+        & $restoreTlsFn -Previous $restoreTls
     }
 }
 
@@ -612,6 +642,16 @@ function Write-RegisterSkip {
     foreach ($c in $commands) { Write-Host "    $c" -ForegroundColor Cyan }
 }
 
+function Get-LoaderImportLine {
+    # NOTE: duplicated in install.ps1 -- keep in sync (a test compares them).
+    # Single-quoted, so a $, backtick or double quote in the path is never read
+    # as code each time $PROFILE loads. EscapeSingleQuotedStringContent also
+    # doubles the curly quotes PowerShell treats as single quotes.
+    param([Parameter(Mandatory)][string]$Path)
+    $escaped = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($Path)
+    return "Import-Module '$escaped' -DisableNameChecking"
+}
+
 function Invoke-TerminalStylesRegister {
     # Adds `Import-Module TerminalStyles -DisableNameChecking` to each
     # PowerShell engine's $PROFILE file, wrapped in the same
@@ -621,7 +661,7 @@ function Invoke-TerminalStylesRegister {
     # Idempotent: skips an engine whose $PROFILE already has the block. Also
     # skips one that could not run the line, and says what to run there: a
     # loader no window can run is a red error on every new tab.
-    # -Force replaces the existing block (strip + re-add).
+    # -Force replaces the existing block where it is.
     #
     # -Targets is an internal/test injection: tests pass a synthetic
     # array of objects with ProfilePath/Exists/HasLoader/Label fields,
@@ -665,8 +705,9 @@ function Invoke-TerminalStylesRegister {
     # module directory" and no tstyles command at all. Recovery meant editing
     # $PROFILE by hand, which nothing told the user.
     #
-    # The two forms below must stay identical to install.ps1's -- there is a
-    # test that compares them, because install.ps1 is fetched and piped to iex
+    # The forms below must stay identical to install.ps1's -- the test 'both
+    # writers produce the same line for an awkward path' compares
+    # Get-LoaderImportLine in the two files, because install.ps1 is fetched and piped to iex
     # before the module exists and so cannot dot-source this file.
     # A Homebrew copy is not on the module path either: Homebrew's prefix on
     # Apple silicon, /opt/homebrew, is not one of the folders pwsh searches. It
@@ -680,7 +721,7 @@ function Invoke-TerminalStylesRegister {
     } elseif ((Get-TerminalStylesInstallKind) -eq 'Bootstrap' -and (Get-TStylesPlatform) -eq 'Windows') {
         'Import-Module "$env:LOCALAPPDATA\TerminalStyles\TerminalStyles.psd1" -DisableNameChecking'
     } else {
-        'Import-Module "{0}" -DisableNameChecking' -f $importTarget.Value
+        Get-LoaderImportLine -Path $importTarget.Value
     }
 
     $loaderBody  = @"
@@ -741,17 +782,17 @@ $loaderEnd
         $unreadable = $null
         $stale      = $false
         if ($t.Exists) {
-            # Read through Read-RcFileText, guarded, and $content reset for every
-            # target. It was neither: a $PROFILE that could not be read kept the
-            # PREVIOUS target's content -- 'Already registered' for a file nobody
-            # had read -- and under Stop the whole command threw. It is refused
-            # up front, with the reason, the way a malformed block is: the
-            # consent screen lists what will be written, and a file already
-            # known to be unreadable is not one of them.
-            $content = ''
-            $read = $null
-            try { $read = Read-RcFileText -Path $t.ProfilePath; $content = $read.Text } catch { $unreadable = $_.Exception.Message }
-            $t.HasLoader = ($content -match $blockPattern)
+            # Read through Get-ProfileLoaderState, the one reader uninstall's
+            # listing uses too, so the two cannot disagree about what a file is.
+            # Fresh for every target, and guarded: a $PROFILE that could not be
+            # read once kept the PREVIOUS target's content -- 'Already
+            # registered' for a file nobody had read -- and under Stop the whole
+            # command threw. It is refused up front, with the reason, the way a
+            # malformed block is: the consent screen lists what will be written,
+            # and a file already known to be unreadable is not one of them.
+            $state = Get-ProfileLoaderState -Path $t.ProfilePath
+            if ($state.State -eq 'unreadable') { $unreadable = $state.Error }
+            $t.HasLoader = ($state.State -eq 'block')
             # A block that is not the one this run would write is out of date,
             # and is replaced without -Force, as shell-init refreshes an rc
             # file's: one an earlier release wrote with a non-ASCII module path
@@ -759,9 +800,9 @@ $loaderEnd
             # new tab failed to load the module. Compared in the form the write
             # puts down, case-sensitively, and without CR: the installer joins
             # the same three lines with CR LF.
-            if ($t.HasLoader -and $read) {
-                $have = ([regex]::Match($content, $blockPattern).Value -replace "`r", '').Trim()
-                $want = ((ConvertTo-RcFileText -Text $loaderBody -Encoding $read.Encoding) -replace "`r", '').Trim()
+            if ($t.HasLoader) {
+                $have = ([regex]::Match($state.Text, $blockPattern).Value -replace "`r", '').Trim()
+                $want = ((ConvertTo-RcFileText -Text $loaderBody -Encoding $state.Encoding) -replace "`r", '').Trim()
                 $stale = ($have -cne $want)
             }
             # A BEGIN marker with no END to close it: the state
@@ -776,7 +817,7 @@ $loaderEnd
             # first-touch rule was being asked about the bare BEGIN marker
             # rather than about a block we own. Refusing is the answer the rc
             # half already gives.
-            $malformed = (-not $t.HasLoader) -and ($content -match [regex]::Escape($loaderBegin))
+            $malformed = ($state.State -eq 'malformed')
         }
         $t | Add-Member -NotePropertyName Malformed  -NotePropertyValue $malformed  -Force
         $t | Add-Member -NotePropertyName Unreadable -NotePropertyValue $unreadable -Force
@@ -858,7 +899,7 @@ $loaderEnd
         return
     }
 
-    # Write the block per target (strip first for -Force path).
+    # Write the block per target (an existing block is replaced in place).
     #
     # Guarded, with a per-target status, which is the contract Register-ShellLoader
     # documents for the rc half of the same job -- "'failed' rather than an
@@ -888,13 +929,9 @@ $loaderEnd
                 $profileEncoding = $read.Encoding
             }
             # The file as the USER last left it. Both arguments to the
-            # first-touch rule below are about this, not about what is left
-            # after the strip.
+            # first-touch rule below are about this, not about the text
+            # with the block taken out.
             $original = $existing
-
-            if ($existing -match $blockPattern) {
-                $existing = [regex]::Replace($existing, $blockPattern, '')
-            }
 
             # ASCII whitespace only, and never an empty set (trimming no
             # characters is TrimEnd()). The default also takes U+0085 and
@@ -902,8 +939,21 @@ $loaderEnd
             # last byte of a UTF-8 a-grave, Er or star -- so a profile whose last
             # line ended in one lost that byte.
             $asciiSpace = "`t`n`v`f`r ".ToCharArray()
-            $final = ($existing.TrimEnd($asciiSpace) + "`r`n`r`n" +
-                (ConvertTo-RcFileText -Text $loaderBody -Encoding $profileEncoding) + "`r`n").TrimStart($asciiSpace)
+            $newBlock = ConvertTo-RcFileText -Text $loaderBody -Encoding $profileEncoding
+            $first = [regex]::Match($existing, $blockPattern)
+            if ($first.Success) {
+                # Replaced where it is, so a line the user put after it still
+                # comes after it and wins. Joined, never handed to Replace, where
+                # `$` in a path would be read as a replacement token. The line
+                # break the pattern took after END goes back, and a later
+                # complete block is dropped, leaving exactly one. install.ps1's
+                # Register-LoaderInProfile places it by the same rule.
+                $trail = $first.Value.Substring($first.Value.TrimEnd("`r", "`n").Length)
+                $after = [regex]::Replace($existing.Substring($first.Index + $first.Length), $blockPattern, '')
+                $final = $existing.Substring(0, $first.Index) + $newBlock + $trail + $after
+            } else {
+                $final = ($existing.TrimEnd($asciiSpace) + "`r`n`r`n" + $newBlock + "`r`n").TrimStart($asciiSpace)
+            }
             # Same first-touch rule the bootstrap installer has always applied to
             # $PROFILE. The module half never did, so `tstyles register` rewrote a
             # hand-maintained profile with no copy kept.
@@ -1055,6 +1105,118 @@ function Get-UninstallPlan {
     }
 }
 
+function Get-ProfileLoaderState {
+    <#
+    .SYNOPSIS
+    What one $PROFILE holds: our loader block, and the lines outside it that
+    import TerminalStyles.
+
+    .DESCRIPTION
+    The one reader of a $PROFILE. `register` classifies each target with it and
+    uninstall lists and signs off from it, so the two cannot disagree about what
+    a file is. Uninstall listed every $PROFILE that existed under "Strip the
+    loader block from:", a file with no block in it included, and never looked
+    for an import the user added by hand -- the line the Gallery instructions
+    tell people to add, and a red module-not-found error in every new pwsh tab
+    once the module is gone.
+
+    State means what Unregister-ShellLoader's status of the same name means:
+      'block'      -- at least one complete block (the tempered span,
+                      Get-ShellLoaderSpanPattern, which is what the strip removes)
+      'malformed'  -- a BEGIN marker and no complete block
+      'none'       -- neither, or no file
+      'unreadable' -- the file is there and Read-RcFileText could not read it;
+                      Error holds why, and nothing is known about what it holds
+
+    A hand import is a line outside every complete block that is not the line
+    directly after an orphan BEGIN, and is one of: a non-comment line with
+    Import-Module or ipmo (as words) and TerminalStyles; `using module` naming
+    TerminalStyles; `#Requires -Modules` naming TerminalStyles. Any case. The
+    line after an orphan BEGIN is our own import line when the END was lost:
+    the block is exactly BEGIN, one import, END, and that file is already
+    named as half-written. A line inside a block comment is not known to be
+    one, and is named although it does nothing.
+
+    .OUTPUTS
+    [pscustomobject] State; HandImports = @({ Line (1-based); Text (trimmed) });
+                     Text and Encoding from Read-RcFileText; Error
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+
+    $result = [pscustomobject]@{ State = 'none'; HandImports = @(); Text = ''; Encoding = $null; Error = $null }
+    if (-not (Test-Path -LiteralPath $Path)) { return $result }
+    try {
+        $read = Read-RcFileText -Path $Path
+    } catch {
+        $result.State = 'unreadable'
+        $result.Error = $_.Exception.Message
+        return $result
+    }
+    $text = $read.Text
+    $result.Text = $text
+    $result.Encoding = $read.Encoding
+
+    $blocks = @([regex]::Matches($text, (Get-ShellLoaderSpanPattern), 'Singleline'))
+    # Matched as Unregister-ShellLoader looks for it, ignoring case.
+    $beginPattern = [regex]::Escape('# ===== TerminalStyles BEGIN =====')
+    if ($blocks.Count -gt 0)             { $result.State = 'block' }
+    elseif ($text -match $beginPattern)  { $result.State = 'malformed' }
+
+    # The name a line shows: what pwsh reads. A file read one byte per
+    # character (Get-RcFileEncoding) is decoded as UTF-8 for display, so a
+    # non-ASCII path is not shown as Latin-1 pairs.
+    $latin1 = $read.Encoding.CodePage -eq (Get-RcFileEncoding).CodePage
+    $bom = [string]::new([char[]]@([char]0xEF, [char]0xBB, [char]0xBF))
+    $hands = @()
+    $lines = $text -split "`n"
+    $offset = 0
+    $afterOrphan = $false
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $start = $offset
+        $end = $offset + $lines[$i].Length
+        $offset = $end + 1
+        $line = $lines[$i].TrimEnd("`r")
+        # A UTF-8 byte-order mark is the first three characters of Text.
+        if ($i -eq 0 -and $latin1 -and $line.StartsWith($bom, [System.StringComparison]::Ordinal)) { $line = $line.Substring(3) }
+        $inBlock = @($blocks | Where-Object { $start -lt ($_.Index + $_.Length) -and $end -gt $_.Index }).Count -gt 0
+        $skip = $inBlock -or $afterOrphan
+        $afterOrphan = (-not $inBlock) -and ($line -match $beginPattern)
+        if ($skip) { continue }
+        $imports = (($line -notmatch '^\s*#') -and ($line -match '(?i)\b(Import-Module|ipmo)\b') -and ($line -match '(?i)TerminalStyles')) -or
+                   ($line -match '(?i)^\s*using\s+module\s+.*TerminalStyles') -or
+                   ($line -match '(?i)^\s*#requires\b.*-modules\b.*TerminalStyles')
+        if (-not $imports) { continue }
+        $shown = if ($latin1) { [System.Text.UTF8Encoding]::new($false).GetString($read.Encoding.GetBytes($line)) } else { $line }
+        $hands += [pscustomobject]@{ Line = $i + 1; Text = $shown.Trim() }
+    }
+    $result.HandImports = @($hands)
+    $result
+}
+
+function Get-ProfileHandImport {
+    # Every hand import (Get-ProfileLoaderState) in the targets' files, as
+    # { Path; Line; Text }: each target's $PROFILE and, when it carries one, its
+    # $PROFILE.CurrentUserAllHosts. Each file once, compared as
+    # Resolve-PowerShellProfileTarget compares paths. A missing file has none,
+    # and so does one that cannot be read: pwsh cannot load that file either.
+    [CmdletBinding()]
+    param([AllowEmptyCollection()][object[]]$Target = @())
+    $cmp = if ((Get-TStylesPlatform) -eq 'Windows') { [System.StringComparison]::OrdinalIgnoreCase }
+           else                                     { [System.StringComparison]::Ordinal }
+    $seen = @()
+    foreach ($t in @($Target)) {
+        foreach ($p in @($t.ProfilePath, $t.AllHostsPath)) {
+            if (-not $p) { continue }
+            if (@($seen | Where-Object { [string]::Equals($_, $p, $cmp) }).Count -gt 0) { continue }
+            $seen += $p
+            foreach ($h in @((Get-ProfileLoaderState -Path $p).HandImports)) {
+                [pscustomobject]@{ Path = $p; Line = $h.Line; Text = $h.Text }
+            }
+        }
+    }
+}
+
 function Resolve-PowerShellProfileTarget {
     <#
     .SYNOPSIS
@@ -1086,9 +1248,14 @@ function Resolve-PowerShellProfileTarget {
     install.ps1's panel subtracts the engine the user is already sitting in, and
     string equality against a merged label never matches.
 
-    -IncludeMissing is why this could not simply be reused as-is. Removal wants
-    only files that EXIST -- a $PROFILE that was never created has no block in
-    it -- and registration must be able to create one.
+    -IncludeMissing is why this could not simply be reused as-is: registration
+    must be able to create a $PROFILE, and without it only a $PROFILE that
+    EXISTS is returned. Removal asks for every engine and keeps those with a
+    file to read (Get-PowerShellProfileTarget).
+
+    AllHostsPath is the engine's $PROFILE.CurrentUserAllHosts (profile.ps1),
+    asked in the same launch, or $null when the engine did not answer. Nothing
+    writes it; uninstall reads it for a hand import (Get-ProfileHandImport).
 
     Paths are compared Ordinal off Windows and OrdinalIgnoreCase on it, the way
     the two filesystems compare them; two engines with genuinely separate
@@ -1112,22 +1279,27 @@ function Resolve-PowerShellProfileTarget {
         $enginePath = Resolve-PowerShellEnginePath -Exe $e.Exe
         if (-not $enginePath) { continue }
         # One launch, no double quotes: a Windows engine strips them from a
-        # -Command string. Lines it does not recognise are ignored.
-        $question = "Write-Output ('PROFILE='+`$PROFILE)"
+        # -Command string. Lines it does not recognise are ignored. ALLHOSTS
+        # is the engine's profile.ps1, which uninstall reads for a hand import
+        # (Get-ProfileHandImport).
+        $question = "Write-Output ('PROFILE='+`$PROFILE); Write-Output ('ALLHOSTS='+`$PROFILE.CurrentUserAllHosts)"
         if ($LoaderKind) { $question += "; Write-Output ('POLICY='+(Get-ExecutionPolicy))" }
         if ($LoaderKind -eq 'Name') {
             $question += "; Write-Output ('MODULE='+@(Get-Module -ListAvailable -Name TerminalStyles | Select-Object -First 1).Count)"
         }
         $answer = Invoke-FreshPowerShell -Path $enginePath -Command $question 2>$null
         $profilePath = $null
+        $allHosts = $null
         $policy = ''
         $modules = ''
         foreach ($line in @($answer)) {
             $l = "$line".Trim()
-            if     ($l.StartsWith('PROFILE=')) { $profilePath = $l.Substring(8).Trim() }
-            elseif ($l.StartsWith('POLICY='))  { $policy      = $l.Substring(7).Trim() }
-            elseif ($l.StartsWith('MODULE='))  { $modules     = $l.Substring(7).Trim() }
+            if     ($l.StartsWith('PROFILE='))  { $profilePath = $l.Substring(8).Trim() }
+            elseif ($l.StartsWith('ALLHOSTS=')) { $allHosts    = $l.Substring(9).Trim() }
+            elseif ($l.StartsWith('POLICY='))   { $policy      = $l.Substring(7).Trim() }
+            elseif ($l.StartsWith('MODULE='))   { $modules     = $l.Substring(7).Trim() }
         }
+        if (-not $allHosts) { $allHosts = $null }
         if (-not $profilePath) { continue }
         # A reason only when the engine said so: a missing answer adds nothing.
         $cannot = @()
@@ -1146,16 +1318,18 @@ function Resolve-PowerShellProfileTarget {
             # One file, loaded by both: it is only broken for what both lack.
             $seen.CannotLoad = @($seen.CannotLoad | Where-Object { $cannot -contains $_ })
             if (-not $seen.Policy) { $seen.Policy = $policy }
+            if (-not $seen.AllHostsPath) { $seen.AllHostsPath = $allHosts }
             continue
         }
         $targets += [pscustomobject]@{
-            ProfilePath = $profilePath
-            Label       = $e.Label
-            Labels      = @($e.Label)
-            Exists      = $exists
-            HasLoader   = $false
-            CannotLoad  = $cannot
-            Policy      = $policy
+            ProfilePath  = $profilePath
+            AllHostsPath = $allHosts
+            Label        = $e.Label
+            Labels       = @($e.Label)
+            Exists       = $exists
+            HasLoader    = $false
+            CannotLoad   = $cannot
+            Policy       = $policy
         }
     }
     @($targets)
@@ -1174,15 +1348,20 @@ function Get-PowerShellProfileTarget {
     the same reason the rc half's omission went four releases unnoticed, and the
     same seam Invoke-TerminalStylesRegister already carries as -Targets.
 
-    Only files that exist: a $PROFILE that was never created has no block in it.
-    That, and nothing else, is what this adds to Resolve-PowerShellProfileTarget
-    -- which is also where the "two engines, one file" merge lives, so the
-    uninstall listing and the strip cannot count a file twice.
+    An engine whose $PROFILE or profile.ps1 (AllHostsPath) exists: a file that
+    was never created has nothing in it. Exists still describes $PROFILE alone,
+    the only file the strip writes, so the strip and its bullet take only the
+    targets with Exists; profile.ps1 is read for a hand import. That, and
+    nothing else, is what this adds to Resolve-PowerShellProfileTarget -- which
+    is also where the "two engines, one file" merge lives, so the uninstall
+    listing and the strip cannot count a file twice.
     #>
     [CmdletBinding()]
     param()
 
-    @(Resolve-PowerShellProfileTarget)
+    @(Resolve-PowerShellProfileTarget -IncludeMissing | Where-Object {
+        $_.Exists -or ($_.AllHostsPath -and (Test-Path -LiteralPath $_.AllHostsPath))
+    })
 }
 
 function Remove-PowerShellProfileLoader {
@@ -1222,11 +1401,14 @@ function Remove-PowerShellProfileLoader {
 
     -Target is an internal/test injection of {ProfilePath, Label} objects, the
     same shape and the same purpose as Invoke-TerminalStylesRegister -Targets.
-    Real callers omit it and get Get-PowerShellProfileTarget.
+    Omitted, it is the targets of Get-PowerShellProfileTarget whose $PROFILE
+    exists: one can be there for its profile.ps1 alone, which is never written.
 
     .OUTPUTS
     [pscustomobject] Removed    = how many blocks went
-                     Problems   = the $PROFILE paths still carrying one
+                     Problems   = the $PROFILE paths still carrying one, or
+                                  part of one: a BEGIN marker still there
+                                  after a block went
                      Unreadable = the $PROFILE paths it could not read: nothing
                                   was removed from them, and whether they carry
                                   a block is not known
@@ -1246,7 +1428,7 @@ function Remove-PowerShellProfileLoader {
     param([object[]]$Target)
 
     if (-not $PSBoundParameters.ContainsKey('Target')) {
-        $Target = @(Get-PowerShellProfileTarget)
+        $Target = @(Get-PowerShellProfileTarget | Where-Object { $_.Exists })
     }
 
     $removed = 0
@@ -1257,8 +1439,24 @@ function Remove-PowerShellProfileLoader {
             # 'deleted' is a ~/.bash_profile's, never a $PROFILE's; counted as
             # removed so a status added for the rc half cannot drop out here.
             { $_ -in @('removed', 'deleted') } {
-                Write-Host "  Removed loader from $($t.ProfilePath)" -ForegroundColor Green
                 $removed++
+                # Read again (Get-ProfileLoaderState): a complete block came
+                # out, and an orphan BEGIN beside it stays, with the import line
+                # under it that every new tab still runs. The installer before
+                # this release appended a block below an orphan BEGIN, so real
+                # profiles carry one above. This said "Removed loader from" for
+                # that file, and uninstall closed on "TerminalStyles
+                # uninstalled." and "the loader is gone" over it. 'unreadable'
+                # here is a file the strip has just read and written, and is
+                # reported as what the strip did.
+                $left = (Get-ProfileLoaderState -Path $t.ProfilePath).State
+                if ($left -eq 'block' -or $left -eq 'malformed') {
+                    Write-Host ("  ! removed a loader block from {0}, but a TerminalStyles BEGIN marker is still in it." -f $t.ProfilePath) -ForegroundColor Red
+                    Write-Host "    Delete what is left of that block by hand." -ForegroundColor Red
+                    $problems += $t.ProfilePath
+                } else {
+                    Write-Host "  Removed loader from $($t.ProfilePath)" -ForegroundColor Green
+                }
             }
             'malformed' {
                 Write-Host ("  ! {0} has a TerminalStyles BEGIN marker with no matching END." -f $t.ProfilePath) -ForegroundColor Red
@@ -1349,6 +1547,123 @@ function Get-InstalledModuleCopy {
     $copies | Sort-Object -Unique
 }
 
+function Test-ModuleCopyPath {
+    # Whether -Path is the folder -Folder or, with -Under, inside it. The one
+    # path comparison the copy helpers below make: ordinal, ignoring case on
+    # Windows only, with trailing separators trimmed.
+    [CmdletBinding()]
+    param(
+        [AllowNull()][AllowEmptyString()][string]$Path,
+        [AllowNull()][AllowEmptyString()][string]$Folder,
+        [switch]$Under
+    )
+    if (-not $Path -or -not $Folder) { return $false }
+    $seps = [char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $p = $Path.TrimEnd($seps)
+    $f = $Folder.TrimEnd($seps)
+    $cmp = if ((Get-TStylesPlatform) -eq 'Windows') { [System.StringComparison]::OrdinalIgnoreCase }
+           else                                     { [System.StringComparison]::Ordinal }
+    if ([string]::Equals($p, $f, $cmp)) { return $true }
+    if (-not $Under -or $p.Length -le $f.Length -or -not $p.StartsWith($f, $cmp)) { return $false }
+    return $seps -contains $p[$f.Length]
+}
+
+function Get-OtherModuleCopy {
+    # The folder of every TerminalStyles copy that is neither this install's
+    # own nor already reported by uninstall's step 1 (-InstallLeft). One
+    # search for every install kind: the copies an engine could load
+    # (Get-InstalledModuleCopy) and the bootstrap copy in the data root.
+    #
+    # A bootstrap install and a Gallery install can sit side by side, and both
+    # write the same $PROFILE block. The Gallery arm never looked in the data
+    # root, the bootstrap arm never looked on the module path, and Scoop and
+    # Homebrew looked nowhere, so uninstall signed off "TerminalStyles
+    # uninstalled." over the other copy.
+    #
+    # This install's own folder is $script:TStylesModuleRoot, and for a
+    # bootstrap install the data root, which is what makes it one
+    # (Get-TerminalStylesInstallKind). A package manager installs one copy,
+    # so a folder with this install's own .package-manager marker is this
+    # install too, reached another way: Scoop's modules folder is a junction
+    # to its app folder.
+    [CmdletBinding()]
+    param([AllowEmptyCollection()][string[]]$InstallLeft = @())
+    $dataRoot = Get-TStylesDataRoot
+    $candidates = @(Get-InstalledModuleCopy)
+    if ($dataRoot -and [System.IO.File]::Exists((Join-Path $dataRoot 'TerminalStyles.psd1'))) {
+        $candidates += $dataRoot
+    }
+    $skip = @($script:TStylesModuleRoot) + @($InstallLeft)
+    if ((Get-TerminalStylesInstallKind) -eq 'Bootstrap') { $skip += $dataRoot }
+    $ownMarker = Get-PackageManagerMarker -ModuleRoot $script:TStylesModuleRoot
+    $found = @()
+    foreach ($c in $candidates) {
+        if ($ownMarker -and (Get-PackageManagerMarker -ModuleRoot $c) -eq $ownMarker) { continue }
+        $known = @(@($skip) + @($found) | Where-Object { Test-ModuleCopyPath -Path $c -Folder $_ })
+        if ($known.Count -eq 0) { $found += $c }
+    }
+    $found
+}
+
+function Get-ModuleCopyRemover {
+    # The command that removes the TerminalStyles copy in the folder -Path, as
+    # the user would type it. In order:
+    #   - a .package-manager marker: that package manager's own uninstall.
+    #     Deleting its folder would leave Scoop or Homebrew recording an
+    #     install that is gone;
+    #   - the other engine's per-user module folder: that engine's remover
+    #     (Get-OtherEngineModuleRoot), which only that engine can run;
+    #   - the data root: the bootstrap copy's own uninstall, reached by
+    #     importing it by path. Quoted as the $PROFILE loader is
+    #     (Get-LoaderImportLine), and -Force, so a copy already loaded in that
+    #     session does not answer instead;
+    #   - anything else: the Gallery remover, -GalleryRemove.
+    #
+    # -Detailed returns { Remover; Engine } instead. Engine is the other
+    # engine's name when its folder decided the remover, which is then to be
+    # run there, and '' otherwise.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [string]$GalleryRemove = (Get-GalleryRemoveCommand),
+        [switch]$Detailed
+    )
+    $engine = ''
+    $other  = Get-OtherEngineModuleRoot
+    $remover = switch (Get-PackageManagerMarker -ModuleRoot $Path) {
+        'scoop'    { Get-PackageManagerCommand -Kind Scoop -Action Uninstall }
+        'homebrew' { Get-PackageManagerCommand -Kind Homebrew -Action Uninstall }
+    }
+    if (-not $remover) {
+        if ($other -and (Test-ModuleCopyPath -Path $Path -Folder $other.Path -Under)) {
+            $remover = $other.Remover
+            $engine  = $other.Engine
+        } elseif (Test-ModuleCopyPath -Path $Path -Folder (Get-TStylesDataRoot)) {
+            $manifest = Join-Path $Path 'TerminalStyles.psd1'
+            $escaped = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($manifest)
+            $remover = "Import-Module '$escaped' -Force -DisableNameChecking; tstyles uninstall"
+        } else {
+            $remover = $GalleryRemove
+        }
+    }
+    if ($Detailed) { return [pscustomobject]@{ Remover = $remover; Engine = $engine } }
+    return $remover
+}
+
+function Get-GalleryRemoveCommand {
+    # The command that removes a Gallery install, as uninstall's step 1 runs
+    # it. Windows PowerShell 5.1 ships PowerShellGet but not PSResourceGet,
+    # and the Gallery's own page leads with Install-Module, so a copy
+    # installed that way could only fail at Uninstall-PSResource -- "is not
+    # recognized" -- and stay installed. -AllVersions because Update-Module
+    # installs side by side and Uninstall-Module alone removes only the
+    # newest; Uninstall-PSResource removes every version.
+    [CmdletBinding()]
+    param([bool]$HasPSResourceGet = [bool](Get-Command Uninstall-PSResource -ErrorAction SilentlyContinue))
+    if ($HasPSResourceGet) { 'Uninstall-PSResource -Name TerminalStyles' }
+    else                   { 'Uninstall-Module -Name TerminalStyles -AllVersions' }
+}
+
 function Write-UninstallLeftoverLead {
     # The line that opens one leftover in uninstall's sign-off. The first one
     # opens the sentence -- "TerminalStyles uninstalled, EXCEPT the loader block
@@ -1416,6 +1731,18 @@ function Invoke-TerminalStylesUninstall {
     # about to be edited, while a machine with two was.
     $profileTargets = @(if ($PSBoundParameters.ContainsKey('ProfileTarget')) { $ProfileTarget }
                         else { Get-PowerShellProfileTarget })
+    # Step 3 and its bullet take only the targets whose $PROFILE exists: a
+    # target can be here for its profile.ps1 alone. One from the -ProfileTarget
+    # seam that carries no Exists is asked of the file.
+    $profileSweepTargets = @($profileTargets | Where-Object {
+        if ($null -ne $_.Exists) { [bool]$_.Exists } else { Test-Path -LiteralPath $_.ProfilePath }
+    })
+    # What each of those holds, for the listing, read by Get-ProfileLoaderState
+    # as register reads it; and the hand imports in every target's files.
+    $profileStates = @(foreach ($t in $profileSweepTargets) {
+        [pscustomobject]@{ Target = $t; State = (Get-ProfileLoaderState -Path $t.ProfilePath).State }
+    })
+    $handImports = @(Get-ProfileHandImport -Target $profileTargets)
 
     # Get-WezTermModulePath takes no -ZDotDir, so it gets its own splat rather
     # than $rcSplat. These two lines were on the branch that added the WezTerm
@@ -1428,15 +1755,38 @@ function Invoke-TerminalStylesUninstall {
     $dataDir = Get-TStylesDataRoot
     $kind = Get-TerminalStylesInstallKind
 
-    # The command step 1 runs on a Gallery install, named here as it will run.
-    # Windows PowerShell 5.1 ships PowerShellGet but not PSResourceGet, and the
-    # Gallery's own page leads with Install-Module, so a copy installed that
-    # way could only fail at Uninstall-PSResource -- "is not recognized" -- and
-    # stay installed. -AllVersions because Update-Module installs side by side
-    # and Uninstall-Module alone removes only the newest; Uninstall-PSResource
-    # removes every version.
-    $galleryRemove = if ($HasPSResourceGet) { 'Uninstall-PSResource -Name TerminalStyles' }
-                     else                   { 'Uninstall-Module -Name TerminalStyles -AllVersions' }
+    # The command step 1 runs on a Gallery install, named here as it will run
+    # (Get-GalleryRemoveCommand says why there are two).
+    $galleryRemove = Get-GalleryRemoveCommand -HasPSResourceGet $HasPSResourceGet
+
+    # Another copy of TerminalStyles, installed another way, is named and left
+    # alone (Get-OtherModuleCopy). Asked here for the confirmation, and again
+    # after step 4, which can change the answer. A Gallery uninstall's step 1
+    # tries every copy on the module path and names any it could not remove,
+    # so none of those is a second copy here: Update-PSResource installs side
+    # by side, and "leave alone" would be false of an older version the
+    # remover takes too.
+    $stepOneCovers = @()
+    if ($kind -eq 'PSResourceGet') { $stepOneCovers = @(Get-InstalledModuleCopy) }
+    $otherCopies = @(Get-OtherModuleCopy -InstallLeft $stepOneCovers)
+    # -DeleteData deletes a bootstrap copy with the data folder it is in. The
+    # one thing found here that uninstall deletes, so the DELETE line names it.
+    $deletesCopy = $DeleteData -and
+                   @($otherCopies | Where-Object { Test-ModuleCopyPath -Path $_ -Folder $dataDir }).Count -gt 0
+
+    # The Terminal.app profiles -NewWindow imported, from its own records, and
+    # never from Terminal.app, which asking can launch. Read before the
+    # confirmation because -DeleteData deletes the records. Each name once and
+    # in its exact case: Terminal.app tells "Eva" from "eva", and the keys of
+    # the hashtables these come in do not.
+    $appleSeen = [System.Collections.Generic.List[string]]::new()
+    foreach ($record in @((Get-AppleTerminalImportRecord), (Get-AppleTerminalImportRecord -Copies))) {
+        foreach ($name in @($record.Keys)) {
+            if ($name -and -not $appleSeen.Contains($name)) { $appleSeen.Add($name) }
+        }
+    }
+    $appleNames = $appleSeen.ToArray()
+    [array]::Sort($appleNames, [System.StringComparer]::Ordinal)
 
     Write-Host ""
     # The install kind by what people call it. 'PSResourceGet' is this code's
@@ -1468,20 +1818,46 @@ function Invoke-TerminalStylesUninstall {
             Write-Host "  - Remove install-managed files from $dataDir" -ForegroundColor Yellow
         }
     }
+    # A bootstrap copy that -DeleteData deletes is named on the DELETE line
+    # instead.
+    foreach ($c in $otherCopies) {
+        if ($deletesCopy -and (Test-ModuleCopyPath -Path $c -Folder $dataDir)) { continue }
+        Write-Host ("  - Leave alone a second copy of TerminalStyles, installed another way: {0}" -f $c) -ForegroundColor Yellow
+    }
     # The $PROFILE bullet, from the same list step 3 actually sweeps rather than
     # from a literal. It read "Strip the loader block from pwsh 7 and Windows
     # PowerShell 5.1 $PROFILE files" on every platform -- and Windows PowerShell
     # 5.1 does not exist on macOS or Linux, where the pair is pwsh and
     # pwsh-preview, so the screen named an engine the machine cannot have and a
     # file that cannot exist. The rc bullet below already prints its real paths
-    # for the same reason; this is the other half of that. Omitted entirely when
-    # no $PROFILE carries anything, because listing files it will not touch
-    # would be its own kind of wrong.
-    if ($profileTargets.Count -gt 0) {
+    # for the same reason; this is the other half of that. Only the files that
+    # carry a block, and omitted when none does: it listed every $PROFILE that
+    # existed, and listing files it will not touch is its own kind of wrong.
+    $profileStrip = @($profileStates | Where-Object { $_.State -eq 'block' })
+    if ($profileStrip.Count -gt 0) {
         Write-Host "  - Strip the loader block from:" -ForegroundColor Yellow
-        foreach ($t in $profileTargets) {
-            Write-Host ("      {0}: {1}" -f $t.Label, $t.ProfilePath) -ForegroundColor Yellow
+        foreach ($s in $profileStrip) {
+            Write-Host ("      {0}: {1}" -f $s.Target.Label, $s.Target.ProfilePath) -ForegroundColor Yellow
         }
+    }
+    # A $PROFILE step 3 will not change although it may hold the loader: a
+    # half-written block it refuses, and a file it cannot read.
+    $profileKept = @($profileStates | Where-Object { $_.State -eq 'malformed' -or $_.State -eq 'unreadable' })
+    if ($profileKept.Count -gt 0) {
+        Write-Host "  - Leave as they are:" -ForegroundColor Yellow
+        foreach ($s in $profileKept) {
+            $why = if ($s.State -eq 'malformed') { '(its BEGIN marker has no END; fix it by hand)' } else { '(could not be read)' }
+            Write-Host ("      {0} {1}" -f $s.Target.ProfilePath, $why) -ForegroundColor Yellow
+        }
+    }
+    # A line the user added that imports TerminalStyles is theirs, and is left
+    # in place; named here because it outlives the module.
+    if ($handImports.Count -gt 0) {
+        Write-Host "  - Leave in place a line you added that imports TerminalStyles:" -ForegroundColor Yellow
+        foreach ($h in $handImports) {
+            Write-Host ("      {0}, line {1}: {2}" -f $h.Path, $h.Line, $h.Text) -ForegroundColor Yellow
+        }
+        Write-Host "      (not ours to remove; once the module is gone, every new pwsh tab shows a red error until you delete it)" -ForegroundColor Gray
     }
     # The zsh/bash half of step 2, which this listing did not mention at all.
     # Step 2 was ADDED because uninstall used to leave the shell side running;
@@ -1525,6 +1901,17 @@ function Invoke-TerminalStylesUninstall {
     if (-not $vscodeState.Ok) {
         Write-Host ("  - Leave VS Code's settings alone: {0} could not be read" -f $vscodeState.Path) -ForegroundColor Yellow
     }
+    # Their background images come from the style folder or the cache, so
+    # removing the install can take one, and -DeleteData always does.
+    if ($appleNames.Count -gt 0) {
+        Write-Host ("  - Leave in Terminal.app the profiles -NewWindow imported: {0}" -f ($appleNames -join ', ')) -ForegroundColor Yellow
+        Write-Host "      (delete them in Terminal > Settings > Profiles if you no longer want them)" -ForegroundColor Gray
+        if ($DeleteData) {
+            Write-Host "      (-DeleteData deletes their background images; they then show none)" -ForegroundColor Gray
+        } else {
+            Write-Host "      (their background images may go with this uninstall; they then show none)" -ForegroundColor Gray
+        }
+    }
     if ($DeleteData) {
         # The parenthetical is a bounded listing, so it has to be complete: the
         # styles the user made and the ones waiting in .deleted are the two
@@ -1534,6 +1921,9 @@ function Invoke-TerminalStylesUninstall {
         Write-Host "  - DELETE the entire $dataDir (user state: active style, cached GIFs, throttle stamp," -ForegroundColor Red
         Write-Host "      the styles you made, every style in the trash awaiting tstyles restore, and the" -ForegroundColor Red
         Write-Host "      VS Code consent answers and undo records)" -ForegroundColor Red
+        if ($deletesCopy) {
+            Write-Host "      and the bootstrap install of TerminalStyles in it (a second copy, installed another way)" -ForegroundColor Red
+        }
     } else {
         Write-Host "  - PRESERVE user state ($dataDir contents -- pass -DeleteData to wipe)" -ForegroundColor Gray
     }
@@ -1764,13 +2154,17 @@ function Invoke-TerminalStylesUninstall {
 
     # 3. Strip the loader from every PowerShell engine's $PROFILE.
     #
-    # The same list the consent screen named, and its problems join the rc
-    # half's: an unwritable or malformed $PROFILE was reported per file and then
-    # dropped, so the sign-off below could not know about it. One it could not
-    # read comes back apart from those, as the rc half's does.
-    $profileSweep    = Remove-PowerShellProfileLoader -Target $profileTargets
+    # Every $PROFILE that exists, as the consent screen read them, and its
+    # problems join the rc half's: an unwritable or malformed $PROFILE was
+    # reported per file and then dropped, so the sign-off below could not know
+    # about it. One it could not read comes back apart from those, as the rc
+    # half's does. So does one that still holds a BEGIN marker after its block
+    # came out: each file is read again there, by Get-ProfileLoaderState.
+    $profileSweep    = Remove-PowerShellProfileLoader -Target $profileSweepTargets
     $profileProblems = @($profileSweep.Problems)
     $profileUnread   = @($profileSweep.Unreadable | Where-Object { $_ })
+    # Read again now: taking our block out moves the lines below it up.
+    $handLeft = @(Get-ProfileHandImport -Target $profileTargets)
 
     # 4. Optionally remove user state
     $dataLeft = $false
@@ -1821,6 +2215,9 @@ function Invoke-TerminalStylesUninstall {
     # Read again here: under -DeleteData a bootstrap leftover is in the data
     # root, and step 4 may have taken it after all.
     $installLeft = @($installLeft | Where-Object { Test-Path -LiteralPath $_ })
+    # Asked again: step 1 has named what it left, and -DeleteData may have
+    # taken a bootstrap copy with the data folder.
+    $otherCopies = @(Get-OtherModuleCopy -InstallLeft $installLeft)
     # Whether the module itself is still installed, which is not the same as
     # whether anything is left. A Gallery copy anywhere is the module. A
     # bootstrap install is the module while its manifest is there -- the
@@ -1828,12 +2225,21 @@ function Invoke-TerminalStylesUninstall {
     # has gone, a leftover docs/ is a file, not an install.
     $moduleLeft = if ($kind -eq 'Bootstrap') { Test-Path -LiteralPath (Join-Path $dataDir 'TerminalStyles.psd1') }
                   else                       { $installLeft.Count -gt 0 }
-    # What three pieces of advice below rest on: step 1 removed the module those
-    # loaders import, and none of it is left. Not the same as nothing left
-    # either -- a checkout had no installed copy to remove, and the loaders
-    # still import it.
+    # Step 1 removed the module those loaders import, and none of it is left.
+    # Not the same as nothing left either -- a checkout had no installed copy
+    # to remove, and the loaders still import it.
     $moduleGone = if ($kind -eq 'Bootstrap') { -not $moduleLeft }
                   else                       { $moduleRemoved -and -not $moduleLeft }
+    # And nothing left that a loader block or an import line could still load:
+    # that module is gone and no copy installed another way is left. The ONE
+    # answer every "the module is gone" sentence below rests on -- a leftover
+    # block, an unread file, a hand import and a VS Code style. They asked two
+    # questions: only the hand import's counted a second copy, so a half-written
+    # block importing the bootstrap copy named a few lines up was said to open
+    # every new tab on a red error, and `tstyles shell-remove` to be out of
+    # reach, under the command that runs that copy's tstyles. A bootstrap
+    # install's leftover docs/ is not something to import ($moduleLeft above).
+    $nothingLeftToImport = $moduleGone -and $otherCopies.Count -eq 0
     $lead = @{ Opened = $false }
 
     if ($installLeft.Count -gt 0) {
@@ -1843,29 +2249,59 @@ function Invoke-TerminalStylesUninstall {
         } else {
             Write-UninstallLeftoverLead -State $lead -What $(if ($one) { 'this file it installed:' } else { 'these files it installed:' })
         }
-        foreach ($p in $installLeft) { Write-Host ("  {0}" -f $p) -ForegroundColor Yellow }
         if ($kind -eq 'Bootstrap') {
+            foreach ($p in $installLeft) { Write-Host ("  {0}" -f $p) -ForegroundColor Yellow }
             Write-Host $(if ($one) { 'Delete it by hand.' } else { 'Delete them by hand.' }) -ForegroundColor Yellow
         } elseif ($packageRemove) {
+            foreach ($p in $installLeft) { Write-Host ("  {0}" -f $p) -ForegroundColor Yellow }
             Write-Host ("To finish, run: {0}" -f $packageRemove) -ForegroundColor Yellow
         } else {
-            # The remover first, because a copy installed for all users needs an
-            # elevated shell to delete, and "by hand" said nothing of it. A copy
-            # in the other engine's folder is out of this one's reach, so that
-            # engine's own remover is named for it.
-            $other  = Get-OtherEngineModuleRoot
-            $theirs = @(if ($other) {
-                $installLeft | Where-Object { $_.StartsWith($other.Path, [System.StringComparison]::OrdinalIgnoreCase) }
-            })
-            $ours   = @($installLeft | Where-Object { $theirs -notcontains $_ })
-            if ($ours.Count -gt 0) {
-                Write-Host ("To finish, run {0} -- elevated, for a" -f $galleryRemove) -ForegroundColor Yellow
-                Write-Host ("copy installed for all users -- or delete the {0} by hand." -f $(if ($ours.Count -eq 1) { 'folder' } else { 'folders' })) -ForegroundColor Yellow
+            # Each folder with what removes it (Get-ModuleCopyRemover), and the
+            # folders that share a remover together, under it, so no command is
+            # printed twice. A Scoop copy left here was told to run the Gallery
+            # remover, which cannot remove it.
+            #
+            # The Gallery remover with "elevated", because a copy installed for
+            # all users needs an elevated shell to delete, and "by hand" said
+            # nothing of it. The other engine's folder is out of this one's
+            # reach, so its remover is to be run there -- even where it is the
+            # same command as this engine's, as on Windows PowerShell 5.1 with
+            # PSResourceGet.
+            $groups = [ordered]@{}
+            foreach ($p in $installLeft) {
+                $r = Get-ModuleCopyRemover -Path $p -GalleryRemove $galleryRemove -Detailed
+                $key = "$($r.Engine)|$($r.Remover)"
+                if (-not $groups.Contains($key)) {
+                    $groups[$key] = [pscustomobject]@{ Remover = $r.Remover; Engine = $r.Engine; Paths = [System.Collections.Generic.List[string]]::new() }
+                }
+                $groups[$key].Paths.Add($p)
             }
-            if ($theirs.Count -gt 0) {
-                Write-Host ("{0}'s own copy is out of this engine's reach. To remove it," -f $other.Engine) -ForegroundColor Yellow
-                Write-Host ("run there: {0}" -f $other.Remover) -ForegroundColor Yellow
+            foreach ($g in $groups.Values) {
+                foreach ($p in $g.Paths) { Write-Host ("  {0}" -f $p) -ForegroundColor Yellow }
+                if ($g.Engine) {
+                    Write-Host ("{0}'s own copy is out of this engine's reach. To remove it," -f $g.Engine) -ForegroundColor Yellow
+                    Write-Host ("run there: {0}" -f $g.Remover) -ForegroundColor Yellow
+                } elseif ($g.Remover -eq $galleryRemove) {
+                    Write-Host ("To finish, run {0} -- elevated, for a" -f $galleryRemove) -ForegroundColor Yellow
+                    Write-Host ("copy installed for all users -- or delete the {0} by hand." -f $(if ($g.Paths.Count -eq 1) { 'folder' } else { 'folders' })) -ForegroundColor Yellow
+                } else {
+                    Write-Host ("To finish, run: {0}" -f $g.Remover) -ForegroundColor Yellow
+                }
             }
+        }
+    }
+    # A copy installed another way: named with what removes it, and not
+    # removed -- it is not this install's to delete. One in the other engine's
+    # folder is told where to run its remover, as above.
+    foreach ($c in $otherCopies) {
+        Write-UninstallLeftoverLead -State $lead -What 'a second copy of TerminalStyles, installed another way:'
+        Write-Host ("  {0}" -f $c) -ForegroundColor Yellow
+        $r = Get-ModuleCopyRemover -Path $c -GalleryRemove $galleryRemove -Detailed
+        if ($r.Engine) {
+            Write-Host ("{0}'s own copy is out of this engine's reach. To remove it," -f $r.Engine) -ForegroundColor Yellow
+            Write-Host ("run there: {0}" -f $r.Remover) -ForegroundColor Yellow
+        } else {
+            Write-Host ("To remove it, run: {0}" -f $r.Remover) -ForegroundColor Yellow
         }
     }
     if ($allProblems.Count -gt 0) {
@@ -1873,7 +2309,7 @@ function Invoke-TerminalStylesUninstall {
         foreach ($p in $allProblems) {
             Write-Host ("  {0}" -f $p) -ForegroundColor Yellow
         }
-        if ($moduleGone) {
+        if ($nothingLeftToImport) {
             # Single-quoted: a backtick opens an escape in a double-quoted
             # string, and `t is a tab.
             Write-Host 'Delete those blocks by hand -- the module is gone, so `tstyles shell-remove`' -ForegroundColor Yellow
@@ -1893,8 +2329,9 @@ function Invoke-TerminalStylesUninstall {
         # A leftover $PROFILE block is not inert in that way, and saying so is
         # the difference between "untidy" and "every new tab opens broken": the
         # block is an Import-Module of the module step 1 has just removed. Not
-        # said when step 1 left it installed -- the import then still works.
-        if ($profileProblems.Count -gt 0 -and $moduleGone) {
+        # said while a copy it may still import is left, this install's or one
+        # installed another way.
+        if ($profileProblems.Count -gt 0 -and $nothingLeftToImport) {
             Write-Host "A PowerShell profile is not inert like that: the block there imports a module" -ForegroundColor Gray
             Write-Host "step 1 has just removed, so every new tab opens on a red error until you delete it." -ForegroundColor Gray
         }
@@ -1910,10 +2347,22 @@ function Invoke-TerminalStylesUninstall {
         Write-UninstallLeftoverLead -State $lead -What $(if ($oneUnread) { 'any loader block in this file, which it could not read:' } else { 'any loader block in these files, which it could not read:' })
         foreach ($p in $allUnread) { Write-Host ("  {0}" -f $p) -ForegroundColor Yellow }
         $check = if ($oneUnread) { 'Check it by hand once it can be read' } else { 'Check them by hand once they can be read' }
-        if ($moduleGone) {
+        if ($nothingLeftToImport) {
             Write-Host ('{0}: the module is gone, so tstyles cannot.' -f $check) -ForegroundColor Yellow
         } else {
             Write-Host ('{0}.' -f $check) -ForegroundColor Yellow
+        }
+    }
+    # A line the user added that imports TerminalStyles, at its line number
+    # after the strip. The red error is promised only when nothing is left that
+    # it could still import: not this install, and no copy installed another way.
+    if ($handLeft.Count -gt 0) {
+        Write-UninstallLeftoverLead -State $lead -What 'a line you added that imports TerminalStyles:'
+        foreach ($h in $handLeft) { Write-Host ("  {0}, line {1}: {2}" -f $h.Path, $h.Line, $h.Text) -ForegroundColor Yellow }
+        if ($nothingLeftToImport) {
+            Write-Host 'Delete it by hand: the module is gone, so every new pwsh tab shows a red error until you do.' -ForegroundColor Yellow
+        } else {
+            Write-Host 'Delete it by hand if you no longer want it.' -ForegroundColor Yellow
         }
     }
     if ($wezLeft) {
@@ -1930,7 +2379,7 @@ function Invoke-TerminalStylesUninstall {
         Write-Host "Take its keys out of those files by hand: the terminal colors in" -ForegroundColor Yellow
         Write-Host "workbench.colorCustomizations, and terminal.integrated.fontFamily, fontSize," -ForegroundColor Yellow
         Write-Host "fontWeight and cursorStyle. Or restore a settings.json.bak-* copy beside one," -ForegroundColor Yellow
-        if ($moduleGone) {
+        if ($nothingLeftToImport) {
             Write-Host "if there is one -- restoring it also undoes your edits since. The module is" -ForegroundColor Yellow
             Write-Host "gone, so tstyles cannot." -ForegroundColor Yellow
         } else {
@@ -1949,6 +2398,14 @@ function Invoke-TerminalStylesUninstall {
         Write-Host ("  {0}" -f $dataDir) -ForegroundColor Yellow
         Write-Host "-DeleteData could not remove all of it. Delete what is left by hand." -ForegroundColor Yellow
     }
+    # From the records read before the confirmation, which -DeleteData has
+    # since deleted. "If they are still there": a record outlives a profile
+    # the user deleted until a command lists Terminal.app's profiles again.
+    if ($appleNames.Count -gt 0) {
+        Write-UninstallLeftoverLead -State $lead -What 'the Terminal.app profiles -NewWindow imported, if they are still there:'
+        Write-Host ("  {0}" -f ($appleNames -join ', ')) -ForegroundColor Yellow
+        Write-Host "Delete them in Terminal > Settings > Profiles if you no longer want them." -ForegroundColor Yellow
+    }
     if (-not $lead.Opened) {
         Write-Host "TerminalStyles uninstalled." -ForegroundColor Cyan
     }
@@ -1956,8 +2413,10 @@ function Invoke-TerminalStylesUninstall {
     # unconditionally, directly under a warning that the loader is still in a
     # profile file -- the same sentence, about the same file, in both directions.
     # A $PROFILE it could not read is not clean either: nothing says the loader
-    # is gone from it.
-    if ($profileProblems.Count -eq 0 -and $profileUnread.Count -eq 0) {
+    # is gone from it. Nor is one with an import the user added: the new tab
+    # would show that line still loading, or failing to. A BEGIN marker left
+    # after its block came out is among the problems (Remove-PowerShellProfileLoader).
+    if ($profileProblems.Count -eq 0 -and $profileUnread.Count -eq 0 -and $handLeft.Count -eq 0) {
         Write-Host "Open a new pwsh tab to confirm the loader is gone." -ForegroundColor Gray
     }
     Write-Host "Windows Terminal's settings.json was NOT modified. If you want its default look" -ForegroundColor Gray

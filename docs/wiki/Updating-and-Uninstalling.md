@@ -69,25 +69,56 @@ tstyles uninstall
   strips the loader.
 
 The confirmation lists every file it is about to edit by name — each
-engine's `$PROFILE`, each shell rc file that actually carries a block,
+`$PROFILE` that carries a block, each shell rc file that actually carries one,
 each VS Code-family `settings.json` a style was saved to, and the
 generated WezTerm style module, which it deletes (when that was the per-tab
 module, WezTerm windows already open keep their look until you close them or
 restart WezTerm, and it says so; with `-DeleteData` they drop their background
 image the next time WezTerm reloads its config, since its file goes with the
-data folder). If it cannot strip one
-(a read-only profile, or a block hand-edited down to a stray `BEGIN`), it
-names that file at the end instead of closing on "TerminalStyles
-uninstalled." The same goes for anything else it could not remove — a
-copy of the module still installed, an install file, the WezTerm module,
-or what `-DeleteData` could not delete: each is checked after the attempt
-and named at the end with what finishes the job, and "TerminalStyles
-uninstalled." is printed only when none of them is left. For a PSGallery
-install, module copies are looked for on the module path of the PowerShell
-running the uninstall and, on Windows, in the other engine's per-user module
-folder too: PowerShell 7 and Windows PowerShell 5.1 each keep their own, so a
-copy installed from one is out of the other's reach, and is named with the
-command to run in that engine.
+data folder). A `$PROFILE` it will not change although it may hold the
+loader — a block hand-edited down to a stray `BEGIN`, or a file it cannot
+read — is listed under "Leave as they are:" with the reason. If it cannot
+strip one (a read-only profile, or that stray `BEGIN`, also one left beside a
+block it did take out), it names that file at the end instead of closing on
+"TerminalStyles uninstalled." The same goes for
+anything else it could not remove — a copy of the module still installed,
+an install file, the WezTerm module, or what `-DeleteData` could not delete:
+each is checked after the attempt and named at the end with what finishes
+the job, and "TerminalStyles uninstalled." is printed only when none of them
+is left. For a PSGallery install, module copies are looked for on the module
+path of the PowerShell running the uninstall and, on Windows, in the other
+engine's per-user module folder too: PowerShell 7 and Windows PowerShell 5.1
+each keep their own, so a copy installed from one is out of the other's reach,
+and is named with the command to run in that engine.
+
+A line you added yourself that imports TerminalStyles, such as the
+`Import-Module TerminalStyles` the PowerShell Gallery instructions suggest, is
+not uninstall's to remove. It looks for one in each engine's `$PROFILE` and in
+its `profile.ps1` (`$PROFILE.CurrentUserAllHosts`), outside the loader block:
+an `Import-Module` or `ipmo` line, `using module` or `#Requires -Modules`
+naming TerminalStyles. Each is named by file and line in the confirmation, and
+again at the end at its line number after the block came out, and left in
+place for you to delete. Once the module is gone, every new pwsh tab shows a
+red error until you do, and the end says so when no copy of the module is left;
+with another copy still installed it says to delete the line if you no longer
+want it. "Open a new pwsh tab to confirm the loader is gone." is printed only
+when no such line, unread `$PROFILE` or leftover block is left.
+
+Uninstall removes the copy that is loaded (a Scoop or Homebrew copy is left to
+that package manager, and its uninstall command is named at the end), and looks
+for a second copy installed another way: a bootstrap install beside a PSGallery
+one, either way round, or any other copy beside a Scoop or Homebrew one. It
+leaves that copy alone, and names it in the confirmation and again at the end,
+with the command that removes it (for a bootstrap copy,
+`Import-Module '<data dir>/TerminalStyles.psd1' -Force -DisableNameChecking; tstyles uninstall`).
+The one exception is `-DeleteData`, which deletes a bootstrap copy with the
+data folder it is in, and the confirmation says so in red. A module copy a
+PSGallery uninstall could not remove is named with its own remover too: a
+Scoop or Homebrew copy with that package manager's uninstall. The Terminal.app
+profiles `-NewWindow` imported are named in both places as well, and left in
+Terminal.app: delete them in Terminal > Settings > Profiles if you no longer
+want them. Their background images can go with the uninstall, and do with
+`-DeleteData`, so they then show none.
 
 **Either path preserves your user state by default** — your active
 style (`current-style.ps1`), update-check throttle, and cached
