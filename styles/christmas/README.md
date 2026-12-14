@@ -18,6 +18,8 @@ The background is rendered by `scripts/make-christmas-gif.py`, a port of
 the "christmas-tree" piece from
 [ascii-magic-art](https://github.com/kailashsr38/ascii-magic-art) by
 ASCII Magic ([ascii-magic.com](https://www.ascii-magic.com/ascii/christmas-tree)),
-drawn in that project's halftone-dots look and retimed to loop. The
-original is under the MIT License, Copyright (c) 2026 ASCII Magic
-(ascii-magic.com); the script carries its full licence text.
+drawn in that project's halftone-dots look and retimed to loop, with
+the snow on the ground drawn half as bright so text on a terminal's
+bottom rows stays readable. The original is under the MIT License,
+Copyright (c) 2026 ASCII Magic (ascii-magic.com); the script carries
+its full licence text.

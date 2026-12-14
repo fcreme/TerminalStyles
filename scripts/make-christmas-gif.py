@@ -54,7 +54,14 @@ W, H = 960, 576
 CW, CH = W / COLS, H / ROWS          # 9.14 x 15.16: the piece's 0.602 cell
 FPS = 15
 PERIOD = 8.0                          # seconds in one loop
-GROUND_DIM = 0.0                      # 0..1: dim the snow ground (0 = as drawn)
+# 0..1: how much darker the snow on the ground is drawn than the piece draws
+# it (0 = as drawn). The prompt usually sits on a terminal's bottom rows, and
+# those rows lie over the drifts. Applied to the dots' colour after the tone
+# stretch: dimming the cells' values before it does not work, because each
+# frame is stretched to its own brightest cells, so a darker ground lifts the
+# whole tree instead (at 0.5 the tree came out more than twice as bright).
+GROUND_DIM = 0.5
+GROUND = 31                           # the piece's first row of snow
 SS = 2                                # supersampling, for round dots
 
 # ---------------------------------------------------------------- the loop
@@ -162,6 +169,7 @@ NAMED = ['#ff3b3b', '#ffd23a', '#3ba0ff', '#4ae06a', '#ff6fd0',   # 22..26 light
          '#fff4b0', '#ffe066', '#e0a020', '#5a3418', '#8a5a2a',   # 32..36 star white, star, gold, trunk dark, trunk
          '#c41e2e', '#1e5ac4', '#1e8a3a', '#ffcf4a', '#e6edf3']   # 37..41 boxes, ribbon, flake
 PAL = SKY + TREE + SNOW + NAMED
+SNOW_SET = set(SNOW)
 
 # The glyphs the piece draws, as code points so this file stays ASCII.
 SH = ' ' + ''.join(map(chr, (0x2591, 0x2592, 0x2593, 0x2588)))  # space, light/medium/dark shade, full block
@@ -195,7 +203,7 @@ class Grid:
 def make_scene(cols=COLS, rows=ROWS):
     """The piece's create(): fixed layout from rng(3), then a draw for time t."""
     g = Grid(cols, rows)
-    cx, GROUND = cols // 2, 31
+    cx = cols // 2
     ox = cx - 40                      # the piece's own columns, for its noise
     tiers = [(7, 12, 1, 7), (10, 17, 3, 12), (15, 23, 5, 17), (21, 30, 7, 23)]
 
@@ -257,7 +265,6 @@ def make_scene(cols=COLS, rows=ROWS):
             for x in range(cols):
                 drift = fbm((x - ox) * 0.08, y * 0.3, 3)
                 v = clamp(0.35 + (y - GROUND) * 0.06 + (drift - 0.5) * 0.8)
-                v = v * (1 - GROUND_DIM)
                 g.set(x, y, SH[2 + min(2, math.floor(v * 3))], 16 + min(5, math.floor(v * 6)))
         for x in range(cols):
             if fbm((x - ox) * 0.15, 3) > 0.5:
@@ -444,7 +451,12 @@ def paint(g, font):
             rad = 0.5 * unit * DOT_SIZE * SIZES[lvl]
             if rad < 0.3:
                 continue
-            layers[lvl].append((px, py, rad, brighten(hx, TONE_SAT)))
+            fill = brighten(hx, TONE_SAT)
+            # Snow on the ground and on the drift tops (the row above it, which
+            # the lowest tier's snow shares) is drawn GROUND_DIM darker.
+            if GROUND_DIM and hx in SNOW_SET and ni // cols >= GROUND - 1:
+                fill = tuple(round(ch * (1 - GROUND_DIM)) for ch in fill)
+            layers[lvl].append((px, py, rad, fill))
     for layer in layers:                      # big dots last, so they merge
         for px, py, rad, fill in layer:
             dr.ellipse(((px - rad) * SS, (py - rad) * SS, (px + rad) * SS, (py + rad) * SS), fill=fill)
