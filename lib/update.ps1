@@ -631,7 +631,7 @@ function Invoke-TerminalStylesRegister {
     # Idempotent: skips an engine whose $PROFILE already has the block. Also
     # skips one that could not run the line, and says what to run there: a
     # loader no window can run is a red error on every new tab.
-    # -Force replaces the existing block (strip + re-add).
+    # -Force replaces the existing block where it is.
     #
     # -Targets is an internal/test injection: tests pass a synthetic
     # array of objects with ProfilePath/Exists/HasLoader/Label fields,
@@ -869,7 +869,7 @@ $loaderEnd
         return
     }
 
-    # Write the block per target (strip first for -Force path).
+    # Write the block per target (an existing block is replaced in place).
     #
     # Guarded, with a per-target status, which is the contract Register-ShellLoader
     # documents for the rc half of the same job -- "'failed' rather than an
@@ -899,13 +899,9 @@ $loaderEnd
                 $profileEncoding = $read.Encoding
             }
             # The file as the USER last left it. Both arguments to the
-            # first-touch rule below are about this, not about what is left
-            # after the strip.
+            # first-touch rule below are about this, not about the text
+            # with the block taken out.
             $original = $existing
-
-            if ($existing -match $blockPattern) {
-                $existing = [regex]::Replace($existing, $blockPattern, '')
-            }
 
             # ASCII whitespace only, and never an empty set (trimming no
             # characters is TrimEnd()). The default also takes U+0085 and
@@ -913,8 +909,21 @@ $loaderEnd
             # last byte of a UTF-8 a-grave, Er or star -- so a profile whose last
             # line ended in one lost that byte.
             $asciiSpace = "`t`n`v`f`r ".ToCharArray()
-            $final = ($existing.TrimEnd($asciiSpace) + "`r`n`r`n" +
-                (ConvertTo-RcFileText -Text $loaderBody -Encoding $profileEncoding) + "`r`n").TrimStart($asciiSpace)
+            $newBlock = ConvertTo-RcFileText -Text $loaderBody -Encoding $profileEncoding
+            $first = [regex]::Match($existing, $blockPattern)
+            if ($first.Success) {
+                # Replaced where it is, so a line the user put after it still
+                # comes after it and wins. Joined, never handed to Replace, where
+                # `$` in a path would be read as a replacement token. The line
+                # break the pattern took after END goes back, and a later
+                # complete block is dropped, leaving exactly one. install.ps1's
+                # Register-LoaderInProfile places it by the same rule.
+                $trail = $first.Value.Substring($first.Value.TrimEnd("`r", "`n").Length)
+                $after = [regex]::Replace($existing.Substring($first.Index + $first.Length), $blockPattern, '')
+                $final = $existing.Substring(0, $first.Index) + $newBlock + $trail + $after
+            } else {
+                $final = ($existing.TrimEnd($asciiSpace) + "`r`n`r`n" + $newBlock + "`r`n").TrimStart($asciiSpace)
+            }
             # Same first-touch rule the bootstrap installer has always applied to
             # $PROFILE. The module half never did, so `tstyles register` rewrote a
             # hand-maintained profile with no copy kept.

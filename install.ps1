@@ -824,6 +824,12 @@ function Register-LoaderInProfile {
     # fetched and piped to iex, so it cannot share their copy.
     $blockPattern = "(?ms)$escBegin(?:(?!$escBegin)[\s\S])*?$escEnd\r?\n?"
 
+    # A BEGIN marker with no END to close it is refused, before any backup or
+    # write: the pattern matches nothing there, so this used to append a second,
+    # complete block under the orphan. The same rule as lib/update.ps1's register
+    # (`(-not HasLoader) -and (content contains BEGIN)`); the caller says so.
+    if (($existing -notmatch $blockPattern) -and ($existing -match $escBegin)) { return 'malformed' }
+
     $migrated = $false
     if ($existing.Trim().Length -gt 0) {
         $styleDirs = Get-ChildItem -LiteralPath (Join-Path $InstallDir 'styles') -Directory -ErrorAction SilentlyContinue
@@ -863,18 +869,85 @@ function Register-LoaderInProfile {
         Write-Host "  Backed up your existing $Label profile to: $bak" -ForegroundColor Gray
     }
 
-    if ($existing -match $blockPattern) {
-        $existing = [regex]::Replace($existing, $blockPattern, '')
-    }
-
     # ASCII whitespace only, and never an empty set (trimming no characters is
     # TrimEnd()). The default also takes U+0085 and U+00A0, which ISO-8859-1
     # decodes the bytes 0x85 and 0xA0 to -- the last byte of a UTF-8 a-grave,
     # Er or star -- so a profile whose last line ended in one lost that byte.
     $asciiSpace = "`t`n`v`f`r ".ToCharArray()
-    $final = ($existing.TrimEnd($asciiSpace) + "`r`n`r`n" +
-        (ConvertTo-ProfileFileText -Text $LoaderBody -Encoding $profileEncoding) + "`r`n").TrimStart($asciiSpace)
-    Write-TextFileAtomic -Path $ProfilePath -Content $final -Encoding $profileEncoding
+    $newBlock = ConvertTo-ProfileFileText -Text $LoaderBody -Encoding $profileEncoding
+    $first = [regex]::Match($existing, $blockPattern)
+    if ($first.Success) {
+        # Replaced where it is, so a line the user put after it still comes after
+        # it and wins. The new text is joined, never handed to Replace, where `$`
+        # in a path would be read as a replacement token. The line break the
+        # pattern took after END goes back, so the next line does not join it. A
+        # later complete block is dropped, leaving exactly one. Register in
+        # Invoke-TerminalStylesRegister in
+        # lib/update.ps1 places the block by the same rule.
+        $trail = $first.Value.Substring($first.Value.TrimEnd("`r", "`n").Length)
+        $after = [regex]::Replace($existing.Substring($first.Index + $first.Length), $blockPattern, '')
+        $final = $existing.Substring(0, $first.Index) + $newBlock + $trail + $after
+    } else {
+        $final = ($existing.TrimEnd($asciiSpace) + "`r`n`r`n" + $newBlock + "`r`n").TrimStart($asciiSpace)
+    }
+    Write-TextFileAtomic -Path $ProfilePath -Content $final -Encoding $profileEncoding | Out-Null
+    return 'written'
+}
+
+# The per-profile loop of the install, as a function so a test can drive it.
+# Returns the planned entries whose loader landed. A file refused for a
+# half-written block and one whose write failed are told apart: only the second
+# is a matter of permissions.
+function Register-InstallProfiles {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Planned,
+        [Parameter(Mandatory)][string]$InstallDir,
+        [Parameter(Mandatory)][string]$LoaderBegin,
+        [Parameter(Mandatory)][string]$LoaderEnd,
+        [Parameter(Mandatory)][string]$LoaderBody,
+        [Parameter(Mandatory)][string]$LoaderImport
+    )
+    $registered = @()
+    $failedProfiles = @()
+    $refusedProfiles = @()
+    foreach ($r in $Planned) {
+        $outcome = $null
+        try {
+            $outcome = Register-LoaderInProfile -ProfilePath $r.ProfilePath -Label $r.Label -InstallDir $InstallDir `
+                -LoaderBegin $LoaderBegin -LoaderEnd $LoaderEnd -LoaderBody $LoaderBody
+        } catch {
+            $failedProfiles += $r
+            Write-Host "  ! could not register the loader in $($r.ProfilePath)" -ForegroundColor Red
+            Write-Host "    $($_.Exception.Message)" -ForegroundColor Red
+            continue
+        }
+        if ($outcome -eq 'malformed') {
+            $refusedProfiles += $r
+            Write-Host ("  ! {0} has a TerminalStyles BEGIN marker with no matching END." -f $r.ProfilePath) -ForegroundColor Red
+            Write-Host "    Nothing was written. Complete or delete that block by hand and run this" -ForegroundColor Red
+            Write-Host "    again -- registering around it would leave two markers we cannot tell apart." -ForegroundColor Red
+            continue
+        }
+        $registered += $r
+        Write-InstallStep "Registered loader: $($r.Label)" -Check
+    }
+
+    if (($failedProfiles.Count + $refusedProfiles.Count) -gt 0) {
+        Write-Host ""
+        Write-Host "  TerminalStyles is installed, but will NOT auto-load in:" -ForegroundColor Yellow
+        foreach ($f in @($failedProfiles + $refusedProfiles)) {
+            Write-Host ("    {0}  ({1})" -f $f.Label, $f.ProfilePath) -ForegroundColor Yellow
+        }
+        if ($failedProfiles.Count -gt 0) {
+            Write-Host "  Fix the permissions and re-run the installer, or add this line yourself:" -ForegroundColor Yellow
+            Write-Host "    $LoaderImport" -ForegroundColor Cyan
+        }
+        if ($refusedProfiles.Count -gt 0) {
+            Write-Host "  Complete or delete the half-written block by hand, then re-run the installer." -ForegroundColor Yellow
+        }
+        Write-Host ""
+    }
+    return $registered
 }
 
 # --- Validate a downloaded archive before extracting ---
@@ -1444,32 +1517,8 @@ if (-not (Get-Variable -Name TStylesInstallNoRun -ValueOnly -ErrorAction Silentl
     # And $registered carries only the ones that really landed, because
     # Write-InstallPanel prints it as the list of profiles TerminalStyles will
     # now load from.
-    $registered = @()
-    $failedProfiles = @()
-    foreach ($r in $planned) {
-        try {
-            Register-LoaderInProfile -ProfilePath $r.ProfilePath -Label $r.Label -InstallDir $installDir `
-                -LoaderBegin $loaderBegin -LoaderEnd $loaderEnd -LoaderBody $loaderBody
-        } catch {
-            $failedProfiles += $r
-            Write-Host "  ! could not register the loader in $($r.ProfilePath)" -ForegroundColor Red
-            Write-Host "    $($_.Exception.Message)" -ForegroundColor Red
-            continue
-        }
-        $registered += $r
-        Write-InstallStep "Registered loader: $($r.Label)" -Check
-    }
-
-    if ($failedProfiles.Count -gt 0) {
-        Write-Host ""
-        Write-Host "  TerminalStyles is installed, but will NOT auto-load in:" -ForegroundColor Yellow
-        foreach ($f in $failedProfiles) {
-            Write-Host ("    {0}  ({1})" -f $f.Label, $f.ProfilePath) -ForegroundColor Yellow
-        }
-        Write-Host "  Fix the permissions and re-run the installer, or add this line yourself:" -ForegroundColor Yellow
-        Write-Host "    $loaderImport" -ForegroundColor Cyan
-        Write-Host ""
-    }
+    $registered = @(Register-InstallProfiles -Planned $planned -InstallDir $installDir `
+        -LoaderBegin $loaderBegin -LoaderEnd $loaderEnd -LoaderBody $loaderBody -LoaderImport $loaderImport)
 
     # The execution policy is per ENGINE even where the $PROFILE is shared: it is
     # what decides whether that engine will run the loader at all, so it is still

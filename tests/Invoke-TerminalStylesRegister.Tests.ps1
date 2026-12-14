@@ -566,9 +566,9 @@ Describe 'register keeps a $PROFILE''s byte-order mark and every character in it
             (Get-RcFileEncoding).GetString($after) | Should -Match ([regex]::Escape($script:begin))
         }
 
-        It 'keeps a trailing star on -Force, where the block moves and no backup is taken' {
-            # The user's last line sits AFTER our block, so -Force strips the
-            # block, trims, and appends it again below that line.
+        It 'keeps a trailing star on -Force, where the block stays and no backup is taken' {
+            # The user's last line sits AFTER our block, which is replaced where
+            # it is: the line is the file's last bytes, as it was.
             $fixture = [byte[]]([System.Text.Encoding]::ASCII.GetBytes("# mine`r`n$script:stale`r`n# voil") +
                                 [byte[]]@(0xE2, 0x98, 0x85))
             [System.IO.File]::WriteAllBytes($script:p, $fixture)
@@ -577,14 +577,14 @@ Describe 'register keeps a $PROFILE''s byte-order mark and every character in it
 
             @(script:Baks).Count | Should -Be 0
             $text = (Get-RcFileEncoding).GetString([System.IO.File]::ReadAllBytes($script:p))
-            $line = '# voil' + [char]0xE2 + [char]0x98 + [char]0x85 + "`r`n"
+            $line = '# voil' + [char]0xE2 + [char]0x98 + [char]0x85
             # Ordinal: these are control characters, which a culture-aware
             # search may skip over.
-            $at = $text.IndexOf($line, [System.StringComparison]::Ordinal)
-            $at | Should -BeGreaterOrEqual 0 -Because 'the star is kept, and the separator comes after it'
+            $text.EndsWith("`r`n" + $line, [System.StringComparison]::Ordinal) | Should -BeTrue -Because 'the star is kept, with nothing added after it'
             $text.Contains('tstyles.ps1') | Should -BeFalse
-            $text.IndexOf($script:begin, [System.StringComparison]::Ordinal) | Should -BeGreaterThan $at `
-                -Because 'the block moved below the user''s last line, so the write ran'
+            $text.IndexOf($script:begin, [System.StringComparison]::Ordinal) | Should -BeLessThan $text.IndexOf($line, [System.StringComparison]::Ordinal) `
+                -Because 'the block was replaced where it was, above the user''s last line'
+            $text.IndexOf($script:begin, [System.StringComparison]::Ordinal) | Should -BeGreaterThan 0 -Because 'the write ran'
         }
     }
 }
