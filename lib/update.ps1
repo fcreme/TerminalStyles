@@ -1398,6 +1398,123 @@ function Get-InstalledModuleCopy {
     $copies | Sort-Object -Unique
 }
 
+function Test-ModuleCopyPath {
+    # Whether -Path is the folder -Folder or, with -Under, inside it. The one
+    # path comparison the copy helpers below make: ordinal, ignoring case on
+    # Windows only, with trailing separators trimmed.
+    [CmdletBinding()]
+    param(
+        [AllowNull()][AllowEmptyString()][string]$Path,
+        [AllowNull()][AllowEmptyString()][string]$Folder,
+        [switch]$Under
+    )
+    if (-not $Path -or -not $Folder) { return $false }
+    $seps = [char[]]@([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+    $p = $Path.TrimEnd($seps)
+    $f = $Folder.TrimEnd($seps)
+    $cmp = if ((Get-TStylesPlatform) -eq 'Windows') { [System.StringComparison]::OrdinalIgnoreCase }
+           else                                     { [System.StringComparison]::Ordinal }
+    if ([string]::Equals($p, $f, $cmp)) { return $true }
+    if (-not $Under -or $p.Length -le $f.Length -or -not $p.StartsWith($f, $cmp)) { return $false }
+    return $seps -contains $p[$f.Length]
+}
+
+function Get-OtherModuleCopy {
+    # The folder of every TerminalStyles copy that is neither this install's
+    # own nor already reported by uninstall's step 1 (-InstallLeft). One
+    # search for every install kind: the copies an engine could load
+    # (Get-InstalledModuleCopy) and the bootstrap copy in the data root.
+    #
+    # A bootstrap install and a Gallery install can sit side by side, and both
+    # write the same $PROFILE block. The Gallery arm never looked in the data
+    # root, the bootstrap arm never looked on the module path, and Scoop and
+    # Homebrew looked nowhere, so uninstall signed off "TerminalStyles
+    # uninstalled." over the other copy.
+    #
+    # This install's own folder is $script:TStylesModuleRoot, and for a
+    # bootstrap install the data root, which is what makes it one
+    # (Get-TerminalStylesInstallKind). A package manager installs one copy,
+    # so a folder with this install's own .package-manager marker is this
+    # install too, reached another way: Scoop's modules folder is a junction
+    # to its app folder.
+    [CmdletBinding()]
+    param([AllowEmptyCollection()][string[]]$InstallLeft = @())
+    $dataRoot = Get-TStylesDataRoot
+    $candidates = @(Get-InstalledModuleCopy)
+    if ($dataRoot -and [System.IO.File]::Exists((Join-Path $dataRoot 'TerminalStyles.psd1'))) {
+        $candidates += $dataRoot
+    }
+    $skip = @($script:TStylesModuleRoot) + @($InstallLeft)
+    if ((Get-TerminalStylesInstallKind) -eq 'Bootstrap') { $skip += $dataRoot }
+    $ownMarker = Get-PackageManagerMarker -ModuleRoot $script:TStylesModuleRoot
+    $found = @()
+    foreach ($c in $candidates) {
+        if ($ownMarker -and (Get-PackageManagerMarker -ModuleRoot $c) -eq $ownMarker) { continue }
+        $known = @(@($skip) + @($found) | Where-Object { Test-ModuleCopyPath -Path $c -Folder $_ })
+        if ($known.Count -eq 0) { $found += $c }
+    }
+    $found
+}
+
+function Get-ModuleCopyRemover {
+    # The command that removes the TerminalStyles copy in the folder -Path, as
+    # the user would type it. In order:
+    #   - a .package-manager marker: that package manager's own uninstall.
+    #     Deleting its folder would leave Scoop or Homebrew recording an
+    #     install that is gone;
+    #   - the other engine's per-user module folder: that engine's remover
+    #     (Get-OtherEngineModuleRoot), which only that engine can run;
+    #   - the data root: the bootstrap copy's own uninstall, reached by
+    #     importing it by path. Quoted as the $PROFILE loader is
+    #     (Get-LoaderImportLine), and -Force, so a copy already loaded in that
+    #     session does not answer instead;
+    #   - anything else: the Gallery remover, -GalleryRemove.
+    #
+    # -Detailed returns { Remover; Engine } instead. Engine is the other
+    # engine's name when its folder decided the remover, which is then to be
+    # run there, and '' otherwise.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [string]$GalleryRemove = (Get-GalleryRemoveCommand),
+        [switch]$Detailed
+    )
+    $engine = ''
+    $other  = Get-OtherEngineModuleRoot
+    $remover = switch (Get-PackageManagerMarker -ModuleRoot $Path) {
+        'scoop'    { Get-PackageManagerCommand -Kind Scoop -Action Uninstall }
+        'homebrew' { Get-PackageManagerCommand -Kind Homebrew -Action Uninstall }
+    }
+    if (-not $remover) {
+        if ($other -and (Test-ModuleCopyPath -Path $Path -Folder $other.Path -Under)) {
+            $remover = $other.Remover
+            $engine  = $other.Engine
+        } elseif (Test-ModuleCopyPath -Path $Path -Folder (Get-TStylesDataRoot)) {
+            $manifest = Join-Path $Path 'TerminalStyles.psd1'
+            $escaped = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($manifest)
+            $remover = "Import-Module '$escaped' -Force -DisableNameChecking; tstyles uninstall"
+        } else {
+            $remover = $GalleryRemove
+        }
+    }
+    if ($Detailed) { return [pscustomobject]@{ Remover = $remover; Engine = $engine } }
+    return $remover
+}
+
+function Get-GalleryRemoveCommand {
+    # The command that removes a Gallery install, as uninstall's step 1 runs
+    # it. Windows PowerShell 5.1 ships PowerShellGet but not PSResourceGet,
+    # and the Gallery's own page leads with Install-Module, so a copy
+    # installed that way could only fail at Uninstall-PSResource -- "is not
+    # recognized" -- and stay installed. -AllVersions because Update-Module
+    # installs side by side and Uninstall-Module alone removes only the
+    # newest; Uninstall-PSResource removes every version.
+    [CmdletBinding()]
+    param([bool]$HasPSResourceGet = [bool](Get-Command Uninstall-PSResource -ErrorAction SilentlyContinue))
+    if ($HasPSResourceGet) { 'Uninstall-PSResource -Name TerminalStyles' }
+    else                   { 'Uninstall-Module -Name TerminalStyles -AllVersions' }
+}
+
 function Write-UninstallLeftoverLead {
     # The line that opens one leftover in uninstall's sign-off. The first one
     # opens the sentence -- "TerminalStyles uninstalled, EXCEPT the loader block
@@ -1477,15 +1594,38 @@ function Invoke-TerminalStylesUninstall {
     $dataDir = Get-TStylesDataRoot
     $kind = Get-TerminalStylesInstallKind
 
-    # The command step 1 runs on a Gallery install, named here as it will run.
-    # Windows PowerShell 5.1 ships PowerShellGet but not PSResourceGet, and the
-    # Gallery's own page leads with Install-Module, so a copy installed that
-    # way could only fail at Uninstall-PSResource -- "is not recognized" -- and
-    # stay installed. -AllVersions because Update-Module installs side by side
-    # and Uninstall-Module alone removes only the newest; Uninstall-PSResource
-    # removes every version.
-    $galleryRemove = if ($HasPSResourceGet) { 'Uninstall-PSResource -Name TerminalStyles' }
-                     else                   { 'Uninstall-Module -Name TerminalStyles -AllVersions' }
+    # The command step 1 runs on a Gallery install, named here as it will run
+    # (Get-GalleryRemoveCommand says why there are two).
+    $galleryRemove = Get-GalleryRemoveCommand -HasPSResourceGet $HasPSResourceGet
+
+    # Another copy of TerminalStyles, installed another way, is named and left
+    # alone (Get-OtherModuleCopy). Asked here for the confirmation, and again
+    # after step 4, which can change the answer. A Gallery uninstall's step 1
+    # tries every copy on the module path and names any it could not remove,
+    # so none of those is a second copy here: Update-PSResource installs side
+    # by side, and "leave alone" would be false of an older version the
+    # remover takes too.
+    $stepOneCovers = @()
+    if ($kind -eq 'PSResourceGet') { $stepOneCovers = @(Get-InstalledModuleCopy) }
+    $otherCopies = @(Get-OtherModuleCopy -InstallLeft $stepOneCovers)
+    # -DeleteData deletes a bootstrap copy with the data folder it is in. The
+    # one thing found here that uninstall deletes, so the DELETE line names it.
+    $deletesCopy = $DeleteData -and
+                   @($otherCopies | Where-Object { Test-ModuleCopyPath -Path $_ -Folder $dataDir }).Count -gt 0
+
+    # The Terminal.app profiles -NewWindow imported, from its own records, and
+    # never from Terminal.app, which asking can launch. Read before the
+    # confirmation because -DeleteData deletes the records. Each name once and
+    # in its exact case: Terminal.app tells "Eva" from "eva", and the keys of
+    # the hashtables these come in do not.
+    $appleSeen = [System.Collections.Generic.List[string]]::new()
+    foreach ($record in @((Get-AppleTerminalImportRecord), (Get-AppleTerminalImportRecord -Copies))) {
+        foreach ($name in @($record.Keys)) {
+            if ($name -and -not $appleSeen.Contains($name)) { $appleSeen.Add($name) }
+        }
+    }
+    $appleNames = $appleSeen.ToArray()
+    [array]::Sort($appleNames, [System.StringComparer]::Ordinal)
 
     Write-Host ""
     # The install kind by what people call it. 'PSResourceGet' is this code's
@@ -1516,6 +1656,12 @@ function Invoke-TerminalStylesUninstall {
         'Bootstrap' {
             Write-Host "  - Remove install-managed files from $dataDir" -ForegroundColor Yellow
         }
+    }
+    # A bootstrap copy that -DeleteData deletes is named on the DELETE line
+    # instead.
+    foreach ($c in $otherCopies) {
+        if ($deletesCopy -and (Test-ModuleCopyPath -Path $c -Folder $dataDir)) { continue }
+        Write-Host ("  - Leave alone a second copy of TerminalStyles, installed another way: {0}" -f $c) -ForegroundColor Yellow
     }
     # The $PROFILE bullet, from the same list step 3 actually sweeps rather than
     # from a literal. It read "Strip the loader block from pwsh 7 and Windows
@@ -1574,6 +1720,17 @@ function Invoke-TerminalStylesUninstall {
     if (-not $vscodeState.Ok) {
         Write-Host ("  - Leave VS Code's settings alone: {0} could not be read" -f $vscodeState.Path) -ForegroundColor Yellow
     }
+    # Their background images come from the style folder or the cache, so
+    # removing the install can take one, and -DeleteData always does.
+    if ($appleNames.Count -gt 0) {
+        Write-Host ("  - Leave in Terminal.app the profiles -NewWindow imported: {0}" -f ($appleNames -join ', ')) -ForegroundColor Yellow
+        Write-Host "      (delete them in Terminal > Settings > Profiles if you no longer want them)" -ForegroundColor Gray
+        if ($DeleteData) {
+            Write-Host "      (-DeleteData deletes their background images; they then show none)" -ForegroundColor Gray
+        } else {
+            Write-Host "      (their background images may go with this uninstall; they then show none)" -ForegroundColor Gray
+        }
+    }
     if ($DeleteData) {
         # The parenthetical is a bounded listing, so it has to be complete: the
         # styles the user made and the ones waiting in .deleted are the two
@@ -1583,6 +1740,9 @@ function Invoke-TerminalStylesUninstall {
         Write-Host "  - DELETE the entire $dataDir (user state: active style, cached GIFs, throttle stamp," -ForegroundColor Red
         Write-Host "      the styles you made, every style in the trash awaiting tstyles restore, and the" -ForegroundColor Red
         Write-Host "      VS Code consent answers and undo records)" -ForegroundColor Red
+        if ($deletesCopy) {
+            Write-Host "      and the bootstrap install of TerminalStyles in it (a second copy, installed another way)" -ForegroundColor Red
+        }
     } else {
         Write-Host "  - PRESERVE user state ($dataDir contents -- pass -DeleteData to wipe)" -ForegroundColor Gray
     }
@@ -1870,6 +2030,9 @@ function Invoke-TerminalStylesUninstall {
     # Read again here: under -DeleteData a bootstrap leftover is in the data
     # root, and step 4 may have taken it after all.
     $installLeft = @($installLeft | Where-Object { Test-Path -LiteralPath $_ })
+    # Asked again: step 1 has named what it left, and -DeleteData may have
+    # taken a bootstrap copy with the data folder.
+    $otherCopies = @(Get-OtherModuleCopy -InstallLeft $installLeft)
     # Whether the module itself is still installed, which is not the same as
     # whether anything is left. A Gallery copy anywhere is the module. A
     # bootstrap install is the module while its manifest is there -- the
@@ -1892,29 +2055,59 @@ function Invoke-TerminalStylesUninstall {
         } else {
             Write-UninstallLeftoverLead -State $lead -What $(if ($one) { 'this file it installed:' } else { 'these files it installed:' })
         }
-        foreach ($p in $installLeft) { Write-Host ("  {0}" -f $p) -ForegroundColor Yellow }
         if ($kind -eq 'Bootstrap') {
+            foreach ($p in $installLeft) { Write-Host ("  {0}" -f $p) -ForegroundColor Yellow }
             Write-Host $(if ($one) { 'Delete it by hand.' } else { 'Delete them by hand.' }) -ForegroundColor Yellow
         } elseif ($packageRemove) {
+            foreach ($p in $installLeft) { Write-Host ("  {0}" -f $p) -ForegroundColor Yellow }
             Write-Host ("To finish, run: {0}" -f $packageRemove) -ForegroundColor Yellow
         } else {
-            # The remover first, because a copy installed for all users needs an
-            # elevated shell to delete, and "by hand" said nothing of it. A copy
-            # in the other engine's folder is out of this one's reach, so that
-            # engine's own remover is named for it.
-            $other  = Get-OtherEngineModuleRoot
-            $theirs = @(if ($other) {
-                $installLeft | Where-Object { $_.StartsWith($other.Path, [System.StringComparison]::OrdinalIgnoreCase) }
-            })
-            $ours   = @($installLeft | Where-Object { $theirs -notcontains $_ })
-            if ($ours.Count -gt 0) {
-                Write-Host ("To finish, run {0} -- elevated, for a" -f $galleryRemove) -ForegroundColor Yellow
-                Write-Host ("copy installed for all users -- or delete the {0} by hand." -f $(if ($ours.Count -eq 1) { 'folder' } else { 'folders' })) -ForegroundColor Yellow
+            # Each folder with what removes it (Get-ModuleCopyRemover), and the
+            # folders that share a remover together, under it, so no command is
+            # printed twice. A Scoop copy left here was told to run the Gallery
+            # remover, which cannot remove it.
+            #
+            # The Gallery remover with "elevated", because a copy installed for
+            # all users needs an elevated shell to delete, and "by hand" said
+            # nothing of it. The other engine's folder is out of this one's
+            # reach, so its remover is to be run there -- even where it is the
+            # same command as this engine's, as on Windows PowerShell 5.1 with
+            # PSResourceGet.
+            $groups = [ordered]@{}
+            foreach ($p in $installLeft) {
+                $r = Get-ModuleCopyRemover -Path $p -GalleryRemove $galleryRemove -Detailed
+                $key = "$($r.Engine)|$($r.Remover)"
+                if (-not $groups.Contains($key)) {
+                    $groups[$key] = [pscustomobject]@{ Remover = $r.Remover; Engine = $r.Engine; Paths = [System.Collections.Generic.List[string]]::new() }
+                }
+                $groups[$key].Paths.Add($p)
             }
-            if ($theirs.Count -gt 0) {
-                Write-Host ("{0}'s own copy is out of this engine's reach. To remove it," -f $other.Engine) -ForegroundColor Yellow
-                Write-Host ("run there: {0}" -f $other.Remover) -ForegroundColor Yellow
+            foreach ($g in $groups.Values) {
+                foreach ($p in $g.Paths) { Write-Host ("  {0}" -f $p) -ForegroundColor Yellow }
+                if ($g.Engine) {
+                    Write-Host ("{0}'s own copy is out of this engine's reach. To remove it," -f $g.Engine) -ForegroundColor Yellow
+                    Write-Host ("run there: {0}" -f $g.Remover) -ForegroundColor Yellow
+                } elseif ($g.Remover -eq $galleryRemove) {
+                    Write-Host ("To finish, run {0} -- elevated, for a" -f $galleryRemove) -ForegroundColor Yellow
+                    Write-Host ("copy installed for all users -- or delete the {0} by hand." -f $(if ($g.Paths.Count -eq 1) { 'folder' } else { 'folders' })) -ForegroundColor Yellow
+                } else {
+                    Write-Host ("To finish, run: {0}" -f $g.Remover) -ForegroundColor Yellow
+                }
             }
+        }
+    }
+    # A copy installed another way: named with what removes it, and not
+    # removed -- it is not this install's to delete. One in the other engine's
+    # folder is told where to run its remover, as above.
+    foreach ($c in $otherCopies) {
+        Write-UninstallLeftoverLead -State $lead -What 'a second copy of TerminalStyles, installed another way:'
+        Write-Host ("  {0}" -f $c) -ForegroundColor Yellow
+        $r = Get-ModuleCopyRemover -Path $c -GalleryRemove $galleryRemove -Detailed
+        if ($r.Engine) {
+            Write-Host ("{0}'s own copy is out of this engine's reach. To remove it," -f $r.Engine) -ForegroundColor Yellow
+            Write-Host ("run there: {0}" -f $r.Remover) -ForegroundColor Yellow
+        } else {
+            Write-Host ("To remove it, run: {0}" -f $r.Remover) -ForegroundColor Yellow
         }
     }
     if ($allProblems.Count -gt 0) {
@@ -1997,6 +2190,14 @@ function Invoke-TerminalStylesUninstall {
         Write-UninstallLeftoverLead -State $lead -What 'part of the data folder:'
         Write-Host ("  {0}" -f $dataDir) -ForegroundColor Yellow
         Write-Host "-DeleteData could not remove all of it. Delete what is left by hand." -ForegroundColor Yellow
+    }
+    # From the records read before the confirmation, which -DeleteData has
+    # since deleted. "If they are still there": a record outlives a profile
+    # the user deleted until a command lists Terminal.app's profiles again.
+    if ($appleNames.Count -gt 0) {
+        Write-UninstallLeftoverLead -State $lead -What 'the Terminal.app profiles -NewWindow imported, if they are still there:'
+        Write-Host ("  {0}" -f ($appleNames -join ', ')) -ForegroundColor Yellow
+        Write-Host "Delete them in Terminal > Settings > Profiles if you no longer want them." -ForegroundColor Yellow
     }
     if (-not $lead.Opened) {
         Write-Host "TerminalStyles uninstalled." -ForegroundColor Cyan

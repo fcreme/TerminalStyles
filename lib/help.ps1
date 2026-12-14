@@ -488,7 +488,13 @@ function Get-TerminalStyleHelpData {
                        "Your saved styles and state are preserved unless you pass -DeleteData.",
                        "The confirmation names every file it is about to change, `$PROFILE,",
                        "rc and VS Code's settings.json alike, and the sign-off names anything",
-                       "it could not change or remove, the module itself included.")
+                       "it could not change or remove, the module itself included.",
+                       "",
+                       "A second copy installed another way, such as a bootstrap install",
+                       "beside a Gallery one, is left alone and named with the command that",
+                       "removes it; -DeleteData deletes a bootstrap copy with the data folder",
+                       "it is in. The Terminal.app profiles -NewWindow imported are named and",
+                       "left in place too: delete them in Terminal > Settings > Profiles.")
             Keys = @(); Examples = @('tstyles uninstall', 'tstyles uninstall -DeleteData')
         }
         [pscustomobject]@{

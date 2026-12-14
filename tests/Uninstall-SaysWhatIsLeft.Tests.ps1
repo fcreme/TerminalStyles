@@ -779,5 +779,359 @@ Describe 'tstyles uninstall' {
                 }
             }
         }
+
+        Context 'a second copy, and Terminal.app imports' {
+            # A bootstrap install and a Gallery install can sit side by side, and
+            # both write the same $PROFILE block. The Gallery arm never looked in
+            # the data root and the bootstrap arm never looked on the module path,
+            # so uninstall signed off "TerminalStyles uninstalled." over the other
+            # copy -- and once the Gallery copy was gone, no tstyles command
+            # reached the bootstrap one. Nor did it ever mention the Terminal.app
+            # profiles -NewWindow imported, whose background images it can take.
+            #
+            # Sandboxed as the Gallery context above: the data root through both
+            # seams, the module path narrowed to TestDrive, -HomeDir, both
+            # -ProfileTarget and Get-PowerShellProfileTarget pinned, and both
+            # removers mocked to throw. Confirm-Action refuses unless a case says
+            # otherwise, and every case that lets it through mocks the remover.
+            BeforeAll {
+                # The confirmation is everything above its last bullet; the steps
+                # and the sign-off come after it.
+                function Split-UninstallOutput([string]$Out) {
+                    $at = $Out.IndexOf("Will NOT modify Windows Terminal's settings.json.")
+                    $at | Should -BeGreaterOrEqual 0 -Because 'the confirmation must have been printed'
+                    [pscustomobject]@{ Screen = $Out.Substring(0, $at); After = $Out.Substring($at) }
+                }
+                # The paths a text names as a second copy: the confirmation's
+                # one-line bullet, or the sign-off's lead and the path under it.
+                function Get-NamedSecondCopy([string]$Screen, [string]$SignOff) {
+                    if ($PSBoundParameters.ContainsKey('Screen')) {
+                        $pattern = '(?m)^  - Leave alone a second copy of TerminalStyles, installed another way: (.+?)\s*$'
+                        $text = $Screen
+                    } else {
+                        $pattern = '(?m)a second copy of TerminalStyles, installed another way:\s*\r?\n  (.+?)\s*$'
+                        $text = $SignOff
+                    }
+                    [regex]::Matches($text, $pattern) | ForEach-Object { $_.Groups[1].Value }
+                }
+                function Write-AppleTerminalRecord([string]$Owned, [string]$Copies) {
+                    $utf8 = [System.Text.UTF8Encoding]::new($false)
+                    [System.IO.File]::WriteAllText((Join-Path $script:data '.appleterminal-owned.json'), $Owned, $utf8)
+                    [System.IO.File]::WriteAllText((Join-Path $script:data '.appleterminal-copies.json'), $Copies, $utf8)
+                }
+            }
+            BeforeEach {
+                $script:h = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+                # An apostrophe in the data root, so the bootstrap copy's remover
+                # is checked for its quoting as well as its words.
+                $script:data = Join-Path $script:h "it's data"
+                New-Item -ItemType Directory -Path $script:data -Force | Out-Null
+                $script:savedData = $script:TStylesDataRoot
+                $script:TStylesDataRoot = $script:data
+                Mock Get-TStylesDataRoot { $script:data }
+                $script:savedModuleRoot = $script:TStylesModuleRoot
+                $script:kind = 'PSResourceGet'
+                Mock Get-TerminalStylesInstallKind { $script:kind }
+                Mock Get-PowerShellProfileTarget { @() }
+                Mock Get-OtherEngineModuleRoot { }
+                Mock Confirm-Action { $false }
+                Mock Uninstall-PSResource { throw 'Uninstall-PSResource reached without a plan' }
+                Mock Uninstall-Module     { throw 'Uninstall-Module reached without a plan' }
+
+                # A Gallery copy, alone on the module path.
+                $script:mods = Join-Path $script:h 'Modules'
+                $script:copy = Join-Path (Join-Path $script:mods 'TerminalStyles') '9.9.9'
+                New-Item -ItemType Directory -Path $script:copy -Force | Out-Null
+                New-ModuleManifest -Path (Join-Path $script:copy 'TerminalStyles.psd1') -ModuleVersion '9.9.9'
+                $script:savedModulePath = $env:PSModulePath
+                $env:PSModulePath = $script:mods
+
+                # Where a bootstrap install keeps its manifest. Each case that
+                # wants a bootstrap copy writes it.
+                $script:bootstrap = Join-Path $script:data 'TerminalStyles.psd1'
+            }
+            AfterEach {
+                $env:PSModulePath = $script:savedModulePath
+                $script:TStylesDataRoot = $script:savedData
+                $script:TStylesModuleRoot = $script:savedModuleRoot
+                Should -Invoke Uninstall-Module -Times 0 -Exactly
+            }
+
+            It 'a Gallery uninstall names the bootstrap copy it leaves, with the command that reaches it' {
+                New-ModuleManifest -Path $script:bootstrap -ModuleVersion '9.9.1'
+                Mock Confirm-Action { $true }
+                Mock Uninstall-PSResource { Remove-Item -LiteralPath $script:copy -Recurse -Force }
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -Yes -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+                $parts = Split-UninstallOutput $out
+
+                Test-Path -LiteralPath $script:copy | Should -BeFalse -Because 'the fixture needs the Gallery copy gone'
+                [System.IO.File]::Exists($script:bootstrap) | Should -BeTrue -Because 'a copy installed another way is named, not removed'
+                $parts.After | Should -Match '(?m)^(TerminalStyles uninstalled, EXCEPT|\.\.\.and) a second copy of TerminalStyles, installed another way:\s*$'
+                @(Get-NamedSecondCopy -SignOff $parts.After) | Should -Be @($script:data)
+                $escaped = [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($script:bootstrap)
+                $escaped | Should -Match "it''s data" -Because 'the fixture''s apostrophe must reach the remover'
+                $parts.After | Should -Match ('(?m)^' + [regex]::Escape("To remove it, run: Import-Module '$escaped' -Force -DisableNameChecking; tstyles uninstall") + '\s*$')
+                $out | Should -Not -Match '(?m)^TerminalStyles uninstalled\.\s*$'
+            }
+
+            It 'the confirmation names the second copy it will leave alone' {
+                New-ModuleManifest -Path $script:bootstrap -ModuleVersion '9.9.1'
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+                $parts = Split-UninstallOutput $out
+
+                # Only the bootstrap copy: the Gallery one is what step 1 removes.
+                @(Get-NamedSecondCopy -Screen $parts.Screen) | Should -Be @($script:data)
+                $out | Should -Match 'Cancelled'
+                Should -Invoke Uninstall-PSResource -Times 0 -Exactly
+            }
+
+            It 'does not call another version of the Gallery install a second copy' {
+                # Control. Update-PSResource installs side by side, and the Gallery
+                # remover takes every version, so "leave alone" would be false.
+                $older = Join-Path (Join-Path $script:mods 'TerminalStyles') '9.9.8'
+                New-Item -ItemType Directory -Path $older -Force | Out-Null
+                New-ModuleManifest -Path (Join-Path $older 'TerminalStyles.psd1') -ModuleVersion '9.9.8'
+                $script:TStylesModuleRoot = $script:copy
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+
+                $out | Should -Match 'Cancelled'
+                $out | Should -Not -Match 'second copy'
+            }
+
+            It 'a bootstrap uninstall names a Gallery copy on the module path' {
+                $script:kind = 'Bootstrap'
+                $script:TStylesModuleRoot = $script:data
+                Mock Get-UninstallPlan { @{ Items = @(); Source = 'manifest' } }
+                Mock Confirm-Action { $true }
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -Yes -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+                $parts = Split-UninstallOutput $out
+
+                @(Get-NamedSecondCopy -Screen $parts.Screen) | Should -Be @($script:copy)
+                @(Get-NamedSecondCopy -SignOff $parts.After) | Should -Be @($script:copy)
+                $parts.After | Should -Match ('(?m)^' + [regex]::Escape('To remove it, run: Uninstall-PSResource -Name TerminalStyles') + '\s*$')
+                $out | Should -Not -Match '(?m)^TerminalStyles uninstalled\.\s*$'
+                Should -Invoke Uninstall-PSResource -Times 0 -Exactly
+                Test-Path -LiteralPath $script:copy | Should -BeTrue -Because 'a copy installed another way is named, not removed'
+            }
+
+            It 'tells a second copy in the other engine''s folder to run that engine''s remover there' {
+                # This engine's module path does not reach that folder, so its
+                # remover run here would not find the copy.
+                $otherMods = Join-Path $script:h 'OtherModules'
+                $script:otherCopy = Join-Path (Join-Path $otherMods 'TerminalStyles') '9.9.8'
+                New-Item -ItemType Directory -Path $script:otherCopy -Force | Out-Null
+                New-ModuleManifest -Path (Join-Path $script:otherCopy 'TerminalStyles.psd1') -ModuleVersion '9.9.8'
+                $script:otherMods = $otherMods
+                Mock Get-OtherEngineModuleRoot {
+                    [pscustomobject]@{ Path = $script:otherMods; Engine = 'Windows PowerShell 5.1'
+                                       Remover = 'Uninstall-Module -Name TerminalStyles -AllVersions' }
+                }
+                $script:kind = 'Bootstrap'
+                $script:TStylesModuleRoot = $script:data
+                Mock Get-UninstallPlan { @{ Items = @(); Source = 'manifest' } }
+                Mock Confirm-Action { $true }
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -Yes -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+                $after = (Split-UninstallOutput $out).After
+
+                @(Get-NamedSecondCopy -SignOff $after) | Should -Be @($script:copy, $script:otherCopy)
+                $after | Should -Match ('(?m)^  ' + [regex]::Escape($script:otherCopy) + '\s*\r?\n' +
+                                       [regex]::Escape("Windows PowerShell 5.1's own copy is out of this engine's reach. To remove it,") + '\s*\r?\n' +
+                                       [regex]::Escape('run there: Uninstall-Module -Name TerminalStyles -AllVersions') + '\s*$')
+                $after | Should -Match ('(?m)^  ' + [regex]::Escape($script:copy) + '\s*\r?\n' +
+                                       [regex]::Escape('To remove it, run: Uninstall-PSResource -Name TerminalStyles') + '\s*$')
+                Should -Invoke Uninstall-PSResource -Times 0 -Exactly
+            }
+
+            It 'a Homebrew uninstall looks for other copies too' {
+                # Its own folder on the module path as well, so leaving it out is
+                # something the search has to do.
+                $brewMods = Join-Path $script:h 'BrewModules'
+                $brew = Join-Path (Join-Path $brewMods 'TerminalStyles') '9.9.7'
+                New-Item -ItemType Directory -Path $brew -Force | Out-Null
+                New-ModuleManifest -Path (Join-Path $brew 'TerminalStyles.psd1') -ModuleVersion '9.9.7'
+                [System.IO.File]::WriteAllText((Join-Path $brew '.package-manager'), "homebrew`n")
+                $env:PSModulePath = $script:mods + [System.IO.Path]::PathSeparator + $brewMods
+                @(Get-InstalledModuleCopy) | Should -Contain $brew -Because 'its own folder must be a candidate'
+                $script:kind = 'Homebrew'
+                $script:TStylesModuleRoot = $brew
+                Mock Confirm-Action { $true }
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -Yes -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+                $parts = Split-UninstallOutput $out
+
+                @(Get-NamedSecondCopy -Screen $parts.Screen) | Should -Be @($script:copy)
+                @(Get-NamedSecondCopy -SignOff $parts.After) | Should -Be @($script:copy)
+                $parts.After | Should -Match ('(?m)^' + [regex]::Escape('To remove it, run: Uninstall-PSResource -Name TerminalStyles') + '\s*$')
+                $parts.After | Should -Match ('(?m)^' + [regex]::Escape('To finish, run: brew uninstall terminalstyles') + '\s*$') `
+                    -Because 'its own folder is still named, as the package manager''s to remove'
+                Should -Invoke Uninstall-PSResource -Times 0 -Exactly
+            }
+
+            It 'does not call its own Scoop copy, reached by another path, a second copy' {
+                # Scoop's modules folder is a junction to its app folder, so the
+                # module path can spell this install's folder another way. A
+                # package manager installs one copy: the marker says it is this one.
+                $app = Join-Path $script:h 'scoop/apps/terminalstyles/current'
+                New-Item -ItemType Directory -Path $app -Force | Out-Null
+                [System.IO.File]::WriteAllText((Join-Path $app '.package-manager'), "scoop`n")
+                $scoopMods = Join-Path $script:h 'ScoopModules'
+                $linked = Join-Path $scoopMods 'TerminalStyles'
+                New-Item -ItemType Directory -Path $linked -Force | Out-Null
+                New-ModuleManifest -Path (Join-Path $linked 'TerminalStyles.psd1') -ModuleVersion '9.9.6'
+                [System.IO.File]::WriteAllText((Join-Path $linked '.package-manager'), "scoop`n")
+                $env:PSModulePath = $script:mods + [System.IO.Path]::PathSeparator + $scoopMods
+                @(Get-InstalledModuleCopy) | Should -Contain $linked -Because 'the other spelling must be a candidate'
+                $script:kind = 'Scoop'
+                $script:TStylesModuleRoot = $app
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+
+                @(Get-NamedSecondCopy -Screen (Split-UninstallOutput $out).Screen) | Should -Be @($script:copy)
+            }
+
+            It 'names the bootstrap copy in the DELETE line under -DeleteData' {
+                New-ModuleManifest -Path $script:bootstrap -ModuleVersion '9.9.1'
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -DeleteData -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+                $parts = Split-UninstallOutput $out
+
+                $delete = [regex]::Match($parts.Screen, '(?s)  - DELETE the entire .*?(?=\r?\n  - |\z)').Value
+                $delete | Should -Not -BeNullOrEmpty -Because 'the DELETE bullet must be there to read'
+                $delete | Should -Match ([regex]::Escape('and the bootstrap install of TerminalStyles in it (a second copy, installed another way)'))
+                $parts.Screen | Should -Not -Match 'Leave alone a second copy' -Because '-DeleteData deletes it'
+                $out | Should -Match 'Cancelled'
+                [System.IO.File]::Exists($script:bootstrap) | Should -BeTrue -Because 'consent was refused'
+            }
+
+            It 'does not name a bootstrap copy -DeleteData has deleted' {
+                # The second search, after step 4: the copy went with the folder.
+                New-ModuleManifest -Path $script:bootstrap -ModuleVersion '9.9.1'
+                Mock Confirm-Action { $true }
+                Mock Uninstall-PSResource { Remove-Item -LiteralPath $script:copy -Recurse -Force }
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -Yes -DeleteData -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+                $parts = Split-UninstallOutput $out
+
+                Test-Path -LiteralPath $script:data | Should -BeFalse -Because 'the fixture needs the wipe to have worked'
+                $parts.After | Should -Not -Match 'second copy'
+                $out | Should -Match '(?m)^TerminalStyles uninstalled\.\s*$'
+            }
+
+            It 'a Scoop copy left after a Gallery uninstall is told to use scoop' {
+                [System.IO.File]::WriteAllText((Join-Path $script:copy '.package-manager'), "scoop`n")
+                Mock Uninstall-PSResource { }
+                Mock Confirm-Action { $true }
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -Yes -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+                $parts = Split-UninstallOutput $out
+
+                $parts.After | Should -Match 'NOT fully uninstalled'
+                $parts.After | Should -Match ([regex]::Escape($script:copy))
+                $parts.After | Should -Match ('(?m)^' + [regex]::Escape('To finish, run: scoop uninstall terminalstyles') + '\s*$')
+                $parts.After | Should -Not -Match ([regex]::Escape('Uninstall-PSResource -Name TerminalStyles -- elevated'))
+                $out | Should -Not -Match 'TerminalStyles uninstalled'
+            }
+
+            It 'gives each folder left its own remover, once for the folders that share one' {
+                # Two Gallery versions and a Scoop copy, none removed: each remover
+                # once, under the folders it is for.
+                $older = Join-Path (Join-Path $script:mods 'TerminalStyles') '9.9.8'
+                New-Item -ItemType Directory -Path $older -Force | Out-Null
+                New-ModuleManifest -Path (Join-Path $older 'TerminalStyles.psd1') -ModuleVersion '9.9.8'
+                $scoopMods = Join-Path $script:h 'ScoopModules'
+                $scoop = Join-Path $scoopMods 'TerminalStyles'
+                New-Item -ItemType Directory -Path $scoop -Force | Out-Null
+                New-ModuleManifest -Path (Join-Path $scoop 'TerminalStyles.psd1') -ModuleVersion '9.9.6'
+                [System.IO.File]::WriteAllText((Join-Path $scoop '.package-manager'), "scoop`n")
+                $env:PSModulePath = $script:mods + [System.IO.Path]::PathSeparator + $scoopMods
+                Mock Uninstall-PSResource { }
+                Mock Confirm-Action { $true }
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -Yes -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+                $after = (Split-UninstallOutput $out).After
+
+                ([regex]::Matches($after, [regex]::Escape('To finish, run Uninstall-PSResource -Name TerminalStyles -- elevated'))).Count |
+                    Should -Be 1
+                ([regex]::Matches($after, [regex]::Escape('To finish, run: scoop uninstall terminalstyles'))).Count |
+                    Should -Be 1
+                $after | Should -Match 'delete the folders by hand' -Because 'two Gallery folders share that remover'
+                # Each folder above the advice for it, and below the advice before.
+                $gallery = $after.IndexOf('To finish, run Uninstall-PSResource')
+                $scoopAt = $after.IndexOf('To finish, run: scoop')
+                $after.IndexOf($older)       | Should -BeLessThan $gallery
+                $after.IndexOf($script:copy) | Should -BeLessThan $gallery
+                $after.IndexOf("  $scoop")   | Should -BeGreaterThan $gallery
+                $after.IndexOf("  $scoop")   | Should -BeLessThan $scoopAt
+            }
+
+            It 'lists the Terminal.app profiles -NewWindow imported, sorted, before and after' {
+                Write-AppleTerminalRecord -Owned '{"eva":"h1","halo":"h2"}' -Copies '{"eva 2":"h3"}'
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+                $screen = (Split-UninstallOutput $out).Screen
+                $screen | Should -Match '(?m)^  - Leave in Terminal\.app the profiles -NewWindow imported: eva, eva 2, halo\s*$'
+                $screen | Should -Match ([regex]::Escape('(delete them in Terminal > Settings > Profiles if you no longer want them)'))
+                $screen | Should -Match ([regex]::Escape('(their background images may go with this uninstall; they then show none)'))
+                $screen | Should -Not -Match ([regex]::Escape('-DeleteData deletes their background images'))
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -DeleteData -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+                $screen = (Split-UninstallOutput $out).Screen
+                $screen | Should -Match '(?m)^  - Leave in Terminal\.app the profiles -NewWindow imported: eva, eva 2, halo\s*$'
+                $screen | Should -Match ([regex]::Escape('(-DeleteData deletes their background images; they then show none)'))
+                $screen | Should -Not -Match 'may go with this uninstall'
+
+                # The sign-off, from the records read before -DeleteData took them.
+                Mock Confirm-Action { $true }
+                Mock Uninstall-PSResource { Remove-Item -LiteralPath $script:copy -Recurse -Force }
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -Yes -DeleteData -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+                [System.IO.File]::Exists((Join-Path $script:data '.appleterminal-owned.json')) |
+                    Should -BeFalse -Because 'the names must come from the read before the wipe'
+                (Split-UninstallOutput $out).After |
+                    Should -Match ('(?m)^(TerminalStyles uninstalled, EXCEPT|\.\.\.and) the Terminal\.app profiles -NewWindow imported, if they are still there:\s*\r?\n' +
+                                   '  eva, eva 2, halo\s*\r?\n' +
+                                   'Delete them in Terminal > Settings > Profiles if you no longer want them\.\s*$')
+                $out | Should -Not -Match '(?m)^TerminalStyles uninstalled\.\s*$'
+            }
+
+            It 'keeps each Terminal.app name''s case, sorted ordinally' {
+                # Terminal.app tells "Eva" from "eva"; a hashtable's keys do not.
+                Write-AppleTerminalRecord -Owned '{"eva":"h1"}' -Copies '{"Zed":"h2","Eva":"h3"}'
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+
+                $out | Should -MatchExactly '(?m)^  - Leave in Terminal\.app the profiles -NewWindow imported: Eva, Zed, eva\s*$'
+            }
+
+            It 'says nothing about Terminal.app when there is no record' {
+                Mock Confirm-Action { $true }
+                Mock Uninstall-PSResource { Remove-Item -LiteralPath $script:copy -Recurse -Force }
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -Yes -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+
+                $out | Should -Not -Match 'Terminal\.app'
+                $out | Should -Match '(?m)^TerminalStyles uninstalled\.\s*$'
+            }
+        }
     }
 }

@@ -50,6 +50,9 @@
   `-DeleteData`) and version upgrades.
 - **Bootstrap + PSGallery installs can coexist.** If you've run both,
   whichever your `$PROFILE` loads first wins; the other is orphaned
-  silently. To clean up: `tstyles uninstall` removes whichever is
-  currently loaded; run it twice (switching shells between runs if
-  needed) to clean both.
+  silently. To clean up: `tstyles uninstall` removes the copy that is
+  loaded, and its last lines name the other with the command that
+  removes it. For a bootstrap copy that is
+  `Import-Module '<data dir>/TerminalStyles.psd1' -Force -DisableNameChecking; tstyles uninstall`,
+  because once the Gallery copy is gone no `tstyles` command reaches it.
+  `-DeleteData` deletes a bootstrap copy with the data dir it is in.

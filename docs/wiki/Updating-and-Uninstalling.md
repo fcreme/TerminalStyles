@@ -89,6 +89,21 @@ folder too: PowerShell 7 and Windows PowerShell 5.1 each keep their own, so a
 copy installed from one is out of the other's reach, and is named with the
 command to run in that engine.
 
+Uninstall removes the copy that is loaded, and looks for a second copy
+installed another way: a bootstrap install beside a PSGallery one, either way
+round, or any other copy beside a Scoop or Homebrew one. It leaves that copy
+alone, and names it in the confirmation and again at the end, with the command
+that removes it (for a bootstrap copy,
+`Import-Module '<data dir>/TerminalStyles.psd1' -Force -DisableNameChecking; tstyles uninstall`).
+The one exception is `-DeleteData`, which deletes a bootstrap copy with the
+data folder it is in, and the confirmation says so in red. A module copy a
+PSGallery uninstall could not remove is named with its own remover too: a
+Scoop or Homebrew copy with that package manager's uninstall. The Terminal.app
+profiles `-NewWindow` imported are named in both places as well, and left in
+Terminal.app: delete them in Terminal > Settings > Profiles if you no longer
+want them. Their background images can go with the uninstall, and do with
+`-DeleteData`, so they then show none.
+
 **Either path preserves your user state by default** — your active
 style (`current-style.ps1`), update-check throttle, and cached
 background images stay at `%LOCALAPPDATA%\TerminalStyles\`. You can

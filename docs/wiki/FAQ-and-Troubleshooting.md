@@ -85,6 +85,6 @@ Deleted styles stay in the trash for 7 days. `tstyles trash` lists them and
 
 ### I installed both from PSGallery and with the bootstrap script
 
-Whichever your `$PROFILE` loads wins. Run `tstyles uninstall` twice, switching
-shells between runs if needed, to remove both. See
-[Known Limitations](Known-Limitations.md).
+Whichever your `$PROFILE` loads wins. `tstyles uninstall` removes that copy,
+and its last lines name the other with the command that removes it; run that
+next. See [Known Limitations](Known-Limitations.md).
