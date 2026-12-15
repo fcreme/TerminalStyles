@@ -1,6 +1,7 @@
 {
-  "themes": 18,
+  "themes": 19,
   "styles": [
+    "christmas",
     "eva",
     "ex-machina",
     "forest",
@@ -21,6 +22,7 @@
     "umbrella"
   ],
   "accents": [
+    "#ff7a7a",
     "#ff3d5a",
     "#ff7b8a",
     "#e0a088",
@@ -40,5 +42,5 @@
     "#ff5090",
     "#e04848"
   ],
-  "sha256": "081002771c209d216b8b76c08100b84d360ffd7a82e9a739b8325d7a8d0062e6"
+  "sha256": "66d2839309cfbd66ff21b9d03b2ebc7b5ce4c1ac9e555f78ceccbba13750125b"
 }

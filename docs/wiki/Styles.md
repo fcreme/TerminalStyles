@@ -1,6 +1,6 @@
 ## Styles
 
-Eighteen themes ship out of the box. Click any name to jump to that style's
+Nineteen themes ship out of the box. Click any name to jump to that style's
 folder for full palette / prompt / theme.json details.
 
 ### [umbrella](https://github.com/fcreme/TerminalStyles/tree/main/styles/umbrella)
@@ -10,6 +10,15 @@ folder for full palette / prompt / theme.json details.
 **Resident-Evil / survival-horror.** Blood-red brackets, bone-white text,
 three-line classified-doc prompt with a startup banner.
 *"Welcome to Umbrella Corporation. Status: FINE."*
+
+### [christmas](https://github.com/fcreme/TerminalStyles/tree/main/styles/christmas)
+
+![christmas](https://raw.githubusercontent.com/fcreme/TerminalStyles/main/docs/screenshots/christmas.png)
+
+**A halftone Christmas tree on a night sky.** Lights chasing through red,
+gold, blue, green and pink, a pulsing star, presents and falling snow,
+looping seamlessly every eight seconds. Snow-white text, gold cursor, no banner.
+*"Merry Christmas."*
 
 ### [phosphor](https://github.com/fcreme/TerminalStyles/tree/main/styles/phosphor)
 

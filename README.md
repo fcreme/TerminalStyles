@@ -9,7 +9,7 @@
   <a href="https://www.powershellgallery.com/packages/TerminalStyles"><img src="https://img.shields.io/powershellgallery/v/TerminalStyles?logo=powershell&label=PSGallery" alt="PowerShell Gallery"></a>
 </p>
 
-**Switch terminal themes live.** Run `tstyles`, arrow through 18 themes
+**Switch terminal themes live.** Run `tstyles`, arrow through 19 themes
 previewing each one *in your current tab* — **Enter** keeps it, **Esc** reverts to
 exactly how it looked before. The palette, the cursor color and the prompt
 repaint instantly on any terminal that speaks OSC; on **Windows Terminal** the
@@ -123,8 +123,11 @@ for what it does.
     <td align="center"><b>sober</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/sober.png" width="210" alt="sober"></td>
     <td align="center"><b>tombraider</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/tombraider.gif" width="210" alt="tombraider"></td>
     <td align="center"><b>koholint</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/koholint.gif" width="210" alt="koholint"></td>
+  </tr>
+  <tr>
     <td align="center"><b>skyline</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/skyline.gif" width="210" alt="skyline"></td>
     <td align="center"><b>phosphor</b><br><img src="docs/screenshots/phosphor.png" width="210" alt="phosphor"></td>
+    <td align="center"><b>christmas</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/christmas.gif" width="210" alt="christmas"></td>
   </tr>
 </table>
 

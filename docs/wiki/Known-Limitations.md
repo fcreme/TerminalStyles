@@ -20,7 +20,7 @@
   accent color, cursor shape and window transparency; the font and interior
   padding are left to your own `wezterm.lua` off Windows, because WezTerm
   styles one tab at a time there and a font is a property of the whole window.
-  So a WezTerm window gets what the eighteen bundled styles declare except the
+  So a WezTerm window gets what the nineteen bundled styles declare except the
   font, the padding, the tab title (the style's prompt sets that anyway) and
   the experimental CRT effect, which WezTerm has no equivalent for. A VS
   Code-family editor's `settings.json` carries the font and the cursor shape
