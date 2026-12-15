@@ -5,9 +5,11 @@ piece, drawn in its halftone-dots look, as a GIF.
     python3 scripts/make-christmas-gif.py OUT.gif [--check] [--still OUT.png]
 
 The GIF goes on the gifs branch as christmas.gif, never on main. --check also
-proves the loop is seamless, the frame is the window's 5:3 shape and the file
-is under the repo's image limit; --still writes frame 0 as a PNG (Terminal.app
-shows only that frame).
+proves the loop is seamless, no two copies of a snow lane share a track, the
+frame is the window's 5:3 shape, every colour the painter draws keeps its own
+entry in the GIF's palette and the file is under the repo's image limit;
+--still writes frame 0 as the GIF holds it (Terminal.app shows only that
+frame).
 
 Needs Pillow, and a monospace font with box-drawing and geometric shapes
 (Menlo, DejaVu Sans Mono or JetBrains Mono) for the characters the dot look
@@ -234,17 +236,20 @@ def make_scene(cols=COLS, rows=ROWS):
     # 8 s is at least 4.75 rows/s, far faster than the piece's slow flakes.
     # So each flake is a lane of copies spaced exactly one loop's fall apart:
     # at t + PERIOD copy j stands where copy j + 1 stood, and the screen is
-    # the same. Each copy's sideways drift is offset by one loop's worth of
-    # phase for the same reason, so the copies do not wobble in step. Lanes
-    # are added until the screen holds as many flakes as the piece's 70 in 80
-    # columns.
+    # the same. Sideways motion has to hand over the same way, so it repeats
+    # over the lane's copies * PERIOD, not over one loop -- otherwise every
+    # copy follows one track (see flake_at). Lanes are added until the screen
+    # holds as many flakes as the piece's 70 in 80 columns.
     flakes, on_screen = [], 0.0
     while on_screen < 70 * cols / 80:
         x0, y0, sp, ph = r() * cols, r() * rows, 0.6 + r() * 1.4, r() * 6.28
         v = sp * 2
         gap = v * PERIOD
         copies = math.ceil(rows / gap) + 1
-        drift = whole_cycles(0.8, copies * PERIOD)
+        # The piece sways at 0.8 rad/s, which is almost exactly one cycle a
+        # loop. copies + 1 cycles over the lane is the nearest rate that puts
+        # each copy 1/copies of a sway ahead of the one above it.
+        drift = 2 * math.pi * (copies + 1) / (copies * PERIOD)
         flakes.append((x0, y0, sp, ph, v, gap, copies, drift))
         on_screen += rows / gap
     presents = [(cx - 21, 27, 9, 4, 37), (cx - 11, 28, 7, 3, 38),
@@ -331,14 +336,49 @@ def make_scene(cols=COLS, rows=ROWS):
                 g.set(x + i, y + 1, CROSS if i == mx - x else HEAVY_H, 40)
             g.set(mx - 1, y - 1, DIAMOND, 40); g.set(mx + 1, y - 1, DIAMOND, 40); g.set(mx, y - 1, DOT_L, 34)
         # falling snow
-        for x0, y0, sp, ph, v, gap, copies, drift in flakes:
-            span = copies * gap                   # one lane, above the screen and on it
-            for j in range(copies):
-                y = (y0 + j * gap + v * t) % span - (span - rows)
-                x = (x0 + math.sin(drift * t + ph + j * drift * PERIOD) * 1.5 + cols) % cols
+        for lane in flakes:
+            sp = lane[2]
+            for j in range(lane[6]):
+                x, y = flake_at(lane, j, t, cols, rows)
                 g.set(x, y, '*' if sp > 1.4 else DOT_M if sp > 1 else DOT_S, 41 if sp > 1 else 18)
         return g
+    draw.flakes = flakes
     return draw
+
+
+WANDER = 5                                # columns a lane's copies spread either side
+
+
+def flake_at(lane, j, t, cols=COLS, rows=ROWS):
+    """Where copy j of a snow lane is at time t. Everything here depends on
+    j + t / PERIOD, taken over the lane's copies: at t + PERIOD copy j is where
+    copy j + 1 was, and the last copy is where the first was. The sway is the
+    piece's; the wander is a slow wind that spreads the copies apart."""
+    x0, y0, sp, ph, v, gap, copies, drift = lane
+    span = copies * gap                       # one lane, above the screen and on it
+    y = (y0 + j * gap + v * t) % span - (span - rows)
+    lap = 2 * math.pi * (j + t / PERIOD) / copies
+    x = (x0 + math.sin(drift * t + ph + j * drift * PERIOD) * 1.5
+         + math.sin(lap + ph) * WANDER + cols) % cols
+    return x, y
+
+
+def check_snow(draw):
+    """Copies of a lane are one loop apart in time, so nothing forces them onto
+    one track -- but if their sideways motion repeats every loop, they fall in
+    the same column in step, and the snow reads as stacks of twins."""
+    closest = None
+    for lane in draw.flakes:
+        for j in range(lane[6]):
+            for k in range(j + 1, lane[6]):
+                sep = 0.0
+                for i in range(frame_count()):
+                    d = abs(flake_at(lane, j, T0 + i / FPS)[0] - flake_at(lane, k, T0 + i / FPS)[0])
+                    sep += min(d, COLS - d)
+                sep /= frame_count()
+                closest = sep if closest is None else min(closest, sep)
+    print('snow: the closest two copies of a lane are %.2f columns apart on average' % closest)
+    assert closest >= 1.0, 'copies of a snow lane fall down the same track'
 
 
 # ---------------------------------------------------------------- the dots look
@@ -489,19 +529,29 @@ def check_loop(frames):
         'the frame at t = PERIOD is not frame 0: the loop jumps'
     assert seam <= max(steps), 'the last frame does not lead into the first'
     assert abs(W * 3 - H * 5) <= 3, 'the frame is not 5:3'
+    check_snow(draw)
 
 
 CLEAR = 255                                # the palette index left transparent
 
 
 def quantize(frames):
-    """One palette for every frame, built from frames across the loop, so a
-    colour never shifts between frames and nothing is dithered. 255 colours:
-    index 255 stays free to mean "unchanged"."""
+    """One palette for every frame, so a colour never shifts between frames and
+    nothing is dithered. 255 colours: index 255 stays free to mean "unchanged".
+    Every colour the painter draws gets its own entry first; a median cut over
+    frames across the loop fills the rest with the edges between them. Left to
+    the median cut alone, rare colours merge away -- the pink lights went grey."""
+    seed = drawn_colours()
+    room = 255 - len(seed)
     sample = Image.new('RGB', (W, H * 4))
     for k in range(4):
         sample.paste(frames[k * len(frames) // 4], (0, H * k))
-    pal = sample.quantize(colors=255, method=Image.Quantize.MEDIANCUT)
+    flat = sample.quantize(colors=room, method=Image.Quantize.MEDIANCUT).getpalette()[:3 * room]
+    kept = set(seed)
+    colours = seed + [c for c in (tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)) if c not in kept]
+    colours += [colours[0]] * (255 - len(colours))
+    pal = Image.new('P', (1, 1))
+    pal.putpalette([v for c in colours[:255] for v in c])
     return [f.quantize(palette=pal, dither=Image.Dither.NONE) for f in frames], pal
 
 
@@ -527,9 +577,30 @@ def save(frames, out):
     return q
 
 
+def drawn_colours():
+    """Every colour paint() puts down whole: each palette entry and the default
+    ink as a character (as is) and as a dot (brightened), the snow on the
+    ground at its dimmed shade, and the black under everything."""
+    out = {(0, 0, 0)}
+    for hx in PAL + [INK]:
+        out.add(tuple(int(hx[i:i + 2], 16) for i in (1, 3, 5)))
+        out.add(brighten(hx, TONE_SAT))
+    for hx in SNOW:
+        out.add(tuple(round(c * (1 - GROUND_DIM)) for c in brighten(hx, TONE_SAT)))
+    return sorted(out)
+
+
 def check_file(out, q):
-    """Decode the written GIF and compare every frame with what was rendered."""
+    """Decode the written GIF: every frame is the quantized frame, every colour
+    the painter draws survived quantizing, and nothing landed on the index
+    that means "unchanged"."""
     gif = Image.open(out)
+    flat = gif.getpalette()
+    have = {tuple(flat[i:i + 3]) for i in range(0, len(flat), 3)}
+    lost = [c for c in drawn_colours() if c not in have]
+    print('palette: %d of %d drawn colours kept' % (len(drawn_colours()) - len(lost), len(drawn_colours())))
+    assert not lost, '%d drawn colours are not in the GIF\'s palette, e.g. %s' % (len(lost), lost[:4])
+    assert all(f.histogram()[CLEAR] == 0 for f in q), 'a frame uses the transparent index as a colour'
     n = 0
     for i, want in enumerate(q):
         gif.seek(i)
@@ -553,7 +624,7 @@ def main():
     size = os.path.getsize(args.out)
     print('wrote %s: %d frames, %dx%d, %d bytes' % (args.out, len(frames), W, H, size))
     if args.still:
-        frames[0].save(args.still)
+        q[0].convert('RGB').save(args.still)   # as the GIF holds it, not as painted
     if args.check:
         check_file(args.out, q)
         assert size < 2000000, 'over the repo\'s ~2 MB image limit'
