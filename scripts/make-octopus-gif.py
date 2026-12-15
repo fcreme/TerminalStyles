@@ -47,8 +47,8 @@ import math, os, sys
 
 # Under python3 -I the script's own folder is not on sys.path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from asciimagic import (Dim, Look, LOWER_HALF, SH, Grid, clamp, fbm, gradient,  # noqa: E402
-                        main, noise2, rng, whole_cycles)
+from asciimagic import (Dim, Look, LOWER_HALF, SH, Grid, clamp, dim_factor, fbm,  # noqa: E402
+                        gradient, is_shade, main, noise2, rng, whole_cycles)
 
 # ---------------------------------------------------------------- the frame
 # The piece is 86 x 36. 108 columns make the frame the terminal window's 5:3
@@ -59,7 +59,7 @@ from asciimagic import (Dim, Look, LOWER_HALF, SH, Grid, clamp, fbm, gradient,  
 # puts it.
 COLS, ROWS, TOP = 108, 39, 3
 BED = 30 + TOP                        # the sand's first row
-W, H = 960, 576
+W, H = 900, 540
 FPS = 10                              # see LOOK: 15 and 12 were too big
 PERIOD = 12.0                         # seconds in one loop
 SS = 2                                # supersampling, for round dots
@@ -103,12 +103,22 @@ def _add(colours):
     return at
 
 
+def _twin(hx):
+    """hx with the lowest bit of its blue flipped: the same colour to the eye,
+    a different colour to a Dim, which finds its cells by colour."""
+    return hx[:5] + '%02x' % (int(hx[5:7], 16) ^ 1)
+
+
 SEA = _add(gradient(['#031428', '#06223e', '#0a3456', '#104a70', '#1a6488', '#2a80a0'], 12))
 SAND = _add(gradient(['#3a3424', '#5a5034', '#7a6c48', '#9a8a5e'], 6))
 ROCK = _add(gradient(['#1a1e24', '#2e343c', '#464e56'], 3))
 WEED = _add(gradient(['#1a4a2a', '#2a6a34', '#3e8a40'], 3))
 CORAL = _add(['#e05a7a', '#f08a5a', '#c84aa0'])
 SKIN = _add(gradient(['#5a0e10', '#8a1a16', '#b8301e', '#d8502a', '#ee783c', '#f8a060'], 12))
+# The piece draws the mantle and the arms in the same shades. The mantle and
+# its eyelids use a twin of them here, so its dim (see LOOK) can find the
+# mantle wherever it bobs to without reaching the arms (check_arms).
+MANTLE = _add([_twin(hx) for hx in PAL[SKIN:SKIN + 12]])
 SUCK = _add(['#f4c0a0', '#ffe0cc'])
 EYE = _add(['#fff4dc', '#0a0604'])
 BUB = _add(['#8ad0e4', '#e0f8ff'])
@@ -211,14 +221,14 @@ def make_scene(cols=COLS, rows=ROWS):
                     continue
                 spot = noise2((x - ox) * 0.5, (y - TOP) * 0.9, 7) > 0.72
                 lit = clamp(0.8 - dy * 0.35 - dx * 0.15 + math.sqrt(1 - dd) * 0.25 - (0.25 if spot else 0))
-                g.set(x, y, SH[3] if spot else SH[4], SKIN + min(11, math.floor(lit * 12)))
+                g.set(x, y, SH[3] if spot else SH[4], MANTLE + min(11, math.floor(lit * 12)))
         # the eyes
         for ex in (mx - 6, mx + 6):
             for dx in range(-2, 3):
                 g.set(ex + dx, my + 3, SH[4], EYE)
             for dx in (-1, 0, 1):
                 g.set(ex + dx, my + 3, SH[4], EYE + 1)
-            g.text(ex - 2, my + 2, LOWER_HALF * 5, SKIN + 9)
+            g.text(ex - 2, my + 2, LOWER_HALF * 5, MANTLE + 9)
         # bubbles rising from it
         for bx, sp, ph in bubbles:
             a = (t * sp + bx) % 1
@@ -231,34 +241,56 @@ def make_scene(cols=COLS, rows=ROWS):
 
 # Text over it. At the style's 0.45 opacity, red text kept 3:1 against the
 # brightest tenth of what is behind it -- christmas's bar for its ground --
-# on under a third of the mantle and four fifths of the sand, and blue on a
-# third of the top right, where the water is lit brightest: the mantle is a
-# solid field of dots in red's own hue, and the sand's brightest grains are
-# 'o' characters, which a dim of dots alone never reached. So the octopus's
-# skin above where its arms leave the mantle is drawn MANTLE_DIM darker, the
-# sand, characters too, SAND_DIM darker, and the water SEA_DIM darker at every
-# depth, so no band shows where a dim would start. The arms stay as the piece
-# draws them, since text over them already kept 3:1 almost everywhere, and so
-# do the eyes, suckers and bubbles. MANTLE_FOOT is below the mantle's lowest
-# cell, 5.1 rows under its centre at the bottom of its bob (row 13.8).
-MANTLE_FOOT = 19
+# in under a third of a 1200 x 680 window's spots over the mantle and four
+# fifths of those over the sand, and blue in a third of those across the top
+# right, where the water is lit brightest: the mantle is a solid field of dots
+# in red's own hue, and the sand's brightest grains are 'o' characters, which
+# a dim of dots alone never reached. So the mantle is drawn MANTLE_DIM darker
+# wherever it bobs to, the sand, characters too, SAND_DIM darker, and the
+# water SEA_DIM darker at every depth, so no band shows where a dim would
+# start. The arms stay as the piece draws them -- text over them keeps 3:1
+# almost everywhere -- and so do the eyes, suckers and bubbles. The mantle has
+# its own twin shades (MANTLE) for this: a dim of the skin's shades by rows
+# reached the arms that curl up past the mantle, and drew a line across every
+# arm that crossed its last row.
 MANTLE_DIM, SAND_DIM, SEA_DIM = 0.45, 0.5, 0.35
 
 # The size. Far more of this piece moves than of the christmas tree: 58% of
-# the grid's cells change during the loop, most of them under the arms. The
-# design's ladder to CONTRIBUTING's ~2 MB was 15 fps (2,700,785 bytes),
-# 12 fps (2,458,704), 10 fps (2,277,512), then the water held still
-# (2,207,256): the water is 3% of the bytes, not the 30% it is of the site's
-# own export. Smaller frames do not help, because the bytes follow the dots
-# that change, not the pixels (12 fps at 900x540: 2,169,790; at 800x480:
-# 2,279,191), nor does pinning the tone stretch (-2.4%). So the limit here is
-# 2.3 MB, under the 2.7-3.1 MB of the eva, umbrella, ex-machina and marquee
-# backgrounds.
-LOOK = Look(COLS, ROWS, W, H, FPS, PERIOD, T0, PAL, ss=SS, max_bytes=2300000,
-            dims=(Dim(frozenset(PAL[SKIN:SUCK]), 0, MANTLE_FOOT, MANTLE_DIM),
+# the grid's cells change during the loop, most of them under the arms. At
+# christmas's 960 x 576, the design's ladder to the repo's 2 MB limit was
+# 15 fps (2,700,785 bytes), 12 fps (2,458,704), 10 fps (2,277,512), then the
+# water held still (2,207,256): the water is 3% of the bytes, not the 30% it
+# is of the site's own export. A smaller frame brought it under -- the same
+# 5:3 and the same grid of dots, which the terminal scales up a little more:
+# the finished background is 1,883,128 bytes at 900 x 540, against 2,136,684
+# at 960 x 576 (and 2,018,524 at 900 x 540 and 12 fps). Smaller still is not
+# smaller in step: 12 fps with the water moving was 2,169,790 bytes at
+# 900 x 540 but 2,279,191 at 800 x 480.
+LOOK = Look(COLS, ROWS, W, H, FPS, PERIOD, T0, PAL, ss=SS,
+            dims=(Dim(frozenset(PAL[MANTLE:MANTLE + 12]), 0, ROWS, MANTLE_DIM),
                   Dim(frozenset(PAL[SAND:ROCK]), BED, ROWS, SAND_DIM, True),
                   Dim(frozenset(PAL[SEA:SAND]), 0, ROWS, SEA_DIM)))
 
 
+def check_arms(draw):
+    """The mantle's dim must not reach the arms. They share the skin's shades,
+    and an arm that curls up past the mantle would keep its suckers and lose
+    the arm under them. No cell in the arms' shades is drawn darker, on any
+    frame."""
+    arms, mantle = set(range(SKIN, SKIN + 12)), set(range(MANTLE, MANTLE + 12))
+    for i in range(LOOK.frame_count()):
+        t = T0 + i / FPS
+        g = draw(t)
+        for k, co in enumerate(g.co):
+            if co in arms or co in mantle:
+                row = k // g.cols
+                factor = dim_factor(LOOK, PAL[co], row, not is_shade(g.ch[k]))
+                assert co in mantle or not factor, \
+                    'an arm cell on row %d is drawn darker at t = %.1f' % (row, t)
+                assert co in arms or factor == MANTLE_DIM, \
+                    'a mantle cell on row %d is not drawn MANTLE_DIM darker at t = %.1f' % (row, t)
+    print('arms: no arm cell is drawn darker on any frame, and every mantle cell is')
+
+
 if __name__ == '__main__':
-    main(LOOK, make_scene, __doc__.split('\n\n')[0])
+    main(LOOK, make_scene, __doc__.split('\n\n')[0], extra_checks=(check_arms,))

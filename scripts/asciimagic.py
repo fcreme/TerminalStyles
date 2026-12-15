@@ -216,18 +216,14 @@ class Look:
     """Everything the painter, the loop check and the GIF writer need that is
     not the scene: the grid, the output size, the timing, the palette and the
     dimming. dims is a tuple of Dim entries (see Dim); the first that applies
-    to a cell sets how much darker it is drawn. max_bytes is the --check limit
-    on the written file: CONTRIBUTING's ~2 MB, unless a piece says why it
-    needs more."""
+    to a cell sets how much darker it is drawn."""
 
-    def __init__(self, cols, rows, width, height, fps, period, t0, pal, dims=(), ss=2,
-                 max_bytes=2000000):
+    def __init__(self, cols, rows, width, height, fps, period, t0, pal, dims=(), ss=2):
         self.cols, self.rows = cols, rows
         self.width, self.height = width, height
         self.cw, self.ch = width / cols, height / rows
         self.fps, self.period, self.t0 = fps, period, t0
         self.pal, self.dims, self.ss = pal, dims, ss
-        self.max_bytes = max_bytes
 
     def frame_count(self):
         return js_round(self.period * self.fps)
@@ -456,5 +452,5 @@ def main(look, make_scene, description, extra_checks=()):
         q[0].convert('RGB').save(args.still)   # as the GIF holds it, not as painted
     if args.check:
         check_file(args.out, q, look)
-        assert size < look.max_bytes, 'over the %d-byte image limit' % look.max_bytes
+        assert size < 2000000, 'over the repo\'s ~2 MB image limit'
         print('check passed')
