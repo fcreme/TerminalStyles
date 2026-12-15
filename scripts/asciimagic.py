@@ -399,20 +399,18 @@ def save(frames, out, look):
 
 def drawn_colours(look):
     """Every colour paint() puts down whole: each palette entry and the default
-    ink as a character (as is) and as a dot (brightened), each dimmed colour at
-    its dimmed shade, as a dot and, where its Dim says so, as a character, and
-    the black under everything."""
+    ink as a character (as is) and as a dot (brightened), each of those at the
+    shade dim_factor() darkens it to on any row, asked exactly as paint() asks,
+    and the black under everything."""
     out = {(0, 0, 0)}
     for hx in look.pal + [INK]:
         out.add(hex_rgb(hx))
         out.add(brighten(hx, TONE_SAT))
-    for d in look.dims:
-        d = Dim(*d)
-        if d.factor:
-            for hx in d.colours:
-                out.add(darker(brighten(hx, TONE_SAT), d.factor))
-                if d.chars:
-                    out.add(darker(hex_rgb(hx), d.factor))
+        for row in range(look.rows):
+            for char in (False, True):
+                factor = dim_factor(look, hx, row, char)
+                if factor:
+                    out.add(darker(hex_rgb(hx) if char else brighten(hx, TONE_SAT), factor))
     return sorted(out)
 
 
