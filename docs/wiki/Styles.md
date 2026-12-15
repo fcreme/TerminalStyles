@@ -13,6 +13,8 @@ three-line classified-doc prompt with a startup banner.
 
 ### [octopus](https://github.com/fcreme/TerminalStyles/tree/main/styles/octopus)
 
+![octopus](https://raw.githubusercontent.com/fcreme/TerminalStyles/main/docs/screenshots/octopus.png)
+
 **A halftone octopus over the reef.** A red octopus waving its eight
 sucker-lined arms in deep blue water, bubbles rising past it and weed
 swaying over the sand, looping seamlessly every twelve seconds. Cream text,
