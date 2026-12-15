@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **A twentieth style, `octopus`: a halftone octopus over a reef, whose background loops without a jump.** A red octopus hovers in deep blue water, waving and curling its eight sucker-lined arms, with bubbles rising past it and weed swaying over the sand, under cream text and an orange cursor. The background is rendered by `scripts/make-octopus-gif.py`, a port of the MIT-licensed "octopus" piece from ascii-magic-art (ascii-magic.com), drawn in that project's halftone-dots look and credited in the style's README. As with christmas, the piece's own motion never repeats, so a GIF exported from it snaps back when it restarts; the port moves each rate to the nearest one with a whole number of cycles in twelve seconds, and the frame at twelve seconds is frame 0. The largest change is a third, to the side-to-side sway and the arms' curl; an eight-second loop would have doubled the sway. It is drawn at the window's 5:3, with reef either side and three more rows of water above the octopus, so a wide window's crop does not reach its crown. Far more of this piece moves than of the tree, 58% of the grid during the loop, so it runs at 10 frames a second with the water and its light rays held still, and is still 2.2 MB: over CONTRIBUTING's ~2 MB, under the 2.7-3.1 MB of four other bundled backgrounds. Dropping from 15 frames a second and stilling the water bought 18% between them; smaller frames bought nothing, because the bytes follow the dots that change, not the pixels.
+- **christmas and octopus share one renderer.** The kit.js helpers, the halftone-dots painter, and the loop check, palette, GIF writer and file check move from `scripts/make-christmas-gif.py` into `scripts/asciimagic.py`, which both scripts import, so the two backgrounds are drawn by one painter and each script keeps only its scene. `make-christmas-gif.py --check` still writes a `christmas.gif` byte-for-byte the one on the gifs branch. The size `--check` holds a GIF to is now the piece's own (`Look.max_bytes`): 2 MB unless the piece says why it needs more.
+
 ## [0.11.0] - 2026-12-14
 
 0.10.1 was prepared on 2026-12-07 and never published, so everything it held ships here, under the same headings.

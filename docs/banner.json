@@ -1,5 +1,5 @@
 {
-  "themes": 19,
+  "themes": 20,
   "styles": [
     "christmas",
     "eva",
@@ -13,6 +13,7 @@
     "lain",
     "marquee",
     "neon-rain",
+    "octopus",
     "phosphor",
     "rain",
     "skyline",
@@ -34,6 +35,7 @@
     "#d06070",
     "#ff6098",
     "#d86850",
+    "#ff7a5a",
     "#ffb000",
     "#c87878",
     "#ff2e7a",
@@ -42,5 +44,5 @@
     "#ff5090",
     "#e04848"
   ],
-  "sha256": "66d2839309cfbd66ff21b9d03b2ebc7b5ce4c1ac9e555f78ceccbba13750125b"
+  "sha256": "cd210f6f1dde15c881f983ad5342fc26424f2a6b2b036a457838c015480e3ef2"
 }
