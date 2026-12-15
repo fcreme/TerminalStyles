@@ -134,6 +134,10 @@ class Grid:
             self.ch[i] = ch
             self.co[i] = co
 
+    def text(self, x, y, s, co):
+        for i, ch in enumerate(s):
+            self.set(x + i, y, ch, co)
+
 
 # ---------------------------------------------------------------- the dots look
 # runtime/glyphs.js: each glyph's ink coverage, 0..100, measured in Menlo.
@@ -183,14 +187,18 @@ class Look:
     not the scene: the grid, the output size, the timing, the palette and the
     dimming. dims is a tuple of (colours, row_from, row_to, factor): a dot whose
     colour is in colours, on a cell row in [row_from, row_to), is drawn factor
-    darker (0 = as the piece draws it); the first match applies."""
+    darker (0 = as the piece draws it); the first match applies. max_bytes is
+    the --check limit on the written file: CONTRIBUTING's ~2 MB, unless a
+    piece says why it needs more."""
 
-    def __init__(self, cols, rows, width, height, fps, period, t0, pal, dims=(), ss=2):
+    def __init__(self, cols, rows, width, height, fps, period, t0, pal, dims=(), ss=2,
+                 max_bytes=2000000):
         self.cols, self.rows = cols, rows
         self.width, self.height = width, height
         self.cw, self.ch = width / cols, height / rows
         self.fps, self.period, self.t0 = fps, period, t0
         self.pal, self.dims, self.ss = pal, dims, ss
+        self.max_bytes = max_bytes
 
     def frame_count(self):
         return js_round(self.period * self.fps)
@@ -417,5 +425,5 @@ def main(look, make_scene, description, extra_checks=()):
         q[0].convert('RGB').save(args.still)   # as the GIF holds it, not as painted
     if args.check:
         check_file(args.out, q, look)
-        assert size < 2000000, 'over the repo\'s ~2 MB image limit'
+        assert size < look.max_bytes, 'over the %d-byte image limit' % look.max_bytes
         print('check passed')
