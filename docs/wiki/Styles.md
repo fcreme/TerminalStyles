@@ -1,6 +1,6 @@
 ## Styles
 
-Nineteen themes ship out of the box. Click any name to jump to that style's
+Twenty themes ship out of the box. Click any name to jump to that style's
 folder for full palette / prompt / theme.json details.
 
 ### [umbrella](https://github.com/fcreme/TerminalStyles/tree/main/styles/umbrella)
@@ -10,6 +10,16 @@ folder for full palette / prompt / theme.json details.
 **Resident-Evil / survival-horror.** Blood-red brackets, bone-white text,
 three-line classified-doc prompt with a startup banner.
 *"Welcome to Umbrella Corporation. Status: FINE."*
+
+### [octopus](https://github.com/fcreme/TerminalStyles/tree/main/styles/octopus)
+
+![octopus](https://raw.githubusercontent.com/fcreme/TerminalStyles/main/docs/screenshots/octopus.png)
+
+**A halftone octopus over the reef.** A red octopus waving its eight
+sucker-lined arms in deep blue water, bubbles rising past it and weed
+swaying over the sand, looping seamlessly every twelve seconds. Cream text,
+orange cursor, no banner.
+*"Eight arms, three hearts, no hurry."*
 
 ### [christmas](https://github.com/fcreme/TerminalStyles/tree/main/styles/christmas)
 
