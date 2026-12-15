@@ -33,6 +33,7 @@ License, reproduced here as it requires:
     SOFTWARE.
 """
 import argparse, math, os, sys
+from collections import namedtuple
 from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 # ---------------------------------------------------------------- kit.js
@@ -182,14 +183,42 @@ DENSITY, DOT_SIZE = 1.31, 0.51 / 0.85
 TONE_LO, TONE_HI, TONE_GAMMA, TONE_SAT = 0.04, 0.985, 1.1, 0.85
 INK = '#e4e4e7'
 
+# One entry of Look.dims: a dot whose colour is in colours, on a cell row in
+# [row_from, row_to), is drawn factor darker (0 = as the piece draws it), and
+# so is a character there when chars is true. Characters are opt-in because a
+# piece's characters are often what it wants seen over a dimmed part:
+# christmas's slow snowflakes are characters in a ground colour, and dimming
+# its ground must not dim them as they land. A plain 4-tuple is a Dim with
+# chars false.
+Dim = namedtuple('Dim', 'colours row_from row_to factor chars', defaults=(False,))
+
+
+def dim_factor(look, hx, row, char=False):
+    """The factor look.dims darkens a cell of colour hx on cell row row by: the
+    first entry that applies to it, or 0. paint() and drawn_colours() both ask
+    this, so what is drawn darker and what the palette keeps for it agree."""
+    for d in look.dims:
+        d = Dim(*d)
+        if d.factor and hx in d.colours and d.row_from <= row < d.row_to and (d.chars or not char):
+            return d.factor
+    return 0
+
+
+def darker(rgb, factor):
+    return tuple(round(c * (1 - factor)) for c in rgb)
+
+
+def hex_rgb(hx):
+    return tuple(int(hx[i:i + 2], 16) for i in (1, 3, 5))
+
+
 class Look:
     """Everything the painter, the loop check and the GIF writer need that is
     not the scene: the grid, the output size, the timing, the palette and the
-    dimming. dims is a tuple of (colours, row_from, row_to, factor): a dot whose
-    colour is in colours, on a cell row in [row_from, row_to), is drawn factor
-    darker (0 = as the piece draws it); the first match applies. max_bytes is
-    the --check limit on the written file: CONTRIBUTING's ~2 MB, unless a
-    piece says why it needs more."""
+    dimming. dims is a tuple of Dim entries (see Dim); the first that applies
+    to a cell sets how much darker it is drawn. max_bytes is the --check limit
+    on the written file: CONTRIBUTING's ~2 MB, unless a piece says why it
+    needs more."""
 
     def __init__(self, cols, rows, width, height, fps, period, t0, pal, dims=(), ss=2,
                  max_bytes=2000000):
@@ -276,17 +305,17 @@ def paint(g, font, look):
             # dot's colour after the tone stretch: dimming the cells' values before
             # it does not work, because each frame is stretched to its own
             # brightest cells, so a darker part lifts the rest instead.
-            row = ni // cols
-            for colours, row_from, row_to, factor in look.dims:
-                if factor and hx in colours and row_from <= row < row_to:
-                    fill = tuple(round(c * (1 - factor)) for c in fill)
-                    break
+            factor = dim_factor(look, hx, ni // cols)
+            if factor:
+                fill = darker(fill, factor)
             layers[lvl].append((px, py, rad, fill))
     for layer in layers:                      # big dots last, so they merge
         for px, py, rad, fill in layer:
             dr.ellipse(((px - rad) * SS, (py - rad) * SS, (px + rad) * SS, (py + rad) * SS), fill=fill)
     for r, c, ch, hx in text:
-        dr.text((c * CW * SS, (r + 0.5) * CH * SS), ch, font=font, fill=hx, anchor='lm')
+        factor = dim_factor(look, hx, r, char=True)
+        dr.text((c * CW * SS, (r + 0.5) * CH * SS), ch, font=font,
+                fill=darker(hex_rgb(hx), factor) if factor else hx, anchor='lm')
     return im.resize((W, H), Image.LANCZOS)
 
 
@@ -371,15 +400,19 @@ def save(frames, out, look):
 def drawn_colours(look):
     """Every colour paint() puts down whole: each palette entry and the default
     ink as a character (as is) and as a dot (brightened), each dimmed colour at
-    its dimmed shade, and the black under everything."""
+    its dimmed shade, as a dot and, where its Dim says so, as a character, and
+    the black under everything."""
     out = {(0, 0, 0)}
     for hx in look.pal + [INK]:
-        out.add(tuple(int(hx[i:i + 2], 16) for i in (1, 3, 5)))
+        out.add(hex_rgb(hx))
         out.add(brighten(hx, TONE_SAT))
-    for colours, _, _, factor in look.dims:
-        if factor:
-            for hx in colours:
-                out.add(tuple(round(c * (1 - factor)) for c in brighten(hx, TONE_SAT)))
+    for d in look.dims:
+        d = Dim(*d)
+        if d.factor:
+            for hx in d.colours:
+                out.add(darker(brighten(hx, TONE_SAT), d.factor))
+                if d.chars:
+                    out.add(darker(hex_rgb(hx), d.factor))
     return sorted(out)
 
 

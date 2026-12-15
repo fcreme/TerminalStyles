@@ -47,7 +47,7 @@ import math, os, sys
 
 # Under python3 -I the script's own folder is not on sys.path.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from asciimagic import (Look, LOWER_HALF, SH, Grid, clamp, fbm, gradient,  # noqa: E402
+from asciimagic import (Dim, Look, LOWER_HALF, SH, Grid, clamp, fbm, gradient,  # noqa: E402
                         main, noise2, rng, whole_cycles)
 
 # ---------------------------------------------------------------- the frame
@@ -58,6 +58,7 @@ from asciimagic import (Look, LOWER_HALF, SH, Grid, clamp, fbm, gradient,  # noq
 # relative to the centre column and TOP, so everything lands where the piece
 # puts it.
 COLS, ROWS, TOP = 108, 39, 3
+BED = 30 + TOP                        # the sand's first row
 W, H = 960, 576
 FPS = 10                              # see LOOK: 15 and 12 were too big
 PERIOD = 12.0                         # seconds in one loop
@@ -122,7 +123,7 @@ def make_scene(cols=COLS, rows=ROWS):
     g = Grid(cols, rows)
     cx = cols // 2
     ox = cx - 43                      # the piece's column 0
-    bed = 30 + TOP
+    bed = BED
     r = rng(29)
     weeds = [(math.floor(r() * cols), 4 + math.floor(r() * 6), r() * 2 * math.pi) for _ in range(9)]
     bubbles = [(r(), 0.15 + r() * 0.2, r() * 2 * math.pi) for _ in range(14)]
@@ -228,17 +229,35 @@ def make_scene(cols=COLS, rows=ROWS):
     return draw
 
 
+# Text over it. At the style's 0.45 opacity, red text kept 3:1 against the
+# brightest tenth of what is behind it -- christmas's bar for its ground --
+# on under a third of the mantle and four fifths of the sand, and blue on a
+# third of the top right, where the water is lit brightest: the mantle is a
+# solid field of dots in red's own hue, and the sand's brightest grains are
+# 'o' characters, which a dim of dots alone never reached. So the octopus's
+# skin above where its arms leave the mantle is drawn MANTLE_DIM darker, the
+# sand, characters too, SAND_DIM darker, and the water SEA_DIM darker at every
+# depth, so no band shows where a dim would start. The arms stay as the piece
+# draws them, since text over them already kept 3:1 almost everywhere, and so
+# do the eyes, suckers and bubbles. MANTLE_FOOT is below the mantle's lowest
+# cell, 5.1 rows under its centre at the bottom of its bob (row 13.8).
+MANTLE_FOOT = 19
+MANTLE_DIM, SAND_DIM, SEA_DIM = 0.45, 0.5, 0.35
+
 # The size. Far more of this piece moves than of the christmas tree: 58% of
 # the grid's cells change during the loop, most of them under the arms. The
-# design's ladder to CONTRIBUTING's
-# ~2 MB was 15 fps (2,700,785 bytes), 12 fps (2,458,704), 10 fps
-# (2,277,512), then the water held still (2,207,256): the water is 3% of the
-# bytes, not the 30% it is of the site's own export. Smaller frames do not
-# help, because the bytes follow the dots that change, not the pixels (12 fps
-# at 900x540: 2,169,790; at 800x480: 2,279,191), nor does pinning the tone
-# stretch (-2.4%). So the limit here is 2.3 MB, under the 2.7-3.1 MB of the
-# eva, umbrella, ex-machina and marquee backgrounds.
-LOOK = Look(COLS, ROWS, W, H, FPS, PERIOD, T0, PAL, ss=SS, max_bytes=2300000)
+# design's ladder to CONTRIBUTING's ~2 MB was 15 fps (2,700,785 bytes),
+# 12 fps (2,458,704), 10 fps (2,277,512), then the water held still
+# (2,207,256): the water is 3% of the bytes, not the 30% it is of the site's
+# own export. Smaller frames do not help, because the bytes follow the dots
+# that change, not the pixels (12 fps at 900x540: 2,169,790; at 800x480:
+# 2,279,191), nor does pinning the tone stretch (-2.4%). So the limit here is
+# 2.3 MB, under the 2.7-3.1 MB of the eva, umbrella, ex-machina and marquee
+# backgrounds.
+LOOK = Look(COLS, ROWS, W, H, FPS, PERIOD, T0, PAL, ss=SS, max_bytes=2300000,
+            dims=(Dim(frozenset(PAL[SKIN:SUCK]), 0, MANTLE_FOOT, MANTLE_DIM),
+                  Dim(frozenset(PAL[SAND:ROCK]), BED, ROWS, SAND_DIM, True),
+                  Dim(frozenset(PAL[SEA:SAND]), 0, ROWS, SEA_DIM)))
 
 
 if __name__ == '__main__':

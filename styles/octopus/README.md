@@ -20,6 +20,8 @@ The background is rendered by `scripts/make-octopus-gif.py`, a port of the
 "octopus" piece from
 [ascii-magic-art](https://github.com/kailashsr38/ascii-magic-art) by
 ASCII Magic ([ascii-magic.com](https://www.ascii-magic.com/ascii/octopus)),
-drawn in that project's halftone-dots look and retimed to loop. The
+drawn in that project's halftone-dots look and retimed to loop, with
+the water drawn 35% darker, the octopus's mantle 45% darker and the
+sand half as bright, so coloured text stays readable over them. The
 original is under the MIT License, Copyright (c) 2026 ASCII Magic
 (ascii-magic.com); the script carries its full licence text.
