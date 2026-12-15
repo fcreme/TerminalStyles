@@ -1,6 +1,6 @@
 @{
     RootModule        = 'TerminalStyles.psm1'
-    ModuleVersion     = '0.10.1'
+    ModuleVersion     = '0.11.0'
     GUID              = '50bee3d1-bbcc-479d-852a-df363b207ef5'
     Author            = 'Felipe Cremerius'
     CompanyName       = 'fcreme'
@@ -18,7 +18,7 @@
             Tags         = @('WindowsTerminal', 'Terminal', 'Theme', 'ColorScheme', 'Prompt', 'Cursor', 'Background', 'Font', 'Customization', 'Console', 'Dotfiles', 'pwsh', 'iTerm2', 'zsh', 'bash', 'ANSI', 'PSEdition_Core', 'PSEdition_Desktop', 'Windows', 'MacOS', 'Linux')
             LicenseUri   = 'https://github.com/fcreme/TerminalStyles/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/fcreme/TerminalStyles'
-            ReleaseNotes = 'v0.10.1: Security: a style''s theme.json can no longer change what your Windows Terminal profile runs. After an update, your next tstyles command now updates zsh and bash too. More fixes: reset, delete and current go by the style you applied. A style''s description, quote and tab title can no longer send escape sequences to your terminal while you browse. A style whose scheme.json or theme.json will not parse is refused before anything changes. If you made a style by hand: when the colorScheme in its theme.json names no installed style, it now leaves your Windows Terminal profile alone, until you set that, and name in scheme.json, to the style''s folder name.'
+            ReleaseNotes = 'v0.11.0: New style: christmas, a halftone Christmas tree with twinkling lights and falling snow, looping without a jump. Security: a style''s theme.json can no longer change what your Windows Terminal profile runs, its description, quote and tab title can no longer send escape sequences to your terminal, and the $PROFILE loader quotes its path so an unusual install path is never run as code. neon-rain now shows its whole picture on Windows Terminal, as on WezTerm. Many fixes to install, update, uninstall, delete, reset and tune: uninstall names what it leaves behind and how to remove it, a bootstrap update no longer ends on a red error, and after an update your next tstyles command updates zsh and bash too. This version also carries 0.10.1, which was never published.'
         }
     }
 }
