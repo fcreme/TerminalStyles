@@ -12,6 +12,10 @@ The background loops seamlessly every eight seconds: every light, the
 star, the garlands and each snowflake are back where they started when the
 loop restarts, so it never jumps.
 
+`docs/screenshots/christmas.png` is **rendered**, not captured, by
+`scripts/make-preview.py` — see the note in `styles/koholint/README.md`.
+It shows the loop's first frame, which is also all Terminal.app shows.
+
 ## Credits
 
 The background is rendered by `scripts/make-christmas-gif.py`, a port of
