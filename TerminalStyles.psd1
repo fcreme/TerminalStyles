@@ -1,6 +1,6 @@
 @{
     RootModule        = 'TerminalStyles.psm1'
-    ModuleVersion     = '0.11.0'
+    ModuleVersion     = '0.12.0'
     GUID              = '50bee3d1-bbcc-479d-852a-df363b207ef5'
     Author            = 'Felipe Cremerius'
     CompanyName       = 'fcreme'
@@ -18,7 +18,7 @@
             Tags         = @('WindowsTerminal', 'Terminal', 'Theme', 'ColorScheme', 'Prompt', 'Cursor', 'Background', 'Font', 'Customization', 'Console', 'Dotfiles', 'pwsh', 'iTerm2', 'zsh', 'bash', 'ANSI', 'PSEdition_Core', 'PSEdition_Desktop', 'Windows', 'MacOS', 'Linux')
             LicenseUri   = 'https://github.com/fcreme/TerminalStyles/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/fcreme/TerminalStyles'
-            ReleaseNotes = 'v0.11.0: New style: christmas, a halftone Christmas tree with twinkling lights and falling snow, looping without a jump. Security: a style''s theme.json can no longer change what your Windows Terminal profile runs, its description, quote and tab title can no longer send escape sequences to your terminal, and the $PROFILE loader quotes its path so an unusual install path is never run as code. neon-rain now shows its whole picture on Windows Terminal, as on WezTerm. Many fixes to install, update, uninstall, delete, reset and tune: uninstall names what it leaves behind and how to remove it, a bootstrap update no longer ends on a red error, and after an update your next tstyles command updates zsh and bash too. This version also carries 0.10.1, which was never published.'
+            ReleaseNotes = 'v0.12.0: New style: octopus, a halftone red octopus waving its eight arms over a reef, with bubbles rising past it and weed swaying over the sand, looping without a jump.'
         }
     }
 }

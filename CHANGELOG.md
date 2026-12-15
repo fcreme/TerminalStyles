@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-15
+
 ### Added
 
 - **A twentieth style, `octopus`: a halftone octopus over a reef, whose background loops without a jump.** A red octopus hovers in deep blue water, waving and curling its eight sucker-lined arms, with bubbles rising past it and weed swaying over the sand, under cream text and an orange cursor. The background is rendered by `scripts/make-octopus-gif.py`, a port of the MIT-licensed "octopus" piece from ascii-magic-art (ascii-magic.com), drawn in that project's halftone-dots look and credited in the style's README. As with christmas, the piece's own motion never repeats, so a GIF exported from it snaps back when it restarts; the port moves each rate to the nearest one with a whole number of cycles in twelve seconds, and the frame at twelve seconds is frame 0. The largest change is a third, to the side-to-side sway and the arms' curl; an eight-second loop would have doubled the sway. It is drawn at the window's 5:3, with reef either side and three more rows of water above the octopus, so a wide window's crop does not reach its crown. At the style's 0.45 opacity, red text kept 3:1 against all but the brightest tenth of what is behind it -- christmas's bar for its ground -- in under a third of the 8-character spots of a 1200 x 680 window over the octopus's mantle, a solid field of dots in red's own hue, and four fifths of those along the bottom rows, and blue in a third of those across the top right, where the water is lit brightest. So the mantle is drawn 45% darker wherever it bobs to, the water 35% darker at every depth, so no band shows where a dim would start, and the sand half as bright, its 'o' grains included; the arms, eyes, suckers and bubbles stay as the piece draws them. The piece draws the arms in the mantle's shades, so the mantle gets a twin of them, the same colours to the eye, for its dim to find: dimming the skin's shades by rows instead reached the arms that curl up past the mantle and drew a line across every arm that crossed its last row. Red, green, yellow, blue and cyan text now keep 3:1 in at least 97% of the spots of every part of that window, and 96% of a 1920 x 1000 one's, where the picture is drawn larger; purple and bright black, the scheme's two dimmest colours, do along the bottom rows, but over the mantle and across the top right in under half and about a third of them, and over the mantle fewer still in the larger window. Far more of this piece moves than of the tree, 58% of the grid during the loop, so it runs at 10 frames a second with the water and its light rays held still, in a 900 x 540 frame -- christmas's shape, a little smaller, with the same grid of dots -- and is 1.9 MB, under the repo's 2 MB limit. Dropping from 15 frames a second and stilling the water bought 18% between them, and the smaller frame another 12%.
@@ -1883,7 +1885,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - themes live-reload on confirm — colors and tab title update without opening a new tab
 
-[Unreleased]: https://github.com/fcreme/TerminalStyles/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/fcreme/TerminalStyles/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/fcreme/TerminalStyles/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/fcreme/TerminalStyles/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/fcreme/TerminalStyles/compare/v0.9.9...v0.10.0
 [0.9.9]: https://github.com/fcreme/TerminalStyles/compare/v0.9.8...v0.9.9
