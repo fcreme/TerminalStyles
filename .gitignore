@@ -22,6 +22,10 @@ styles/**/.no-background
 # PowerShell profile backups created by install.ps1
 *.bak-*
 
+# Python bytecode: the background render scripts import scripts/asciimagic.py,
+# which leaves scripts/__pycache__/ behind when run without -B
+__pycache__/
+
 # OS/editor cruft
 Thumbs.db
 .DS_Store
