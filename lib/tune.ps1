@@ -993,11 +993,14 @@ function Restore-TuneBaseLook {
 
     -StartingScheme is the style in use when the tuner opened, or $null for
     none. Which packet that implies is Get-RevertOscPacket's question, asked
-    identically by the picker.
+    identically by the picker. -Kind is the terminal the tuner runs in, and
+    Test-RevertHandsBackToConfig answers from it whether the packet hands the
+    colours back to the terminal's own config.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][hashtable]$State,
+        [Parameter(Mandatory)][string]$Kind,
         [switch]$UseSettingsFile,
         [AllowNull()][hashtable]$Session,
         $StartingScheme
@@ -1014,10 +1017,11 @@ function Restore-TuneBaseLook {
             $status = 'failed'
         }
     }
-    # Per-tab WezTerm takes the reset too: the window's scheme follows this
-    # tab's tag, and colours set on the pane by OSC would outrank it. For the
-    # packet only; there is no settings file to put back.
-    Write-HostOscPacket -Packet (Get-RevertOscPacket -UseSettingsFile:([bool]$UseSettingsFile -or (Test-WezTermPerTab)) `
+    # The packet is Test-RevertHandsBackToConfig's answer for this terminal:
+    # the reset on Windows Terminal, and in per-tab WezTerm, whose window scheme
+    # follows this tab's tag and would be outranked by colours set on the pane.
+    # -UseSettingsFile gates only the put-back above; per tab there is none.
+    Write-HostOscPacket -Packet (Get-RevertOscPacket -UseSettingsFile:(Test-RevertHandsBackToConfig -Kind $Kind) `
         -HadStartingStyle:($null -ne $StartingScheme) -StartingScheme $StartingScheme) | Out-Null
     $State.Reverted = $true
     return $status
@@ -1468,7 +1472,7 @@ function Invoke-TerminalStyleTune {
     # Answers 'reverted', 'already' or 'failed'; every exit reads it, so a
     # put-back that failed is never reported as "Reverted.".
     $restoreBaseLook = {
-        Restore-TuneBaseLook -State $tuneState -UseSettingsFile:$tuneUsesSettings `
+        Restore-TuneBaseLook -State $tuneState -Kind $tuneKind -UseSettingsFile:$tuneUsesSettings `
             -Session $settingsSession -StartingScheme $startingScheme
     }
     $showPendingUpdate = {

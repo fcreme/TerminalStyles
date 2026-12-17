@@ -1427,6 +1427,9 @@ function Invoke-TerminalStyle {
     # back: no file is written mid-preview, so no session, no recovery and no
     # layout pin.
     $wezPerTab = ($termKind -eq 'WezTerm') -and (Test-WezTermPerTab -Kind $termKind)
+    # Whether Esc hands the colours back to the terminal's own config, asked of
+    # the one rule show and the tuner ask too (Test-RevertHandsBackToConfig).
+    $revertToConfig = Test-RevertHandsBackToConfig -Kind $termKind
     $wezPreviewable = ($termKind -eq 'WezTerm') -and -not $wezPerTab -and (Test-WezTermStyleWired)
     $wezSession = $null
     $wezRecovered = $null
@@ -2248,7 +2251,7 @@ function Invoke-TerminalStyle {
             try { & $restoreOriginalSettings } catch { $pickerState.SettingsRestoreError = "$_" }
             & $restoreWezTerm
             & $restoreVSCode
-            Write-HostOscPacket -Packet (Get-RevertOscPacket -UseSettingsFile:($useSettingsFile -or $wezPerTab) `
+            Write-HostOscPacket -Packet (Get-RevertOscPacket -UseSettingsFile:$revertToConfig `
                 -HadStartingStyle:$hadCurrentStyle -StartingScheme $schemes[$startIdx]) | Out-Null
             $pickerState.Reverted = $true
         }

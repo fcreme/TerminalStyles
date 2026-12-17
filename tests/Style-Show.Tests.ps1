@@ -32,10 +32,13 @@ Describe 'Invoke-TerminalStyleShow' {
             $script:Reset = "$([char]27)]104"   # "take your palette back"
             . (Join-Path $PSScriptRoot 'Assert-SameBytes.ps1')
         }
-        # Which revert is right also depends on whether this is a per-tab
-        # WezTerm session, which is ambient too: pinned off here, and on in
-        # the one test that is about it.
-        BeforeEach { Mock -CommandName Test-WezTermPerTab -MockWith { $false } }
+        # Which revert is right also depends on the terminal, and on whether
+        # this is a per-tab WezTerm session, both ambient too: pinned here to
+        # WezTerm without per-tab styles, and changed in the tests about them.
+        BeforeEach {
+            Mock -CommandName Get-TerminalKind -MockWith { 'WezTerm' }
+            Mock -CommandName Test-WezTermPerTab -MockWith { $false }
+        }
 
         # Which restore packet `show` ends with depends on whether a style was
         # applied when it ran, and that is ambient: a dev box has one on, a CI
@@ -87,6 +90,20 @@ Describe 'Invoke-TerminalStyleShow' {
                 -Because 'the restore must be the last thing written, and per tab it is the reset'
             @($painted | Where-Object { $_ -match [regex]::Escape($script:Osc) }).Count | Should -Be 1 `
                 -Because 'one to paint the preview, and no second scheme to put back'
+        }
+
+        It 'hands this Windows Terminal tab back to its own profile' {
+            # The tab's colours are its profile's, in settings.json: re-emitting the
+            # recorded style would paint eva over a profile that may carry another
+            # style, or none, until Windows Terminal reloads its settings.
+            Mock -CommandName Get-CurrentStyleName -MockWith { 'eva' }
+            Mock -CommandName Get-TerminalKind -MockWith { 'WindowsTerminal' }
+            $painted = [System.Collections.Generic.List[string]]::new()
+            Invoke-TerminalStyleShow -Name 'koholint' -Interactive $true `
+                -ReadKey { } -Write { param($l) $painted.Add($l) }.GetNewClosure()
+            Assert-SameBytes -Actual $painted[-1] -Expected (Get-OscResetPacket) `
+                -Because 'on Windows Terminal the restore is the reset'
+            @($painted | Where-Object { $_ -match [regex]::Escape($script:Osc) }).Count | Should -Be 1
         }
 
         It 'puts the terminal back even when the preview throws' {

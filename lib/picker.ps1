@@ -427,6 +427,32 @@ function Get-RevertOscPacket {
     return (Get-OscResetPacket)
 }
 
+function Test-RevertHandsBackToConfig {
+    <#
+    .SYNOPSIS
+    Does putting the colours back mean handing them to the terminal's own config?
+
+    .DESCRIPTION
+    The one statement of the rule, which its three callers pass to
+    Get-RevertOscPacket as -UseSettingsFile: tstyles show's finally, the
+    picker's $restoreOriginalLook and the tuner's Restore-TuneBaseLook.
+
+    True where the terminal's own config IS the tab's style, so the reset packet
+    lands the tab back in it: Windows Terminal, which repaints from the
+    profile's colours in settings.json, and per-tab WezTerm, whose window scheme
+    follows the tab's tag. Anywhere else the style the user was on existed only
+    as escape sequences, and the revert has to re-emit it.
+
+    show asked only the per-tab question, so on Windows Terminal it re-emitted
+    the recorded style over a profile that might carry another style, or none,
+    until Windows Terminal reloaded its settings (#60).
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Kind)
+    return [bool](($Kind -eq 'WindowsTerminal') -or
+                  (($Kind -eq 'WezTerm') -and (Test-WezTermPerTab -Kind $Kind)))
+}
+
 function Get-WezTermPickerPreviewPacket {
     <#
     .SYNOPSIS
@@ -1176,10 +1202,12 @@ function Invoke-TerminalStyleShow {
         $ReadKey = { [void][Console]::ReadKey($true) }
     }
 
-    # Per-tab WezTerm puts back with the reset: the window's scheme follows
-    # this tab's tag, so handing the palette back IS this tab's own style.
-    # Asked here, not in the finally, which should do nothing but write.
-    $perTab = Test-WezTermPerTab -Kind $kind
+    # Windows Terminal and per-tab WezTerm put back with the reset: there the
+    # terminal's own config is this tab's style -- the profile's colours in
+    # settings.json, or the scheme that follows this tab's tag -- so handing
+    # the palette back IS the restore. Asked here, not in the finally, which
+    # should do nothing but write.
+    $revertToConfig = Test-RevertHandsBackToConfig -Kind $kind
 
     try {
         & $Write (Get-SchemeOscPacket -Scheme $scheme)
@@ -1192,7 +1220,7 @@ function Invoke-TerminalStyleShow {
         # put the terminal back: leaving someone in a palette they did not
         # choose, with no record of it anywhere, is the one outcome this
         # command cannot have.
-        & $Write (Get-RevertOscPacket -UseSettingsFile $perTab `
+        & $Write (Get-RevertOscPacket -UseSettingsFile $revertToConfig `
                     -HadStartingStyle ([bool]$startScheme) -StartingScheme $startScheme)
     }
 }

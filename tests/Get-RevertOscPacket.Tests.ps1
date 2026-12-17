@@ -105,6 +105,33 @@ Describe 'Get-RevertOscPacket' {
     }
 }
 
+Describe 'Test-RevertHandsBackToConfig' {
+    # The one statement of when a revert hands the colours back to the
+    # terminal's own config: where that config IS the tab's own style. show,
+    # the picker and the tuner all pass its answer to Get-RevertOscPacket.
+    InModuleScope TerminalStyles {
+        It 'is true on Windows Terminal, whose settings.json carries the profile''s colours' {
+            Mock Test-WezTermPerTab { $false }
+            Test-RevertHandsBackToConfig -Kind 'WindowsTerminal' | Should -BeTrue
+        }
+
+        It 'is true in per-tab WezTerm, whose window scheme follows the tab' {
+            Mock Test-WezTermPerTab { $true }
+            Test-RevertHandsBackToConfig -Kind 'WezTerm' | Should -BeTrue
+        }
+
+        It 'is false in WezTerm without per-tab styles' {
+            Mock Test-WezTermPerTab { $false }
+            Test-RevertHandsBackToConfig -Kind 'WezTerm' | Should -BeFalse
+        }
+
+        It 'is false on any other terminal, whatever the per-tab check says' {
+            Mock Test-WezTermPerTab { $true }
+            Test-RevertHandsBackToConfig -Kind 'AppleTerminal' | Should -BeFalse
+        }
+    }
+}
+
 Describe 'the picker and the tuner both ask it' {
     # The behaviour above is only the picker's and the tuner's behaviour while
     # they keep asking. Inlining the fork back into either caller would put it

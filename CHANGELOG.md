@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **A settings.json in the older flat format auto-detects the tab's profile.** Windows Terminal also loads `"profiles": [ ... ]`, a plain list, and `Get-CurrentWTProfileName` read only `profiles.list`, so with that file it found nothing: apply, reset and font said they could not auto-detect a profile, the picker asked for one, and `tstyles tune` refused. It now reads the list through `Get-WTProfileShape`, as the commands that resolve `-Target` already did.
 
+- **`tstyles show` hands a Windows Terminal tab back to its own profile.** After the preview it re-emitted the colours of the style recorded as current unless per-tab WezTerm was on, while the picker and the tuner send Windows Terminal the reset, which repaints the tab from its profile in settings.json. So a tab whose profile carried another style, or none, stayed in the recorded style until Windows Terminal reloaded its settings. All three now ask one rule, `Test-RevertHandsBackToConfig`.
+
 ## [0.12.0] - 2026-12-15
 
 ### Added
