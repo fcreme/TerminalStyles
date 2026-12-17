@@ -81,10 +81,17 @@ function Get-TerminalKind {
     # Get-TStylesPlatform would answer) are test seams; real callers omit both.
     # Advanced, so a misspelled seam is a binding error, not a silent read of
     # the live platform.
+    #
+    # -IncludeWSLTab answers 'WindowsTerminalWSL' rather than 'Unknown' for a
+    # WSL tab of Windows Terminal (see the WT_SESSION check at the end). It is
+    # for a caller that has to say WHY a Windows Terminal argument was ignored,
+    # Get-WTOnlyArgumentNote, where "this isn't Windows Terminal" would be
+    # false. No capability record has that kind; never act on it.
     [CmdletBinding()]
     param(
         [hashtable]$EnvTable,
-        [string]$Platform = (Get-TStylesPlatform)
+        [string]$Platform = (Get-TStylesPlatform),
+        [switch]$IncludeWSLTab
     )
 
     $get = {
@@ -175,6 +182,11 @@ function Get-TerminalKind {
     # Get-TStylesPlatform, never $IsWindows: that is $null on Windows
     # PowerShell 5.1.
     if ($Platform -eq 'Windows' -and -not $program -and (& $get 'WT_SESSION')) { return 'WindowsTerminal' }
+
+    # Off Windows, WT_SESSION with no host named above is a WSL tab of Windows
+    # Terminal (or a multiplexer inside one). It stays 'Unknown', the
+    # escape-sequence kind, unless the caller asked for it by name.
+    if ($IncludeWSLTab -and $Platform -ne 'Windows' -and (& $get 'WT_SESSION')) { return 'WindowsTerminalWSL' }
 
     return 'Unknown'
 }

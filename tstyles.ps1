@@ -600,15 +600,40 @@ function Get-WTOnlyArgumentNote {
     Windows Terminal; otherwise the profile's line, then the image's. The
     dispatcher prints them rather than Apply-StyleDirect or Reset-StyleDirect,
     because tstyles delete hands those two a -Target of its own.
+
+    The reason given is "this isn't Windows Terminal", except in a WSL tab of
+    Windows Terminal. Windows Terminal forwards WT_SESSION into WSL through
+    WSLENV, where pwsh is a Linux install that Get-TerminalKind calls Unknown:
+    the tab is Windows Terminal, and what stands in the way is that its
+    settings.json is on the Windows side. That tab gets that reason, and the
+    way round it the wiki gives. Which tab this is, Get-TerminalKind
+    -IncludeWSLTab answers: it is the one reader of WT_SESSION.
+
+    -EnvTable and -Platform are Get-TerminalKind's test seams, handed on to it;
+    real callers omit both. Advanced, so a misspelled seam is a binding error.
     #>
-    param([string]$Kind, [string]$Target, [bool]$BackgroundImageProvided)
+    [CmdletBinding()]
+    param(
+        [string]$Kind,
+        [string]$Target,
+        [bool]$BackgroundImageProvided,
+        [hashtable]$EnvTable,
+        [string]$Platform
+    )
     $lines = @()
     if ($Kind -eq 'WindowsTerminal') { return $lines }
+    $kindSeams = @{}
+    if ($PSBoundParameters.ContainsKey('EnvTable')) { $kindSeams['EnvTable'] = $EnvTable }
+    if ($PSBoundParameters.ContainsKey('Platform')) { $kindSeams['Platform'] = $Platform }
+    $why = "and this isn't Windows Terminal."
+    if ($Kind -eq 'Unknown' -and (Get-TerminalKind -IncludeWSLTab @kindSeams) -eq 'WindowsTerminalWSL') {
+        $why = "in a settings.json on the Windows side that this shell can't reach. Run it from a PowerShell tab of this Windows Terminal."
+    }
     if ($Target) {
-        $lines += "Ignored '$Target': it names a Windows Terminal profile, and this isn't Windows Terminal."
+        $lines += "Ignored '$Target': it names a Windows Terminal profile, $why"
     }
     if ($BackgroundImageProvided) {
-        $lines += "Ignored -BackgroundImage: it sets a Windows Terminal profile's background, and this isn't Windows Terminal."
+        $lines += "Ignored -BackgroundImage: it sets a Windows Terminal profile's background, $why"
     }
     return $lines
 }

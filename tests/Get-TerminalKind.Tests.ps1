@@ -88,6 +88,31 @@ Describe 'Get-TerminalKind' {
             Should -Invoke Get-TStylesPlatform -Because 'the platform must come from Get-TStylesPlatform, not from $IsWindows'
         }
 
+        # -IncludeWSLTab names that same session, for the one caller that has
+        # to say WHY a Windows Terminal argument was ignored
+        # (Get-WTOnlyArgumentNote): "this isn't Windows Terminal" would be false
+        # in a WSL tab. Everything that acts on the kind keeps 'Unknown'.
+        It 'names a WSL tab of Windows Terminal on <_> when asked with -IncludeWSLTab' -ForEach @('Linux', 'MacOS') {
+            Get-TerminalKind -EnvTable @{
+                WT_SESSION    = '1b6a9c2e-0000-4000-8000-000000000001'
+                WT_PROFILE_ID = '{2c4de342-38b7-51cf-b940-2309a097f518}'
+                WSLENV        = 'WT_SESSION:WT_PROFILE_ID:'
+            } -Platform $_ -IncludeWSLTab | Should -BeExactly 'WindowsTerminalWSL'
+        }
+
+        It 'still answers <Kind> with -IncludeWSLTab for <Name>' -ForEach @(
+            @{ Name = 'Windows Terminal itself'; Kind = 'WindowsTerminal'; Platform = 'Windows'
+               EnvTable = @{ WT_SESSION = 'a-guid' } }
+            @{ Name = 'a mintty window started from a WT tab'; Kind = 'Unknown'; Platform = 'Windows'
+               EnvTable = @{ WT_SESSION = 'a-guid'; TERM_PROGRAM = 'mintty' } }
+            @{ Name = 'a WezTerm window started from a WSL tab'; Kind = 'WezTerm'; Platform = 'Linux'
+               EnvTable = @{ WT_SESSION = 'a-guid'; WEZTERM_PANE = '0' } }
+            @{ Name = 'Linux with no WT_SESSION'; Kind = 'Unknown'; Platform = 'Linux'
+               EnvTable = @{ TERM = 'xterm-256color' } }
+        ) {
+            Get-TerminalKind -EnvTable $EnvTable -Platform $Platform -IncludeWSLTab | Should -BeExactly $Kind
+        }
+
         It 'detects Terminal.app from TERM_PROGRAM' {
             Get-TerminalKind -EnvTable @{ TERM_PROGRAM = 'Apple_Terminal' } | Should -Be 'AppleTerminal'
         }

@@ -52,6 +52,8 @@ Describe 'Get-WTOnlyArgumentNote' {
         BeforeAll {
             $script:ignoredNameLine  = "Ignored 'Ubuntu': it names a Windows Terminal profile, and this isn't Windows Terminal."
             $script:ignoredImageLine = "Ignored -BackgroundImage: it sets a Windows Terminal profile's background, and this isn't Windows Terminal."
+            $script:wslNameLine      = "Ignored 'Ubuntu': it names a Windows Terminal profile, in a settings.json on the Windows side that this shell can't reach. Run it from a PowerShell tab of this Windows Terminal."
+            $script:wslImageLine     = "Ignored -BackgroundImage: it sets a Windows Terminal profile's background, in a settings.json on the Windows side that this shell can't reach. Run it from a PowerShell tab of this Windows Terminal."
         }
 
         It 'says nothing on Windows Terminal, where both do what they say' {
@@ -80,6 +82,41 @@ Describe 'Get-WTOnlyArgumentNote' {
 
         It 'says nothing when neither was given' {
             @(Get-WTOnlyArgumentNote -Kind 'WezTerm' -Target '' -BackgroundImageProvided $false).Count | Should -Be 0
+        }
+
+        It 'in a WSL tab of Windows Terminal, says where the settings.json is instead' {
+            # Windows Terminal forwards WT_SESSION into WSL through WSLENV, and
+            # pwsh there is a Linux install that Get-TerminalKind calls Unknown.
+            # The tab IS Windows Terminal, so "this isn't Windows Terminal"
+            # would tell its user something false.
+            $lines = @(Get-WTOnlyArgumentNote -Kind 'Unknown' -Target 'Ubuntu' -BackgroundImageProvided $true `
+                           -EnvTable @{ WT_SESSION = 'b1946ac9-4c3e-4d6b-a07f-3b4ba2a0f6ab' } -Platform 'Linux')
+            $lines.Count | Should -Be 2
+            $lines[0] | Should -BeExactly $script:wslNameLine
+            $lines[1] | Should -BeExactly $script:wslImageLine
+        }
+
+        It 'on Windows, still says it to a host started from a Windows Terminal tab' {
+            # There Unknown beside WT_SESSION means a TERM_PROGRAM was set, by a
+            # host such as mintty that the tab started: not Windows Terminal.
+            $lines = @(Get-WTOnlyArgumentNote -Kind 'Unknown' -Target 'Ubuntu' -BackgroundImageProvided $false `
+                           -EnvTable @{ WT_SESSION = 'b1946ac9'; TERM_PROGRAM = 'mintty' } -Platform 'Windows')
+            $lines.Count | Should -Be 1
+            $lines[0] | Should -BeExactly $script:ignoredNameLine
+        }
+
+        It 'off Windows, still says it where no Windows Terminal session is in the environment' {
+            $lines = @(Get-WTOnlyArgumentNote -Kind 'Unknown' -Target 'Ubuntu' -BackgroundImageProvided $false `
+                           -EnvTable @{} -Platform 'Linux')
+            $lines.Count | Should -Be 1
+            $lines[0] | Should -BeExactly $script:ignoredNameLine
+        }
+
+        It 'still says it in a host it can name, wherever WT_SESSION came from' {
+            $lines = @(Get-WTOnlyArgumentNote -Kind 'WezTerm' -Target 'Ubuntu' -BackgroundImageProvided $false `
+                           -EnvTable @{ WT_SESSION = 'b1946ac9'; WEZTERM_PANE = '0' } -Platform 'Linux')
+            $lines.Count | Should -Be 1
+            $lines[0] | Should -BeExactly $script:ignoredNameLine
         }
     }
 }
@@ -158,6 +195,8 @@ Describe 'outside Windows Terminal, a profile name and -BackgroundImage are name
         BeforeAll {
             $script:ignoredNameLine  = "Ignored 'Ubuntu': it names a Windows Terminal profile, and this isn't Windows Terminal."
             $script:ignoredImageLine = "Ignored -BackgroundImage: it sets a Windows Terminal profile's background, and this isn't Windows Terminal."
+            $script:wslNameLine      = "Ignored 'Ubuntu': it names a Windows Terminal profile, in a settings.json on the Windows side that this shell can't reach. Run it from a PowerShell tab of this Windows Terminal."
+            $script:wslImageLine     = "Ignored -BackgroundImage: it sets a Windows Terminal profile's background, in a settings.json on the Windows side that this shell can't reach. Run it from a PowerShell tab of this Windows Terminal."
         }
         BeforeEach {
             # random runs for real in one case below, and reads the style record
@@ -208,6 +247,18 @@ Describe 'outside Windows Terminal, a profile name and -BackgroundImage are name
             Invoke-TerminalStyle -Arg 'eva'
             Should -Invoke Write-Host -Times 0 -Exactly -ParameterFilter { "$Object" -like 'Ignored*' }
             Should -Invoke Apply-StyleDirect -Times 1 -Exactly
+        }
+
+        It 'in a WSL tab of Windows Terminal, asks Get-TerminalKind and says where the profile is' {
+            # The kind the apply acted on is Unknown there. Whether that is a WSL
+            # tab of Windows Terminal is Get-TerminalKind's to answer, with
+            # -IncludeWSLTab: it is the one reader of WT_SESSION (its own tests
+            # pin the answer).
+            Mock Get-TerminalKind { if ($IncludeWSLTab) { 'WindowsTerminalWSL' } else { 'Unknown' } }
+            Invoke-TerminalStyle -Arg 'eva' -SubArg 'Ubuntu'
+            Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter {
+                "$Object" -ceq $script:wslNameLine -and $ForegroundColor -eq 'Yellow' }
+            Should -Invoke Write-Host -Times 0 -Exactly -ParameterFilter { "$Object" -ceq $script:ignoredNameLine }
         }
     }
 }
