@@ -70,14 +70,15 @@ if (Get-Module -ListAvailable PSReadLine) {
     # line editor belongs to the user.
     Set-PSReadLineOption -Colors @{
         Command   = '#383838'
-        Parameter = '#0000BB'
+        # Blue is #0101BB: PSReadLine reads any #0000xx as a 256-colour palette index.
+        Parameter = '#0101BB'
         String    = '#A31515'
         Number    = '#098658'
         Comment   = '#008000'
         Operator  = '#383838'
         Variable  = '#007777'
         Type      = '#BB00BB'
-        Keyword   = '#0000BB'
+        Keyword   = '#0101BB'
         Member    = '#383838'
         Default   = '#383838'
         Error     = '#CD3131'

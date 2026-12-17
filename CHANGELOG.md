@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **gitbash's parameters and keywords are blue, not a near-invisible khaki.** PSReadLine reads a `#RRGGBB` colour whose value is below 256, any `#0000xx`, as a 256-colour palette index, so gitbash's `#0000BB` came out as palette colour 187, a pale khaki at 1.48:1 on its white background. Both values are now `#0101BB`, which PSReadLine reads as the blue gitbash asks for, and a test fails any bundled style that gives PSReadLine a `#0000xx` colour. A style tuned from gitbash before this release has its own copy of `profile.ps1` and keeps `#0000BB` there; changing those two values to `#0101BB` fixes it.
+
 ## [0.12.0] - 2026-12-15
 
 ### Added
