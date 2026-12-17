@@ -356,6 +356,24 @@ already dropped every comment, so any write at all deletes the user's own notes.
                 Should -Be $live -Because 'a real apply is exactly when the rolling backup SHOULD be spent'
         }
 
+        It 'applies to the session''s own profile in the legacy flat-array form when no -Target is given' {
+            # Auto-detect read only profiles.list, so with this shape every apply
+            # without -Target stopped at "Could not auto-detect" (#56).
+            $live = '{ "profiles": [ { "guid": "{a}", "name": "PowerShell" } ], "schemes": [] }'
+            [System.IO.File]::WriteAllText($script:sPath, $live, [System.Text.UTF8Encoding]::new($false))
+
+            $prev = $env:WT_PROFILE_ID
+            try {
+                $env:WT_PROFILE_ID = '{a}'
+                Apply-StyleDirect -StyleName 'shape'
+            } finally { $env:WT_PROFILE_ID = $prev }
+
+            Should -Not -Invoke Write-Error
+            $after = [System.IO.File]::ReadAllText($script:sPath, [System.Text.UTF8Encoding]::new($false)) | ConvertFrom-Json
+            @($after.profiles)[0].colorScheme | Should -Be 'shape'
+            Should -Invoke Write-Host -ParameterFilter { "$Object" -match 'Style applied' }
+        }
+
         It 'applies to profiles.defaults where the key holds null' {
             $live = @'
 {

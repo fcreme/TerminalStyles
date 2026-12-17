@@ -548,7 +548,11 @@ function Get-ProcessRecord {
 function Get-CurrentWTProfileName {
     param($Settings)
     if (-not $env:WT_PROFILE_ID) { return $null }
-    $entry = $Settings.profiles.list | Where-Object { $_.guid -eq $env:WT_PROFILE_ID } | Select-Object -First 1
+    # Get-WTProfileShape reads both shapes of `profiles`, the list inside an
+    # object and the legacy flat array; reading profiles.list here missed the
+    # second, so nothing could auto-detect a profile in that file (#56).
+    $entry = @((Get-WTProfileShape -Settings $Settings).List) |
+        Where-Object { $_.guid -eq $env:WT_PROFILE_ID } | Select-Object -First 1
     if ($entry) { return $entry.name }
     return $null
 }
