@@ -126,6 +126,15 @@ Describe 'the command tstyles is for is in its own help' {
                 -Because 'the positional the other two parameters carry is documented by shape'
         }
 
+        It 'says the profile can come second, for a style, random and reset' {
+            # tstyles eva 'Ubuntu' styles the profile Ubuntu, as tstyles reset
+            # 'Ubuntu' already reset it (#57).
+            $apply = Show-TerminalStyleHelp -Command 'apply' 6>&1 | Out-String -Width 500
+            $apply | Should -Match ([regex]::Escape("tstyles eva 'Ubuntu'"))
+            (Get-TerminalStyleHelpData | Where-Object { $_.Name -eq 'reset' }).Examples |
+                Should -Contain "tstyles reset 'Ubuntu'"
+        }
+
         It 'names the two flags that were documented nowhere' {
             # Spelled out because they are the measurement: both were False on
             # 0.8.27, and -BackgroundImage '' is the only way to turn a

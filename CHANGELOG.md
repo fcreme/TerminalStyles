@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`tstyles show` hands a Windows Terminal tab back to its own profile.** After the preview it re-emitted the colours of the style recorded as current unless per-tab WezTerm was on, while the picker and the tuner send Windows Terminal the reset, which repaints the tab from its profile in settings.json. So a tab whose profile carried another style, or none, stayed in the recorded style until Windows Terminal reloaded its settings. All three now ask one rule, `Test-RevertHandsBackToConfig`.
 
+- **`tstyles eva Ubuntu` and `tstyles random Ubuntu` style the profile named second.** Both put "Ubuntu" in the second positional, and their arms forwarded only `-Target`, so the tab you were in took the style instead: "Style applied" was printed and `settings.json.bak` was spent on it. `tstyles reset Ubuntu` already read the second word, with `-Target` winning silently when both were given. One rule, `Resolve-ProfileArgument`, now answers all three, and a second word and a `-Target` that name two different profiles are refused rather than one of them winning. `tstyles help apply` and `tstyles help reset` show the shorthand.
+
+- **Outside Windows Terminal, an ignored profile name or `-BackgroundImage` is named as ignored.** There are no profiles there and no settings.json background, so a style and `random` ignored a profile name, given second or as `-Target`, and `-BackgroundImage` (`''` included), and `reset` ignored the name, all without a word. Each now prints, in yellow, what it ignored and why, from `Get-WTOnlyArgumentNote`.
+
 ## [0.12.0] - 2026-12-15
 
 ### Added

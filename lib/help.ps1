@@ -78,6 +78,8 @@ function Get-TerminalStyleHelpData {
                        "                           style with no background image of its own",
                        "                           clears the image from defaults, and from",
                        "                           every profile that was inheriting it.",
+                       "                           The profile can also come second, here and",
+                       "                           for random and reset: tstyles eva 'Ubuntu'.",
                        "  -BackgroundImage <path>  Use this image instead of the style's.",
                        "                           An empty string ('') turns the background",
                        "                           OFF. Both are Windows Terminal only --",
@@ -181,7 +183,7 @@ function Get-TerminalStyleHelpData {
                        "names it and points at 'tstyles reset -Target defaults'. A profile",
                        "that sets no colorScheme and takes its style from profiles.defaults",
                        "is left alone for the same reason, and the command says so.")
-            Keys = @(); Examples = @('tstyles reset', "tstyles reset -Target 'Ubuntu'")
+            Keys = @(); Examples = @('tstyles reset', "tstyles reset 'Ubuntu'", "tstyles reset -Target 'Ubuntu'")
         }
         [pscustomobject]@{
             Name = 'tune'; Usage = 'tune [name]'; Summary = 'Live-tune a style; save as your own'

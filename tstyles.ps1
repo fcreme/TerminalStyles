@@ -557,6 +557,62 @@ function Get-CurrentWTProfileName {
     return $null
 }
 
+function Resolve-ProfileArgument {
+    <#
+    .SYNOPSIS
+    Which Windows Terminal profile a command was pointed at: -Target, or the
+    second word.
+
+    .DESCRIPTION
+    `tstyles eva Ubuntu`, `tstyles random Ubuntu` and `tstyles reset Ubuntu`
+    put the profile in the second positional. The style and random arms
+    forwarded only -Target, so the name was dropped and the tab you were in took
+    the style under "Style applied", spending settings.json.bak (#57); reset
+    read the second word, with -Target winning silently when both were given.
+    All three arms ask this function instead.
+
+    Target is -Target when it is non-empty, else the second word. When both are
+    given and differ -- compared case-insensitively, as Resolve-WTProfileTarget
+    matches profile names -- Target is $null and Error says why: picking one
+    would act on a profile the user may not have meant.
+    #>
+    param([string]$Target, [string]$Positional)
+    if ($Target -and $Positional -and $Target -ne $Positional) {
+        return [pscustomobject]@{
+            Target = $null
+            Error  = "'$Positional' and -Target '$Target' name two different profiles. Give just one."
+        }
+    }
+    $chosen = $Positional
+    if ($Target) { $chosen = $Target }
+    return [pscustomobject]@{ Target = $chosen; Error = $null }
+}
+
+function Get-WTOnlyArgumentNote {
+    <#
+    .SYNOPSIS
+    The lines saying that an argument only Windows Terminal uses was ignored.
+
+    .DESCRIPTION
+    A profile name and -BackgroundImage mean something only to Windows Terminal,
+    whose settings.json holds the profiles and their backgrounds. Elsewhere the
+    apply and the reset ignore both, and did it without a word (#38). Empty on
+    Windows Terminal; otherwise the profile's line, then the image's. The
+    dispatcher prints them rather than Apply-StyleDirect or Reset-StyleDirect,
+    because tstyles delete hands those two a -Target of its own.
+    #>
+    param([string]$Kind, [string]$Target, [bool]$BackgroundImageProvided)
+    $lines = @()
+    if ($Kind -eq 'WindowsTerminal') { return $lines }
+    if ($Target) {
+        $lines += "Ignored '$Target': it names a Windows Terminal profile, and this isn't Windows Terminal."
+    }
+    if ($BackgroundImageProvided) {
+        $lines += "Ignored -BackgroundImage: it sets a Windows Terminal profile's background, and this isn't Windows Terminal."
+    }
+    return $lines
+}
+
 function Get-StyleCacheDir {
     # The per-user, WRITABLE cache dir for a style's lazily-fetched background.
     # Single source of truth shared by Get-StyleBundledBackground, Test-StyleResolved,
@@ -1107,8 +1163,11 @@ function Invoke-TerminalStyle {
         # profile explicitly; an unrecognized arg prints help.
         [Parameter(Position=0)]
         [string]$Arg,
-        # Second positional: a style name for `tstyles tune <name>`. Backward-
-        # compatible -- existing single-positional usage binds to $Arg only.
+        # Second positional: a style name for `tstyles tune <name>` and the
+        # other subcommands that take one, or the Windows Terminal profile for
+        # `tstyles <style>`, `random` and `reset` (Resolve-ProfileArgument).
+        # Backward-compatible -- existing single-positional usage binds to
+        # $Arg only.
         [Parameter(Position=1)]
         [string]$SubArg,
         # Explicit Windows Terminal profile to apply to (defaults to the
@@ -1168,6 +1227,17 @@ function Invoke-TerminalStyle {
     if ($Arg -eq 'current')              { Show-CurrentStyle;               return }
     if ($Arg -eq 'show')                 { Invoke-TerminalStyleShow -Name $SubArg; return }
     if ($Arg -eq 'random')               {
+        # The profile can come second, as for a style and for reset: one rule
+        # answers the three (Resolve-ProfileArgument), and outside Windows
+        # Terminal the name, or -BackgroundImage, is named as ignored.
+        $resolved = Resolve-ProfileArgument -Target $Target -Positional $SubArg
+        if ($resolved.Error) { Write-Error $resolved.Error; return }
+        $Target = $resolved.Target
+        if ($Target -or $bgProvided) {
+            foreach ($line in @(Get-WTOnlyArgumentNote -Kind (Get-TerminalKind) -Target $Target -BackgroundImageProvided $bgProvided)) {
+                Write-Host $line -ForegroundColor Yellow
+            }
+        }
         Invoke-RandomStyle -Target $Target `
             -BackgroundImage $BackgroundImage -BackgroundImageProvided $bgProvided `
             -KeepPrompt:$KeepPrompt -NewWindow:$NewWindow
@@ -1177,9 +1247,18 @@ function Invoke-TerminalStyle {
         # `tstyles reset Ubuntu` puts "Ubuntu" in $SubArg, the second positional.
         # Reading only -Target meant the name was silently ignored and the
         # AUTO-DETECTED profile was reset instead -- the wrong profile, with a
-        # success message. -Target still wins when both are given.
-        $resetTarget = if ($Target) { $Target } else { $SubArg }
-        Reset-StyleDirect -Target $resetTarget; return
+        # success message. The rule is the style's and random's now, so two
+        # different names are refused where -Target used to win silently. A
+        # reset takes no image, so only the name can be ignored.
+        $resolved = Resolve-ProfileArgument -Target $Target -Positional $SubArg
+        if ($resolved.Error) { Write-Error $resolved.Error; return }
+        $Target = $resolved.Target
+        if ($Target) {
+            foreach ($line in @(Get-WTOnlyArgumentNote -Kind (Get-TerminalKind) -Target $Target -BackgroundImageProvided $false)) {
+                Write-Host $line -ForegroundColor Yellow
+            }
+        }
+        Reset-StyleDirect -Target $Target; return
     }
     if ($Arg -eq 'tune')                 {
         Invoke-TerminalStyleTune -StyleName $SubArg
@@ -1231,6 +1310,15 @@ function Invoke-TerminalStyle {
     if ($Arg) {
         $styleMatch = Get-ListedStyleName -Name $Arg
         if ($styleMatch) {
+            # The profile can come second: tstyles eva Ubuntu (Resolve-ProfileArgument).
+            $resolved = Resolve-ProfileArgument -Target $Target -Positional $SubArg
+            if ($resolved.Error) { Write-Error $resolved.Error; return }
+            $Target = $resolved.Target
+            if ($Target -or $bgProvided) {
+                foreach ($line in @(Get-WTOnlyArgumentNote -Kind (Get-TerminalKind) -Target $Target -BackgroundImageProvided $bgProvided)) {
+                    Write-Host $line -ForegroundColor Yellow
+                }
+            }
             Apply-StyleDirect -StyleName $styleMatch -Target $Target `
                 -BackgroundImage $BackgroundImage -BackgroundImageProvided $bgProvided `
                 -KeepPrompt:$KeepPrompt -NewWindow:$NewWindow
