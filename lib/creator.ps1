@@ -428,7 +428,7 @@ function Invoke-TerminalStyleCreate {
     # session: settings.json through the session, then Get-RevertOscPacket's
     # packet (on Windows Terminal, the reset, so it repaints from the file).
     $createState = @{ Reverted = $false; SettingsRestoreError = $null; SettingsRestoreUnchecked = $false; SettingsRestore = $null }
-    $restoreLook = { Restore-TuneBaseLook -State $createState -UseSettingsFile -Session $session }
+    $restoreLook = { Restore-TuneBaseLook -State $createState -Kind $kind -UseSettingsFile -Session $session }
     $restoreFailedHere = {
         $createState.SettingsRestoreError -and -not ($createState.SettingsRestore -and $createState.SettingsRestore.Arm -eq 'merge')
     }

@@ -548,9 +548,94 @@ function Get-ProcessRecord {
 function Get-CurrentWTProfileName {
     param($Settings)
     if (-not $env:WT_PROFILE_ID) { return $null }
-    $entry = $Settings.profiles.list | Where-Object { $_.guid -eq $env:WT_PROFILE_ID } | Select-Object -First 1
+    # Get-WTProfileShape reads both shapes of `profiles`, the list inside an
+    # object and the legacy flat array; reading profiles.list here missed the
+    # second, so nothing could auto-detect a profile in that file (#56).
+    $entry = @((Get-WTProfileShape -Settings $Settings).List) |
+        Where-Object { $_.guid -eq $env:WT_PROFILE_ID } | Select-Object -First 1
     if ($entry) { return $entry.name }
     return $null
+}
+
+function Resolve-ProfileArgument {
+    <#
+    .SYNOPSIS
+    Which Windows Terminal profile a command was pointed at: -Target, or the
+    second word.
+
+    .DESCRIPTION
+    `tstyles eva Ubuntu`, `tstyles random Ubuntu` and `tstyles reset Ubuntu`
+    put the profile in the second positional. The style and random arms
+    forwarded only -Target, so the name was dropped and the tab you were in took
+    the style under "Style applied", spending settings.json.bak (#57); reset
+    read the second word, with -Target winning silently when both were given.
+    All three arms ask this function instead.
+
+    Target is -Target when it is non-empty, else the second word. When both are
+    given and differ -- compared case-insensitively, as Resolve-WTProfileTarget
+    matches profile names -- Target is $null and Error says why: picking one
+    would act on a profile the user may not have meant.
+    #>
+    param([string]$Target, [string]$Positional)
+    if ($Target -and $Positional -and $Target -ne $Positional) {
+        return [pscustomobject]@{
+            Target = $null
+            Error  = "'$Positional' and -Target '$Target' name two different profiles. Give just one."
+        }
+    }
+    $chosen = $Positional
+    if ($Target) { $chosen = $Target }
+    return [pscustomobject]@{ Target = $chosen; Error = $null }
+}
+
+function Get-WTOnlyArgumentNote {
+    <#
+    .SYNOPSIS
+    The lines saying that an argument only Windows Terminal uses was ignored.
+
+    .DESCRIPTION
+    A profile name and -BackgroundImage mean something only to Windows Terminal,
+    whose settings.json holds the profiles and their backgrounds. Elsewhere the
+    apply and the reset ignore both, and did it without a word (#38). Empty on
+    Windows Terminal; otherwise the profile's line, then the image's. The
+    dispatcher prints them rather than Apply-StyleDirect or Reset-StyleDirect,
+    because tstyles delete hands those two a -Target of its own.
+
+    The reason given is "this isn't Windows Terminal", except in a WSL tab of
+    Windows Terminal. Windows Terminal forwards WT_SESSION into WSL through
+    WSLENV, where pwsh is a Linux install that Get-TerminalKind calls Unknown:
+    the tab is Windows Terminal, and what stands in the way is that its
+    settings.json is on the Windows side. That tab gets that reason, and the
+    way round it the wiki gives. Which tab this is, Get-TerminalKind
+    -IncludeWSLTab answers: it is the one reader of WT_SESSION.
+
+    -EnvTable and -Platform are Get-TerminalKind's test seams, handed on to it;
+    real callers omit both. Advanced, so a misspelled seam is a binding error.
+    #>
+    [CmdletBinding()]
+    param(
+        [string]$Kind,
+        [string]$Target,
+        [bool]$BackgroundImageProvided,
+        [hashtable]$EnvTable,
+        [string]$Platform
+    )
+    $lines = @()
+    if ($Kind -eq 'WindowsTerminal') { return $lines }
+    $kindSeams = @{}
+    if ($PSBoundParameters.ContainsKey('EnvTable')) { $kindSeams['EnvTable'] = $EnvTable }
+    if ($PSBoundParameters.ContainsKey('Platform')) { $kindSeams['Platform'] = $Platform }
+    $why = "and this isn't Windows Terminal."
+    if ($Kind -eq 'Unknown' -and (Get-TerminalKind -IncludeWSLTab @kindSeams) -eq 'WindowsTerminalWSL') {
+        $why = "in a settings.json on the Windows side that this shell can't reach. Run it from a PowerShell tab of this Windows Terminal."
+    }
+    if ($Target) {
+        $lines += "Ignored '$Target': it names a Windows Terminal profile, $why"
+    }
+    if ($BackgroundImageProvided) {
+        $lines += "Ignored -BackgroundImage: it sets a Windows Terminal profile's background, $why"
+    }
+    return $lines
 }
 
 function Get-StyleCacheDir {
@@ -1103,8 +1188,11 @@ function Invoke-TerminalStyle {
         # profile explicitly; an unrecognized arg prints help.
         [Parameter(Position=0)]
         [string]$Arg,
-        # Second positional: a style name for `tstyles tune <name>`. Backward-
-        # compatible -- existing single-positional usage binds to $Arg only.
+        # Second positional: a style name for `tstyles tune <name>` and the
+        # other subcommands that take one, or the Windows Terminal profile for
+        # `tstyles <style>`, `random` and `reset` (Resolve-ProfileArgument).
+        # Backward-compatible -- existing single-positional usage binds to
+        # $Arg only.
         [Parameter(Position=1)]
         [string]$SubArg,
         # Explicit Windows Terminal profile to apply to (defaults to the
@@ -1164,6 +1252,17 @@ function Invoke-TerminalStyle {
     if ($Arg -eq 'current')              { Show-CurrentStyle;               return }
     if ($Arg -eq 'show')                 { Invoke-TerminalStyleShow -Name $SubArg; return }
     if ($Arg -eq 'random')               {
+        # The profile can come second, as for a style and for reset: one rule
+        # answers the three (Resolve-ProfileArgument), and outside Windows
+        # Terminal the name, or -BackgroundImage, is named as ignored.
+        $resolved = Resolve-ProfileArgument -Target $Target -Positional $SubArg
+        if ($resolved.Error) { Write-Error $resolved.Error; return }
+        $Target = $resolved.Target
+        if ($Target -or $bgProvided) {
+            foreach ($line in @(Get-WTOnlyArgumentNote -Kind (Get-TerminalKind) -Target $Target -BackgroundImageProvided $bgProvided)) {
+                Write-Host $line -ForegroundColor Yellow
+            }
+        }
         Invoke-RandomStyle -Target $Target `
             -BackgroundImage $BackgroundImage -BackgroundImageProvided $bgProvided `
             -KeepPrompt:$KeepPrompt -NewWindow:$NewWindow
@@ -1173,9 +1272,18 @@ function Invoke-TerminalStyle {
         # `tstyles reset Ubuntu` puts "Ubuntu" in $SubArg, the second positional.
         # Reading only -Target meant the name was silently ignored and the
         # AUTO-DETECTED profile was reset instead -- the wrong profile, with a
-        # success message. -Target still wins when both are given.
-        $resetTarget = if ($Target) { $Target } else { $SubArg }
-        Reset-StyleDirect -Target $resetTarget; return
+        # success message. The rule is the style's and random's now, so two
+        # different names are refused where -Target used to win silently. A
+        # reset takes no image, so only the name can be ignored.
+        $resolved = Resolve-ProfileArgument -Target $Target -Positional $SubArg
+        if ($resolved.Error) { Write-Error $resolved.Error; return }
+        $Target = $resolved.Target
+        if ($Target) {
+            foreach ($line in @(Get-WTOnlyArgumentNote -Kind (Get-TerminalKind) -Target $Target -BackgroundImageProvided $false)) {
+                Write-Host $line -ForegroundColor Yellow
+            }
+        }
+        Reset-StyleDirect -Target $Target; return
     }
     if ($Arg -eq 'tune')                 {
         Invoke-TerminalStyleTune -StyleName $SubArg
@@ -1227,6 +1335,15 @@ function Invoke-TerminalStyle {
     if ($Arg) {
         $styleMatch = Get-ListedStyleName -Name $Arg
         if ($styleMatch) {
+            # The profile can come second: tstyles eva Ubuntu (Resolve-ProfileArgument).
+            $resolved = Resolve-ProfileArgument -Target $Target -Positional $SubArg
+            if ($resolved.Error) { Write-Error $resolved.Error; return }
+            $Target = $resolved.Target
+            if ($Target -or $bgProvided) {
+                foreach ($line in @(Get-WTOnlyArgumentNote -Kind (Get-TerminalKind) -Target $Target -BackgroundImageProvided $bgProvided)) {
+                    Write-Host $line -ForegroundColor Yellow
+                }
+            }
             Apply-StyleDirect -StyleName $styleMatch -Target $Target `
                 -BackgroundImage $BackgroundImage -BackgroundImageProvided $bgProvided `
                 -KeepPrompt:$KeepPrompt -NewWindow:$NewWindow
@@ -1423,6 +1540,9 @@ function Invoke-TerminalStyle {
     # back: no file is written mid-preview, so no session, no recovery and no
     # layout pin.
     $wezPerTab = ($termKind -eq 'WezTerm') -and (Test-WezTermPerTab -Kind $termKind)
+    # Whether Esc hands the colours back to the terminal's own config, asked of
+    # the one rule show and the tuner ask too (Test-RevertHandsBackToConfig).
+    $revertToConfig = Test-RevertHandsBackToConfig -Kind $termKind
     $wezPreviewable = ($termKind -eq 'WezTerm') -and -not $wezPerTab -and (Test-WezTermStyleWired)
     $wezSession = $null
     $wezRecovered = $null
@@ -2244,7 +2364,7 @@ function Invoke-TerminalStyle {
             try { & $restoreOriginalSettings } catch { $pickerState.SettingsRestoreError = "$_" }
             & $restoreWezTerm
             & $restoreVSCode
-            Write-HostOscPacket -Packet (Get-RevertOscPacket -UseSettingsFile:($useSettingsFile -or $wezPerTab) `
+            Write-HostOscPacket -Packet (Get-RevertOscPacket -UseSettingsFile:$revertToConfig `
                 -HadStartingStyle:$hadCurrentStyle -StartingScheme $schemes[$startIdx]) | Out-Null
             $pickerState.Reverted = $true
         }

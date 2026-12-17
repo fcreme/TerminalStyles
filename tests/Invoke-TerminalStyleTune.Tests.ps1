@@ -359,7 +359,7 @@ Describe 'cancelling the tuner puts the terminal back' {
                 Write-FilePreview -Session $s -Text '{ "x": 2 }' | Should -Be 'written'
                 Mock Write-HostOscPacket { $true }
 
-                Restore-TuneBaseLook -State @{ Reverted = $false } -UseSettingsFile -Session $s -StartingScheme $null | Out-Null
+                Restore-TuneBaseLook -State @{ Reverted = $false } -Kind 'WindowsTerminal' -UseSettingsFile -Session $s -StartingScheme $null | Out-Null
 
                 [System.IO.File]::ReadAllText($f) | Should -BeExactly '{ "x": 1 }' -Because 'the byte-exact original is what a cancel puts back'
             } finally { $script:TStylesDataRoot = $saved }
@@ -372,6 +372,17 @@ Describe 'cancelling the tuner puts the terminal back' {
                 $n.GetCommandName() -eq 'Restore-TuneBaseLook' }, $true))
             @($call).Count | Should -Be 1
             $call[0].Extent.Text | Should -Match '-Session \$settingsSession'
+        }
+
+        It 'and tells it which terminal it is tuning on' {
+            # Which packet puts the colours back is Test-RevertHandsBackToConfig's
+            # answer for that terminal; the tuner asked Get-TerminalKind once.
+            $ast = (Get-Command Invoke-TerminalStyleTune).ScriptBlock.Ast
+            $call = @($ast.FindAll({ param($n)
+                $n -is [System.Management.Automation.Language.CommandAst] -and
+                $n.GetCommandName() -eq 'Restore-TuneBaseLook' }, $true))
+            @($call).Count | Should -Be 1
+            $call[0].Extent.Text | Should -Match '-Kind \$tuneKind\b'
         }
 
         It 'guards the finally against restoring before it exists' {

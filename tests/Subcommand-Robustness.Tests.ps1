@@ -216,11 +216,18 @@ Describe 'tstyles reset honours a profile name given positionally' {
             Should -Invoke Reset-StyleDirect -ParameterFilter { $Target -eq 'Ubuntu' } -Times 1 -Exactly
         }
 
-        It 'lets an explicit -Target win over the positional' {
+        It 'refuses a positional and a -Target that name two different profiles' {
+            # -Target used to win here without a word. Which of the two was
+            # meant is not the command's to guess, so it resets nothing and
+            # says why -- the rule a style and random share
+            # (Resolve-ProfileArgument).
             Mock Reset-StyleDirect {}
             Mock Show-UpdateNoticeIfAvailable {}
-            Invoke-TerminalStyle -Arg 'reset' -SubArg 'Ubuntu' -Target 'PowerShell'
-            Should -Invoke Reset-StyleDirect -ParameterFilter { $Target -eq 'PowerShell' } -Times 1 -Exactly
+            $err = $null
+            Invoke-TerminalStyle -Arg 'reset' -SubArg 'Ubuntu' -Target 'PowerShell' -ErrorVariable err -ErrorAction SilentlyContinue
+            Should -Invoke Reset-StyleDirect -Times 0 -Exactly
+            @($err).Count | Should -BeGreaterThan 0
+            $err[0].Exception.Message | Should -BeExactly "'Ubuntu' and -Target 'PowerShell' name two different profiles. Give just one."
         }
 
         It 'still auto-detects when neither is given' {

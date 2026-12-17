@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **gitbash's parameters and keywords are blue, not a near-invisible khaki.** PSReadLine reads a `#RRGGBB` colour whose value is below 256, any `#0000xx`, as a 256-colour palette index, so gitbash's `#0000BB` came out as palette colour 187, a pale khaki at 1.48:1 on its white background. Both values are now `#0101BB`, which PSReadLine reads as the blue gitbash asks for, and a test fails any bundled style that gives PSReadLine a `#0000xx` colour. A style tuned from gitbash before this release has its own copy of `profile.ps1` and keeps `#0000BB` there; changing those two values to `#0101BB` fixes it.
+
+- **A settings.json in the older flat format auto-detects the tab's profile.** Windows Terminal also loads `"profiles": [ ... ]`, a plain list, and `Get-CurrentWTProfileName` read only `profiles.list`, so with that file it found nothing: apply, reset and font said they could not auto-detect a profile, the picker asked for one, and `tstyles tune` refused. It now reads the list through `Get-WTProfileShape`, as the commands that resolve `-Target` already did.
+
+- **`tstyles show` hands a Windows Terminal tab back to its own profile.** After the preview it re-emitted the colours of the style recorded as current unless per-tab WezTerm was on, while the picker and the tuner send Windows Terminal the reset, which repaints the tab from its profile in settings.json. So a tab whose profile carried another style, or none, stayed in the recorded style until Windows Terminal reloaded its settings. All three now ask one rule, `Test-RevertHandsBackToConfig`.
+
+- **`tstyles eva Ubuntu` and `tstyles random Ubuntu` style the profile named second.** Both put "Ubuntu" in the second positional, and their arms forwarded only `-Target`, so the tab you were in took the style instead: "Style applied" was printed and `settings.json.bak` was spent on it. `tstyles reset Ubuntu` already read the second word, with `-Target` winning silently when both were given. One rule, `Resolve-ProfileArgument`, now answers all three, and a second word and a `-Target` that name two different profiles are refused rather than one of them winning. `tstyles help apply` and `tstyles help reset` show the shorthand.
+
+- **Outside Windows Terminal, an ignored profile name or `-BackgroundImage` is named as ignored.** Both act only on Windows Terminal's settings.json, so elsewhere a style and `random` ignored a profile name, given second or as `-Target`, and `-BackgroundImage` (`''` included), and `reset` ignored the name, all without a word. Each now prints, in yellow, what it ignored and why, from `Get-WTOnlyArgumentNote`. In a WSL tab of Windows Terminal, which forwards `WT_SESSION` into a distro where TerminalStyles is a Linux install, the reason given is not that this isn't Windows Terminal but that its settings.json is on the Windows side, out of that shell's reach, with the way round it: run the command from a PowerShell tab of the same Windows Terminal.
+
 ## [0.12.0] - 2026-12-15
 
 ### Added
