@@ -10,9 +10,10 @@ directly from Asuka / Unit-02 stills.
 
 - **scheme.json** — coral-red / yellow / pink-white palette on near-black.
 - **theme.json** — filledBox cursor (CRT block feel), Cascadia Code
-  semi-bold, GIF scaled to the window's height (`uniform`) and centered at
-  0.35 opacity. Covering would crop the chin and the EXT3 label; the GIF's own
-  edges are near-black, so the bars either side read as part of the frame.
+  semi-bold, GIF scaled to cover the window (`uniformToFill`) and centered at
+  0.35 opacity. The square GIF is cropped to the window's shape: centered, the
+  crop takes the top of her hair and the EXT3 label and keeps her face. Drawn
+  whole, it left plain bars either side of any window that isn't square.
 - **profile.ps1** — becomes the active prompt (`current-style.ps1`) when the style is applied:
   - 2-line prompt: `[PILOT // EVA-02] [LOC: <path>]` / `>`
   - Startup banner: NERV operations readout with Asuka's signature line

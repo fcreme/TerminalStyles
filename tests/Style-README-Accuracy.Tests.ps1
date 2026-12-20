@@ -249,4 +249,25 @@ sort of thing another style might add.
                 -Because "$Name's README quotes $($m.Value), which is in no slot of its scheme.json"
         }
     }
+
+    # eva's README explained its plain side bars by `uniform` for as long as
+    # theme.json asked for it, and nothing would have noticed the two parting:
+    # a README that names a stretch mode is telling the reader how the picture
+    # sits in the window, so it must name the one theme.json asks for. Prose
+    # about alternatives stays possible; only a backticked mode is a claim.
+    It '<Name> names no stretch mode its theme.json does not ask for' -ForEach $script:StyleCases {
+        $themePath = Join-Path $Dir 'theme.json'
+        if (-not (Test-Path -LiteralPath $themePath)) {
+            Set-ItResult -Skipped -Because "$Name ships no theme.json"
+            return
+        }
+        $theme = Get-Content -LiteralPath $themePath -Raw | ConvertFrom-Json
+        $mode = "$($theme.backgroundImageStretchMode)"
+        $readme = [System.IO.File]::ReadAllText(
+            (Join-Path $Dir 'README.md'), [System.Text.UTF8Encoding]::new($false))
+        foreach ($m in [regex]::Matches($readme, '`(uniformToFill|uniform|fill|none)`')) {
+            $m.Groups[1].Value | Should -BeExactly $mode `
+                -Because "$Name's README says its picture is drawn $($m.Value), and its theme.json asks for '$mode'"
+        }
+    }
 }
