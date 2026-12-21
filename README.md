@@ -7,24 +7,116 @@
   <a href="https://github.com/fcreme/TerminalStyles/actions/workflows/test.yml"><img src="https://github.com/fcreme/TerminalStyles/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
   <a href="https://hub.xerj.org/contributors/fcreme.html"><img src="https://hub.xerj.org/contributors/fcreme/badge.svg" alt="XERJ Corpus Hub contributor"></a>
   <a href="https://www.powershellgallery.com/packages/TerminalStyles"><img src="https://img.shields.io/powershellgallery/v/TerminalStyles?logo=powershell&label=PSGallery" alt="PowerShell Gallery"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey" alt="Platforms: Windows, macOS, Linux">
 </p>
 
-**Switch terminal themes live.** Run `tstyles`, arrow through 20 themes
-previewing each one *in your current tab* — **Enter** keeps it, **Esc** reverts to
-exactly how it looked before. The palette, the cursor color and the prompt
-repaint instantly on any terminal that speaks OSC; on **Windows Terminal** the
-font, opacity and animated background come with them, and on **WezTerm** the
-opacity and animated background do (not the font; see below). All in one
-command, all non-destructive.
+**Switch terminal themes live.** Run `tstyles` and arrow through 20 themes, each
+previewing *in your current tab*. **Enter** keeps one; **Esc** puts back exactly
+how it looked before.
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/picker-demo.gif" width="720" alt="Arrowing through the style picker, each theme previewing live in the terminal">
 </p>
 
-Works on **Windows Terminal**, **macOS Terminal.app**, **iTerm2**, and any
-terminal that speaks OSC color sequences — and in **zsh** and **bash**, not just
-PowerShell. Runs on PowerShell 7 and Windows PowerShell 5.1. Keep your own prompt
-(Oh My Posh / Starship) with `tstyles <name> -KeepPrompt`.
+## Quick start
+
+**Windows**, in PowerShell (Windows PowerShell 5.1, which comes with Windows, or
+PowerShell 7):
+
+```powershell
+iwr -useb https://raw.githubusercontent.com/fcreme/TerminalStyles/main/install.ps1 | iex
+tstyles
+```
+
+**macOS or Linux**, with Homebrew, which brings PowerShell along:
+
+```sh
+brew install fcreme/terminalstyles/terminalstyles
+pwsh -NoProfile -Command 'Import-Module "$(brew --prefix)/opt/terminalstyles/libexec/TerminalStyles.psd1" -DisableNameChecking; tstyles register'
+```
+
+The second line asks before it adds TerminalStyles to your PowerShell
+`$PROFILE`. Then open a new PowerShell tab (`pwsh`) and run `tstyles`. To style
+zsh and bash too, run `tstyles shell-init` once. Every other way to install is
+under **All install options** below and in the
+[Install](https://github.com/fcreme/TerminalStyles/wiki/Install) guide.
+
+## Themes
+
+<table>
+  <tr>
+    <td align="center"><b>umbrella</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/umbrella.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/umbrella.gif" width="210" alt="umbrella"></a></td>
+    <td align="center"><b>eva</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/eva.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/eva.gif" width="210" alt="eva"></a></td>
+    <td align="center"><b>ex-machina</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/ex-machina.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/ex-machina.gif" width="210" alt="ex-machina"></a></td>
+    <td align="center"><b>forest</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/forest.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/forest.gif" width="210" alt="forest"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><b>garden-rain</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/garden-rain.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/garden-rain.gif" width="210" alt="garden-rain"></a></td>
+    <td align="center"><b>gitbash</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/gitbash.png" width="210" alt="gitbash"></td>
+    <td align="center"><b>golden-forest</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/golden-forest.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/golden-forest.gif" width="210" alt="golden-forest"></a></td>
+    <td align="center"><b>kitty</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/kitty.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/kitty.gif" width="210" alt="kitty"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><b>lain</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/lain.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/lain.gif" width="210" alt="lain"></a></td>
+    <td align="center"><b>marquee</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/marquee.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/marquee.gif" width="210" alt="marquee"></a></td>
+    <td align="center"><b>neon-rain</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/neon-rain.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/neon-rain.gif" width="210" alt="neon-rain"></a></td>
+    <td align="center"><b>rain</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/rain.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/rain.gif" width="210" alt="rain"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><b>snowday</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/snowday.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/snowday.gif" width="210" alt="snowday"></a></td>
+    <td align="center"><b>sober</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/sober.png" width="210" alt="sober"></td>
+    <td align="center"><b>tombraider</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/tombraider.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/tombraider.gif" width="210" alt="tombraider"></a></td>
+    <td align="center"><b>koholint</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/koholint.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/koholint.gif" width="210" alt="koholint"></a></td>
+  </tr>
+  <tr>
+    <td align="center"><b>skyline</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/skyline.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/skyline.gif" width="210" alt="skyline"></a></td>
+    <td align="center"><b>phosphor</b><br><img src="docs/screenshots/phosphor.png" width="210" alt="phosphor"></td>
+    <td align="center"><b>christmas</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/christmas.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/christmas.gif" width="210" alt="christmas"></a></td>
+    <td align="center"><b>octopus</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/octopus.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/octopus.gif" width="210" alt="octopus"></a></td>
+  </tr>
+</table>
+
+## What changes where
+
+| Terminal | Colors and prompt | Font | Opacity | Background |
+|---|---|---|---|---|
+| Windows Terminal | ✅ | ✅ | ✅ | ✅ animated |
+| Windows Terminal, in a WSL tab | ✅ | — | — | — |
+| WezTerm on macOS and Linux | ✅ | — your own | ✅ | ✅ animated |
+| WezTerm on Windows | ✅ | ✅ | ✅ | ✅ animated |
+| Terminal.app | ✅ | — | — | ✅ still, in a new window |
+| VS Code terminal | ✅ | ✅ once you allow it | — | — |
+| iTerm2, Ghostty, kitty, Alacritty and others | ✅ | — | — | — |
+
+The palette, the cursor color and the prompt repaint instantly on any terminal
+that speaks OSC color sequences. On **Windows Terminal** the font, opacity and
+animated background come with them, and on **WezTerm** the
+opacity and animated background do; off Windows, WezTerm leaves the font to
+your own `wezterm.lua`. A WSL tab can't reach Windows Terminal's settings, so
+it gets the rest when you apply the style from a PowerShell tab of the same
+window, naming the WSL profile: `tstyles eva Ubuntu`.
+
+## Features
+
+- **Esc means undo.** Every theme previews in the tab you are in, and Esc puts
+  back exactly how it looked before. All in one command, all non-destructive.
+- **Works where you are:** Windows Terminal, macOS Terminal.app, iTerm2 and any
+  terminal that speaks OSC color sequences; in zsh and bash, not just
+  PowerShell; on PowerShell 7 and Windows PowerShell 5.1.
+- **Keeps your prompt.** `tstyles <name> -KeepPrompt` leaves Oh My Posh or
+  Starship in charge.
+- **Make your own.** `tstyles create` builds a style from any picture on your
+  computer: it pulls a palette from the image, lets you change any colour, pick
+  a font, a cursor and a prompt, and previews every step live in the tab you
+  are in. Esc puts everything back. The creator needs Windows Terminal for now.
+- **Share it.** `tstyles submit <name>` packs a style up and opens a GitHub form
+  if you'd like it in the bundled set.
+- **WezTerm styles one tab at a time** on macOS and Linux; the details are
+  below.
+
+<details>
+<summary><b>WezTerm styles one tab at a time</b></summary>
 
 **WezTerm styles one tab at a time** (macOS and Linux, once your `wezterm.lua` has
 the one `require` line that the first `tstyles <name>` prints). `tstyles <name>`
@@ -40,14 +132,10 @@ styled tab wins over your own lines, a `colors` table included. Inside tmux,
 WezTerm hears which style a tab wears only with `set -g allow-passthrough on`
 (not tested on a real tmux). On Windows, WezTerm keeps restyling every tab.
 
-**Make your own.** `tstyles create` builds a style from any picture on your
-computer: it pulls a palette from the image, lets you change any colour, pick
-a font, a cursor and a prompt, and previews every step live in the tab you are
-in — Esc puts everything back. Then `tstyles submit <name>` packs it up and
-opens a GitHub form if you'd like it in the bundled set. The creator needs
-Windows Terminal for now.
+</details>
 
-## Install
+<details>
+<summary><b>All install options</b></summary>
 
 **PowerShell 7**, on Windows, macOS or Linux:
 
@@ -99,38 +187,7 @@ The one-line installer works in PowerShell 7 too: see the
 [bootstrap installer](https://github.com/fcreme/TerminalStyles/wiki/Install#alternate-bootstrap-installer)
 for what it does.
 
-<table>
-  <tr>
-    <td align="center"><b>umbrella</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/umbrella.gif" width="210" alt="umbrella"></td>
-    <td align="center"><b>eva</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/eva.gif" width="210" alt="eva"></td>
-    <td align="center"><b>ex-machina</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/ex-machina.gif" width="210" alt="ex-machina"></td>
-    <td align="center"><b>forest</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/forest.gif" width="210" alt="forest"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>garden-rain</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/garden-rain.gif" width="210" alt="garden-rain"></td>
-    <td align="center"><b>gitbash</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/gitbash.png" width="210" alt="gitbash"></td>
-    <td align="center"><b>golden-forest</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/golden-forest.gif" width="210" alt="golden-forest"></td>
-    <td align="center"><b>kitty</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/kitty.gif" width="210" alt="kitty"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>lain</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/lain.gif" width="210" alt="lain"></td>
-    <td align="center"><b>marquee</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/marquee.gif" width="210" alt="marquee"></td>
-    <td align="center"><b>neon-rain</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/neon-rain.gif" width="210" alt="neon-rain"></td>
-    <td align="center"><b>rain</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/rain.gif" width="210" alt="rain"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>snowday</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/snowday.gif" width="210" alt="snowday"></td>
-    <td align="center"><b>sober</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/sober.png" width="210" alt="sober"></td>
-    <td align="center"><b>tombraider</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/tombraider.gif" width="210" alt="tombraider"></td>
-    <td align="center"><b>koholint</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/koholint.gif" width="210" alt="koholint"></td>
-  </tr>
-  <tr>
-    <td align="center"><b>skyline</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/skyline.gif" width="210" alt="skyline"></td>
-    <td align="center"><b>phosphor</b><br><img src="docs/screenshots/phosphor.png" width="210" alt="phosphor"></td>
-    <td align="center"><b>christmas</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/christmas.gif" width="210" alt="christmas"></td>
-    <td align="center"><b>octopus</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/octopus.gif" width="210" alt="octopus"></td>
-  </tr>
-</table>
+</details>
 
 ## Documentation
 

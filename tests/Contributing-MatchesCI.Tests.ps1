@@ -83,6 +83,7 @@ Describe 'CONTRIBUTING.md documents the files CI requires' {
         @{ What = 'the banner script';       Pattern = 'scripts/make-banner\.py' }
         @{ What = 'the docs site';           Pattern = 'docs/index\.html' }
         @{ What = 'the README theme count';  Pattern = "README's theme count" }
+        @{ What = 'the gallery script';      Pattern = 'scripts/make-gallery-thumbs\.py' }
     ) {
         $script:contributing | Should -Match $Pattern
     }
@@ -96,6 +97,7 @@ Describe 'CONTRIBUTING.md documents the files CI requires' {
         @{ Test = 'Scheme-Contrast' }, @{ Test = 'Shell-Prompt' }, @{ Test = 'Style-PromptParity' }
         @{ Test = 'Style-PSReadLine-Colours' }, @{ Test = 'Style-README-Accuracy' }
         @{ Test = 'No-Committed-Backgrounds' }, @{ Test = 'Get-SchemeSwatch' }, @{ Test = 'Style-Submit' }
+        @{ Test = 'README-Gallery' }
     ) {
         $script:contributing | Should -Match ([regex]::Escape("$Test.Tests.ps1"))
         Test-Path -LiteralPath (Join-Path $script:repoRoot "tests/$Test.Tests.ps1") | Should -BeTrue

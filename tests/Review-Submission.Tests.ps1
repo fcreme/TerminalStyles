@@ -149,3 +149,36 @@ Describe 'a zip from tstyles submit survives the review' {
         & $script:mod { param($x) Test-StylePromptIsGenerated -StyleDir $x } $d | Should -Be 'generated'
     }
 }
+
+Describe 'Get-SubmissionManualSteps' {
+    # -Accept's PR body and its closing console line both print this: the steps
+    # outside the style's folder that CI fails on until a maintainer does them.
+    It 'names <What>' -ForEach @(
+        @{ What = 'the docs site';                     Pattern = 'docs/index\.html \(STYLES and IMG\)' }
+        @{ What = 'the theme counts';                  Pattern = 'theme counts in README\.md' }
+        @{ What = 'the banner';                        Pattern = 'scripts/make-banner\.py' }
+        @{ What = 'the gallery cell';                  Pattern = 'README gallery' }
+        @{ What = 'the gallery record and its script'; Pattern = 'docs/gallery-thumbs\.json.*scripts/make-gallery-thumbs\.py' }
+        @{ What = 'the wiki entry';                    Pattern = 'docs/wiki/Styles\.md' }
+        @{ What = 'the screenshot';                    Pattern = 'screenshot' }
+    ) {
+        Get-SubmissionManualSteps -Name 'mine' -ImageBranch 'style/mine-image' -ImageExtension '.gif' | Should -Match $Pattern
+    }
+
+    It 'sends an animated background''s gallery copy to the image branch' {
+        Get-SubmissionManualSteps -Name 'mine' -ImageBranch 'style/mine-image' -ImageExtension '.gif' |
+            Should -Match 'thumbs/mine\.gif.*style/mine-image'
+    }
+
+    It 'asks for no copy of a still image' {
+        $steps = Get-SubmissionManualSteps -Name 'mine' -ImageBranch 'style/mine-image' -ImageExtension '.png'
+        $steps | Should -Match 'checkout of style/mine-image'
+        $steps | Should -Not -Match 'thumbs/'
+    }
+
+    It 'runs the gallery script on gifs when the style has no image' {
+        $steps = Get-SubmissionManualSteps -Name 'mine'
+        $steps | Should -Match 'checkout of gifs'
+        $steps | Should -Not -Match 'thumbs/'
+    }
+}

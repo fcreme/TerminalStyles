@@ -165,6 +165,27 @@ function New-SubmissionReadme {
     ($lines -join "`n") + "`n"
 }
 
+function Get-SubmissionManualSteps {
+    # What the code PR still needs by hand, outside styles/<name>/, before CI
+    # passes. The PR body and the closing console line both print this one
+    # list: they were two copies, and neither named the banner or the gallery.
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        # Both empty when the style ships no background.
+        [string]$ImageBranch,
+        [string]$ImageExtension
+    )
+    # The gallery script reads every style's image, so it runs on a checkout
+    # holding them all: the image branch is gifs plus this style's file.
+    $from = if ($ImageExtension) { $ImageBranch } else { 'gifs' }
+    # Only an animated background gets a light copy; a still one is shown as is.
+    $copy = if ($ImageExtension -eq '.gif') { ", which also writes thumbs/$Name.gif there: commit it to $ImageBranch" } else { '' }
+    'the style in docs/index.html (STYLES and IMG), the theme counts in README.md, docs/index.html and the wiki, ' +
+    'the banner (python3 scripts/make-banner.py), a cell in the README gallery and its record ' +
+    "docs/gallery-thumbs.json (python3 scripts/make-gallery-thumbs.py <a checkout of $from>$copy), " +
+    'an entry in docs/wiki/Styles.md, and a screenshot'
+}
+
 function Invoke-ReviewGh {
     # gh, with its output as text; throws with gh's own message on failure.
     $out = & gh @args 2>&1
@@ -354,7 +375,9 @@ function Invoke-SubmissionReview {
 
             $pushed = $true
             Invoke-ReviewGit -Repo $codeWt push -q -u origin $codeBranch | Out-Null
-            $codeBody = "Adds the style submitted in #$Issue by $author.`n`nPrompt: $verdict.`n`nCI fails until these are done by hand on this branch: the style in docs/index.html (STYLES and IMG), the theme counts in README.md, docs/index.html and the wiki, an entry in docs/wiki/Styles.md, and a screenshot."
+            $imageExt = if ($image) { [System.IO.Path]::GetExtension($image) } else { '' }
+            $steps = Get-SubmissionManualSteps -Name $name -ImageBranch $imageBranch -ImageExtension $imageExt
+            $codeBody = "Adds the style submitted in #$Issue by $author.`n`nPrompt: $verdict.`n`nCI fails until these are done by hand on this branch: $steps."
             $codePr = Invoke-ReviewGh pr create -R $script:ReviewRepo --base main --head $codeBranch --title "Add style $name" --body $codeBody
             $prs = @($codePr)
             if ($image) {
@@ -365,7 +388,7 @@ function Invoke-SubmissionReview {
             Invoke-ReviewGh issue comment $Issue -R $script:ReviewRepo --body ("Thanks! This is accepted, and being added in:`n" + (($prs | ForEach-Object { "- $_" }) -join "`n") + "`n`nIt ships in the first release after these are merged.") | Out-Null
             Write-Host ''
             foreach ($u in $prs) { Write-Host "Opened $u" -ForegroundColor Green }
-            Write-Host "Merging them is the approval. CI on $codeBranch fails until you add, on that branch: the style in docs/index.html (STYLES and IMG), the theme counts in README.md, docs/index.html and the wiki, an entry in docs/wiki/Styles.md, and a screenshot."
+            Write-Host "Merging them is the approval. CI on $codeBranch fails until you add, on that branch: $steps."
         } finally {
             & git -C $repoRoot worktree remove --force $codeWt 2>$null | Out-Null
             if ($imageWt) { & git -C $repoRoot worktree remove --force $imageWt 2>$null | Out-Null }

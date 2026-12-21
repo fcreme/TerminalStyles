@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **The README shows the tool before it explains it.** It opened on a paragraph about OSC sequences and WezTerm, then a 13-line WezTerm note and a 50-line install section, with the theme gallery at the very end. It now leads with the pitch, the demo, a quick start (the one-line installer on Windows, Homebrew on macOS and Linux) and the gallery; a "What changes where" table and a short feature list follow, and the WezTerm note and every install route are folded into `<details>` below, word for word. License and platform badges join the three it had. The gallery loaded the full-size backgrounds, 26.3 MB together; it now loads 320-pixel copies, 7.9 MB, made by `scripts/make-gallery-thumbs.py` under `thumbs/` on the `gifs` branch, each linking to its full-size file. The root of `gifs`, which `tstyles` downloads, is untouched. `tests/README-Gallery.Tests.ps1` holds the copies' record, `docs/gallery-thumbs.json`, to `styles/` and the README to the record, both ways; `tests/README-Capability-Table.Tests.ps1` holds every cell of the table to `Get-TerminalCapability`, VS Code's font with its writer on and off, and a WSL tab of Windows Terminal to the colors-only kind it gets (its pwsh is a Linux install, out of reach of Windows Terminal's `settings.json`); and `tests/README-Layout.Tests.ps1` holds the order, the blank line GitHub needs after each `</summary>`, and every quick-start line to the install options it summarises. `scripts/review-submission.ps1 -Accept` names the gallery cell, the record and the copy for the image branch, and the banner, which it had always left out, in the PR body and the line it ends on, from one list where there were two copies.
+
 ## [0.12.1] - 2026-12-20
 
 ### Fixed
