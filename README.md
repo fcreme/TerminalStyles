@@ -101,34 +101,34 @@ for what it does.
 
 <table>
   <tr>
-    <td align="center"><b>umbrella</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/umbrella.gif" width="210" alt="umbrella"></td>
-    <td align="center"><b>eva</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/eva.gif" width="210" alt="eva"></td>
-    <td align="center"><b>ex-machina</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/ex-machina.gif" width="210" alt="ex-machina"></td>
-    <td align="center"><b>forest</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/forest.gif" width="210" alt="forest"></td>
+    <td align="center"><b>umbrella</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/umbrella.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/umbrella.gif" width="210" alt="umbrella"></a></td>
+    <td align="center"><b>eva</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/eva.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/eva.gif" width="210" alt="eva"></a></td>
+    <td align="center"><b>ex-machina</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/ex-machina.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/ex-machina.gif" width="210" alt="ex-machina"></a></td>
+    <td align="center"><b>forest</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/forest.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/forest.gif" width="210" alt="forest"></a></td>
   </tr>
   <tr>
-    <td align="center"><b>garden-rain</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/garden-rain.gif" width="210" alt="garden-rain"></td>
+    <td align="center"><b>garden-rain</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/garden-rain.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/garden-rain.gif" width="210" alt="garden-rain"></a></td>
     <td align="center"><b>gitbash</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/gitbash.png" width="210" alt="gitbash"></td>
-    <td align="center"><b>golden-forest</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/golden-forest.gif" width="210" alt="golden-forest"></td>
-    <td align="center"><b>kitty</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/kitty.gif" width="210" alt="kitty"></td>
+    <td align="center"><b>golden-forest</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/golden-forest.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/golden-forest.gif" width="210" alt="golden-forest"></a></td>
+    <td align="center"><b>kitty</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/kitty.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/kitty.gif" width="210" alt="kitty"></a></td>
   </tr>
   <tr>
-    <td align="center"><b>lain</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/lain.gif" width="210" alt="lain"></td>
-    <td align="center"><b>marquee</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/marquee.gif" width="210" alt="marquee"></td>
-    <td align="center"><b>neon-rain</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/neon-rain.gif" width="210" alt="neon-rain"></td>
-    <td align="center"><b>rain</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/rain.gif" width="210" alt="rain"></td>
+    <td align="center"><b>lain</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/lain.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/lain.gif" width="210" alt="lain"></a></td>
+    <td align="center"><b>marquee</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/marquee.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/marquee.gif" width="210" alt="marquee"></a></td>
+    <td align="center"><b>neon-rain</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/neon-rain.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/neon-rain.gif" width="210" alt="neon-rain"></a></td>
+    <td align="center"><b>rain</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/rain.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/rain.gif" width="210" alt="rain"></a></td>
   </tr>
   <tr>
-    <td align="center"><b>snowday</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/snowday.gif" width="210" alt="snowday"></td>
+    <td align="center"><b>snowday</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/snowday.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/snowday.gif" width="210" alt="snowday"></a></td>
     <td align="center"><b>sober</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/sober.png" width="210" alt="sober"></td>
-    <td align="center"><b>tombraider</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/tombraider.gif" width="210" alt="tombraider"></td>
-    <td align="center"><b>koholint</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/koholint.gif" width="210" alt="koholint"></td>
+    <td align="center"><b>tombraider</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/tombraider.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/tombraider.gif" width="210" alt="tombraider"></a></td>
+    <td align="center"><b>koholint</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/koholint.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/koholint.gif" width="210" alt="koholint"></a></td>
   </tr>
   <tr>
-    <td align="center"><b>skyline</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/skyline.gif" width="210" alt="skyline"></td>
+    <td align="center"><b>skyline</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/skyline.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/skyline.gif" width="210" alt="skyline"></a></td>
     <td align="center"><b>phosphor</b><br><img src="docs/screenshots/phosphor.png" width="210" alt="phosphor"></td>
-    <td align="center"><b>christmas</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/christmas.gif" width="210" alt="christmas"></td>
-    <td align="center"><b>octopus</b><br><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/octopus.gif" width="210" alt="octopus"></td>
+    <td align="center"><b>christmas</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/christmas.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/christmas.gif" width="210" alt="christmas"></a></td>
+    <td align="center"><b>octopus</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/octopus.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/octopus.gif" width="210" alt="octopus"></a></td>
   </tr>
 </table>
 

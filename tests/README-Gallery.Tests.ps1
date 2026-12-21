@@ -54,3 +54,35 @@ Describe 'the gallery copies' {
         $sum | Should -BeLessThan ($src / 3)
     }
 }
+
+Describe 'the README gallery' {
+    BeforeAll {
+        . (Join-Path $PSScriptRoot 'Get-ReadmeText.ps1')
+        $script:Readme = Get-ReadmeText -Root $script:Root
+        $script:Cells = @([regex]::Matches($script:Readme, '(?s)<td[^>]*>\s*<b>([^<]+)</b>(.*?)</td>') |
+            ForEach-Object { [pscustomobject]@{ Name = $_.Groups[1].Value; Body = $_.Groups[2].Value } })
+        $script:Raw = 'https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/'
+    }
+
+    It 'shows every bundled style exactly once' {
+        @($script:Cells | ForEach-Object { $_.Name } | Sort-Object) | Should -Be $script:Styles
+    }
+
+    It 'shows each animated style through its light copy, linked to the full-size file' {
+        foreach ($s in $script:Copies) {
+            $cell = @($script:Cells | Where-Object { $_.Name -eq $s.name })[0]
+            $want = "<a href=`"$($script:Raw)$($s.source)`"><img src=`"$($script:Raw)$($s.thumb)`""
+            $cell.Body | Should -Match ([regex]::Escape($want)) -Because $s.name
+        }
+    }
+
+    It 'names no copy the record does not list' {
+        # The other direction: a cell loading thumbs/x.gif for a style the script
+        # made no copy of -- a new style, a stale gifs checkout -- would show a
+        # broken image once merged, and the check above never looks at it.
+        $listed = @($script:Copies | ForEach-Object { $_.thumb })
+        $named = @([regex]::Matches($script:Readme, '/gifs/(thumbs/[^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+        $named.Count | Should -BeGreaterThan 0 -Because 'the gallery loads its copies from thumbs/'
+        foreach ($n in $named) { $listed | Should -Contain $n -Because "the README loads $n" }
+    }
+}
