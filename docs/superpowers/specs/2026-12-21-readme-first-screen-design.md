@@ -104,7 +104,9 @@ once and links each copy to its full-size file; the capability table matches
   the code or the wiki before it is written.
 - Which line each platform's quick start shows, chosen from the routes the README
   documents today and true for a first-time user on that platform.
-- The copy parameters (width, colours, lossy level), within: displayed at 210 px,
-  at least 320 px wide so they stay crisp on high-DPI screens, and the whole
-  gallery about a fifth of today's weight.
+- The copy parameters are decided: gifsicle at 320 px wide (210 px displayed,
+  crisp at 1.5x), 96 colours, lossy 60. Measured on all 17 animated styles:
+  7.9 MB against 26.3 MB (29%), the biggest copy 1.1 MB. Stronger settings
+  (64 colours, lossy 100) saved only 1.2 MB more and streaked visibly on
+  umbrella. The four-style trial in Intent overstated the saving.
 - How the static styles (gitbash, sober, phosphor) show in the gallery: as today.
