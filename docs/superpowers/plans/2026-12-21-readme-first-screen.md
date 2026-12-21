@@ -18,7 +18,7 @@
 - Pushing to `gifs` needs the owner's OK: stop and ask. Integration follows superpowers:finishing-a-development-branch.
 - No new install route and no new claim: quick-start lines come verbatim from the current Install section, feature bullets restate current README sentences, and the capability table is read off `Get-TerminalCapability`.
 - These existing tests stay green: README-Theme-Count, README-Banner, Install-Docs, Wiki-Links, README-Install-Size, Target-Defaults-Documented, Contributing-MatchesCI.
-- Copy settings, exactly: `gifsicle -O3 --resize-width 320 --colors 96 --lossy=60`.
+- Copy settings, exactly: `gifsicle -O3 --resize-fit-width 320 --colors 96 --lossy=60`. `--resize-fit-width` only shrinks: every source today is at least 400 px wide, and on them it writes the same bytes as `--resize-width 320` (checked on eva); a future source narrower than 320 px keeps its size instead of being enlarged.
 - Commits carry no Co-Authored-By trailer (the owner's rule).
 - Test runner: `~/TerminalStyles/.claude/tools/run-pester.sh "$PWD" <paths>`. Its last line is `exit=N log=PATH`; list failures with `sed 's/\x1b\[[0-9;]*m//g' PATH | grep -E '^\s*\[-\]'`.
 
@@ -66,7 +66,9 @@ Describe 'the gallery copies' {
         $script:Manifest | Should -Not -BeNullOrEmpty -Because 'run: python3 scripts/make-gallery-thumbs.py <gifs checkout>'
     }
     It 'lists every bundled style, and only those' {
-        @($script:Manifest.styles | ForEach-Object { $_.name }) | Should -Be $script:Styles
+        # Sorted here too: Python writes ordinal order, Sort-Object is culture-aware,
+        # and Windows PowerShell 5.1's word sort weighs hyphens differently again.
+        @($script:Manifest.styles | ForEach-Object { $_.name } | Sort-Object) | Should -Be $script:Styles
     }
     It 'copies every animated background, and only those' {
         foreach ($s in $script:Manifest.styles) {
@@ -229,6 +231,13 @@ BeforeAll {
     $script:Cap = { param($k, $p) & (Get-Module TerminalStyles) { param($k, $p) Get-TerminalCapability -Kind $k -Platform $p } $k $p }
 }
 Describe 'the README''s What changes where table' {
+    BeforeAll {
+        # One mock, switched by a variable: the runner and CI resolve Pester to the
+        # newest installed (6.1 here), and re-mocking inside one It leans on which
+        # definition wins, which this suite should not depend on.
+        $script:WriterOn = $false
+        Mock -ModuleName TerminalStyles Test-VSCodeWriterActive { $script:WriterOn }
+    }
     It 'has one row per mapping, covering every kind TerminalStyles tells apart' {
         @($script:Labels | Sort-Object) | Should -Be @($script:Map.Keys | Sort-Object)
         $kinds = @($script:Map.Values | ForEach-Object { $_ } | ForEach-Object { ($_ -split '\|')[0] } | Sort-Object -Unique)
@@ -242,12 +251,12 @@ Describe 'the README''s What changes where table' {
             foreach ($flag in 'OscPalette', 'Font', 'Opacity', 'BackgroundImage') {
                 $cell = $Cells[$flag]
                 if ($cell -match 'once you allow it') {
-                    Mock -ModuleName TerminalStyles Test-VSCodeWriterActive { $true }
+                    $script:WriterOn = $true
                     (& $script:Cap $kind $plat)[$flag] | Should -BeTrue -Because "$Label on $plat, $flag, writer on"
-                    Mock -ModuleName TerminalStyles Test-VSCodeWriterActive { $false }
+                    $script:WriterOn = $false
                     (& $script:Cap $kind $plat)[$flag] | Should -BeFalse -Because "$Label on $plat, $flag, writer off"
                 } else {
-                    Mock -ModuleName TerminalStyles Test-VSCodeWriterActive { $false }
+                    $script:WriterOn = $false
                     ($cell.StartsWith($script:Yes) -or $cell.StartsWith($script:No)) | Should -BeTrue -Because "a cell opens with a check or a dash, not '$cell'"
                     (& $script:Cap $kind $plat)[$flag] | Should -Be $cell.StartsWith($script:Yes) -Because "$Label on $plat, $flag, says '$cell'"
                 }
@@ -387,8 +396,9 @@ Line numbers are README.md at BASE (origin/main 46884d0).
    pwsh -NoProfile -Command 'Import-Module "$(brew --prefix)/opt/terminalstyles/libexec/TerminalStyles.psd1" -DisableNameChecking; tstyles register'
    ```
 
-   Then open a new PowerShell tab (`pwsh`) and run `tstyles`. To style zsh and
-   bash too, run `tstyles shell-init` once. Every other way to install is under
+   The second line asks before it adds TerminalStyles to your PowerShell
+   `$PROFILE`. Then open a new PowerShell tab (`pwsh`) and run `tstyles`. To
+   style zsh and bash too, run `tstyles shell-init` once. Every other way to install is under
    **All install options** below and in the [Install](https://github.com/fcreme/TerminalStyles/wiki/Install) guide.
    ````
 
