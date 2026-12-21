@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-20
+
 ### Fixed
 
 - **gitbash's parameters and keywords are blue, not a near-invisible khaki.** PSReadLine reads a `#RRGGBB` colour whose value is below 256, any `#0000xx`, as a 256-colour palette index, so gitbash's `#0000BB` came out as palette colour 187, a pale khaki at 1.48:1 on its white background. Both values are now `#0101BB`, which PSReadLine reads as the blue gitbash asks for, and a test fails any bundled style that gives PSReadLine a `#0000xx` colour. A style tuned from gitbash before this release has its own copy of `profile.ps1` and keeps `#0000BB` there; changing those two values to `#0101BB` fixes it.
@@ -1899,7 +1901,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - themes live-reload on confirm — colors and tab title update without opening a new tab
 
-[Unreleased]: https://github.com/fcreme/TerminalStyles/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/fcreme/TerminalStyles/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/fcreme/TerminalStyles/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/fcreme/TerminalStyles/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/fcreme/TerminalStyles/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/fcreme/TerminalStyles/compare/v0.9.9...v0.10.0
