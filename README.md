@@ -132,6 +132,23 @@ for what it does.
   </tr>
 </table>
 
+## What changes where
+
+| Terminal | Colors and prompt | Font | Opacity | Background |
+|---|---|---|---|---|
+| Windows Terminal | ✅ | ✅ | ✅ | ✅ animated |
+| WezTerm on macOS and Linux | ✅ | — your own | ✅ | ✅ animated |
+| WezTerm on Windows | ✅ | ✅ | ✅ | ✅ animated |
+| Terminal.app | ✅ | — | — | ✅ still, in a new window |
+| VS Code terminal | ✅ | ✅ once you allow it | — | — |
+| iTerm2, Ghostty, kitty, Alacritty and others | ✅ | — | — | — |
+
+The palette, the cursor color and the prompt repaint instantly on any terminal
+that speaks OSC color sequences. On **Windows Terminal** the font, opacity and
+animated background come with them, and on **WezTerm** the
+opacity and animated background do; off Windows, WezTerm leaves the font to
+your own `wezterm.lua`.
+
 ## Documentation
 
 The full guide is in the [wiki](https://github.com/fcreme/TerminalStyles/wiki):
