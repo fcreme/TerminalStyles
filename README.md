@@ -82,6 +82,7 @@ under **All install options** below and in the
 | Terminal | Colors and prompt | Font | Opacity | Background |
 |---|---|---|---|---|
 | Windows Terminal | ✅ | ✅ | ✅ | ✅ animated |
+| Windows Terminal, in a WSL tab | ✅ | — | — | — |
 | WezTerm on macOS and Linux | ✅ | — your own | ✅ | ✅ animated |
 | WezTerm on Windows | ✅ | ✅ | ✅ | ✅ animated |
 | Terminal.app | ✅ | — | — | ✅ still, in a new window |
@@ -92,7 +93,9 @@ The palette, the cursor color and the prompt repaint instantly on any terminal
 that speaks OSC color sequences. On **Windows Terminal** the font, opacity and
 animated background come with them, and on **WezTerm** the
 opacity and animated background do; off Windows, WezTerm leaves the font to
-your own `wezterm.lua`.
+your own `wezterm.lua`. A WSL tab can't reach Windows Terminal's settings, so
+it gets the rest when you apply the style from a PowerShell tab of the same
+window, naming the WSL profile: `tstyles eva Ubuntu`.
 
 ## Features
 

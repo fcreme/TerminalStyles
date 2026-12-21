@@ -36,6 +36,9 @@ BeforeAll {
     # are Get-TStylesPlatform's.
     $script:Map = @{
         'Windows Terminal'                             = @('WindowsTerminal|Windows')
+        # A WSL tab runs a Linux pwsh, which cannot reach Windows Terminal's
+        # settings.json: Get-TerminalKind answers Unknown there.
+        'Windows Terminal, in a WSL tab'               = @('Unknown|Linux')
         'WezTerm on macOS and Linux'                   = @('WezTerm|MacOS', 'WezTerm|Linux')
         'WezTerm on Windows'                           = @('WezTerm|Windows')
         'Terminal.app'                                 = @('AppleTerminal|MacOS')
