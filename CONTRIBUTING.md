@@ -164,11 +164,21 @@ styles that exist, so the same PR updates:
 - **The docs site.** `docs/index.html` lists every style in `const STYLES`
   and its image in `const IMG`, and both must name exactly the folders under
   `styles/` (`tests/Style-Meta.Tests.ps1`).
+- **The README gallery.** Add the style's cell to the gallery table in
+  `README.md`, in the same form as its neighbours. A cell loads a light
+  copy of the background, kept in `thumbs/` on the `gifs` branch and
+  linked to the full-size file. With your image in a checkout of `gifs`,
+  run `python3 scripts/make-gallery-thumbs.py <that checkout>` (it needs
+  `gifsicle`): it writes `thumbs/<name>.gif` there and rewrites
+  `docs/gallery-thumbs.json`, the record `tests/README-Gallery.Tests.ps1`
+  holds `styles/` and the README to. The record goes in your PR against
+  `main`, and `thumbs/<name>.gif` goes to `gifs` with your image. A still
+  image gets no copy: its cell shows the file itself, as gitbash's does.
 
 ### CI checks on theme PRs
 
 Every PR runs the full Pester suite on pwsh 7, Windows PowerShell 5.1,
-macOS and Linux. The files that check a new theme, beyond the three above,
+macOS and Linux. The files that check a new theme, beyond the four above,
 are:
 
 - `tests/Style-Meta.Tests.ps1`: a `meta.json` with a description that fits

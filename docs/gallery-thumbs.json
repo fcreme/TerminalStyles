@@ -1,0 +1,168 @@
+{
+  "colors": 96,
+  "gifsicle": "LCDF Gifsicle 1.96",
+  "lossy": 60,
+  "styles": [
+    {
+      "name": "christmas",
+      "source": "christmas.gif",
+      "sourceBytes": 777341,
+      "sourceSha256": "3279b059e27ecce15a9ca35e5003012b4e6afad33c9a38af1cc1cdc0cf8d9e90",
+      "thumb": "thumbs/christmas.gif",
+      "thumbBytes": 151321
+    },
+    {
+      "name": "eva",
+      "source": "eva.gif",
+      "sourceBytes": 3208635,
+      "sourceSha256": "8bdfbca7a6ddfc647dd86d26a96cf8dda65a20558273787ea016553ae0239c12",
+      "thumb": "thumbs/eva.gif",
+      "thumbBytes": 1020095
+    },
+    {
+      "name": "ex-machina",
+      "source": "ex-machina.gif",
+      "sourceBytes": 2850797,
+      "sourceSha256": "5cb174a57e895db0a83e789543cb10923538507a96a718732ee66462d11289da",
+      "thumb": "thumbs/ex-machina.gif",
+      "thumbBytes": 1123069
+    },
+    {
+      "name": "forest",
+      "source": "forest.gif",
+      "sourceBytes": 1642429,
+      "sourceSha256": "d981c4ce132414fa9d3aef8ee1a9dd32a49695a40623f04cbcafbc9c0564eae1",
+      "thumb": "thumbs/forest.gif",
+      "thumbBytes": 393106
+    },
+    {
+      "name": "garden-rain",
+      "source": "garden-rain.gif",
+      "sourceBytes": 985413,
+      "sourceSha256": "e3dda1c871cf1f36541f2e96a2a939d22514204e9053d3a590c07146f4605acb",
+      "thumb": "thumbs/garden-rain.gif",
+      "thumbBytes": 345063
+    },
+    {
+      "name": "gitbash",
+      "source": "gitbash.png",
+      "sourceBytes": 900,
+      "sourceSha256": "3e626641cb675a25d1b0db30779d7f0a237d7a8d17e26db98246578ed96faf11",
+      "thumb": null,
+      "thumbBytes": null
+    },
+    {
+      "name": "golden-forest",
+      "source": "golden-forest.gif",
+      "sourceBytes": 126106,
+      "sourceSha256": "a7aaa47d925d794f7ed039ecc2c94b18c367fb19d30f707b6a9c52453c374650",
+      "thumb": "thumbs/golden-forest.gif",
+      "thumbBytes": 49444
+    },
+    {
+      "name": "kitty",
+      "source": "kitty.gif",
+      "sourceBytes": 297353,
+      "sourceSha256": "bbd8804aab775935bb93f1e1728a961579d0d8a6ef804623280a9606e4ceaa00",
+      "thumb": "thumbs/kitty.gif",
+      "thumbBytes": 284628
+    },
+    {
+      "name": "koholint",
+      "source": "koholint.gif",
+      "sourceBytes": 340339,
+      "sourceSha256": "d363668c5f47bb6b3cb31886dafc191957ef82c53de3714650386b286ee1e4a9",
+      "thumb": "thumbs/koholint.gif",
+      "thumbBytes": 57316
+    },
+    {
+      "name": "lain",
+      "source": "lain.gif",
+      "sourceBytes": 148254,
+      "sourceSha256": "c62129a694b1b1b848f63443a7a0d2ff11c4177790541c4b2a1dea88aa585f0f",
+      "thumb": "thumbs/lain.gif",
+      "thumbBytes": 58582
+    },
+    {
+      "name": "marquee",
+      "source": "marquee.gif",
+      "sourceBytes": 2817810,
+      "sourceSha256": "260f301770b9ac2eae7975df1cff0135b929cad9024910b5ecd69fb7d4a40e45",
+      "thumb": "thumbs/marquee.gif",
+      "thumbBytes": 867030
+    },
+    {
+      "name": "neon-rain",
+      "source": "neon-rain.gif",
+      "sourceBytes": 2254263,
+      "sourceSha256": "39672d70c12ac6af1272a1e8fe0576dcad1d2bb2b09ec52f71f2de25c2b9e00c",
+      "thumb": "thumbs/neon-rain.gif",
+      "thumbBytes": 1139594
+    },
+    {
+      "name": "octopus",
+      "source": "octopus.gif",
+      "sourceBytes": 1883128,
+      "sourceSha256": "14975dd235e585a4d02215e894f65e0281fbb411ca7373d05a9ac28790da6dd1",
+      "thumb": "thumbs/octopus.gif",
+      "thumbBytes": 484358
+    },
+    {
+      "name": "phosphor",
+      "source": "phosphor.png",
+      "sourceBytes": 756,
+      "sourceSha256": "4e1429e1a1ed52df5e3b8b0b1af213570997df27ce0d94472e427e0cea9fc0d0",
+      "thumb": null,
+      "thumbBytes": null
+    },
+    {
+      "name": "rain",
+      "source": "rain.gif",
+      "sourceBytes": 477851,
+      "sourceSha256": "b960f054be1721c959300c0055c9d21ba9e3727d49ba4a584e76ee5b5312e82f",
+      "thumb": "thumbs/rain.gif",
+      "thumbBytes": 160854
+    },
+    {
+      "name": "skyline",
+      "source": "skyline.gif",
+      "sourceBytes": 2525427,
+      "sourceSha256": "d6c40b40e10b652ab1f78e5f1671a20e0c021104f273ba18dac894e9ea07819a",
+      "thumb": "thumbs/skyline.gif",
+      "thumbBytes": 497416
+    },
+    {
+      "name": "snowday",
+      "source": "snowday.gif",
+      "sourceBytes": 523354,
+      "sourceSha256": "9b10eeeccb1817db8b352a7dea394270750c1d4a3687ccc744dc61f20a9f8b82",
+      "thumb": "thumbs/snowday.gif",
+      "thumbBytes": 198290
+    },
+    {
+      "name": "sober",
+      "source": "sober.png",
+      "sourceBytes": 904,
+      "sourceSha256": "1c8e613fc6cfcc88928848b17f25b14339f7fc2a15d59c09ea680ff21e54642d",
+      "thumb": null,
+      "thumbBytes": null
+    },
+    {
+      "name": "tombraider",
+      "source": "tombraider.gif",
+      "sourceBytes": 2526175,
+      "sourceSha256": "8309a28fa03fe20216e1c5ccf5254b90f11fa38e4e1d58ae5fe6ebddd39bb700",
+      "thumb": "thumbs/tombraider.gif",
+      "thumbBytes": 770691
+    },
+    {
+      "name": "umbrella",
+      "source": "umbrella.gif",
+      "sourceBytes": 2896327,
+      "sourceSha256": "573604c019e0cf609cb4b7ca0a46f74033bd0e4b7ebfffbb88b007508b5de915",
+      "thumb": "thumbs/umbrella.gif",
+      "thumbBytes": 277910
+    }
+  ],
+  "width": 320
+}
