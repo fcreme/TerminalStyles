@@ -1731,7 +1731,7 @@ function Invoke-TerminalStyle {
     # below -- it used to be two Write-Hosts right at this line, and the
     # picker's own Clear-Host (pwsh emits ESC[3J ESC[H ESC[2J, and ESC[3J erases
     # the scrollback) took both of them a few hundred bytes later. Constant for
-    # the life of the picker, like $unreadableNote and $backupNote, so the
+    # the life of the picker, like $unreadableNote and $keptCopyNote, so the
     # in-place redraw keeps a fixed height.
     $capabilityNote = Get-PickerCapabilityNote -Kind $termKind -UseSettingsFile $useSettingsFile
 
@@ -1982,26 +1982,24 @@ function Invoke-TerminalStyle {
     # skips ConvertFrom-Json + Merge + ConvertTo-Json (~100ms per cycle).
     $mergedCache = @{}
 
-    # On-disk rolling backup before any preview write. The picker reverts in
-    # memory on Esc, but a hard kill mid-preview would otherwise leave the
-    # last-previewed theme with no recoverable original; this .bak (same one the
-    # direct-apply/reset paths roll) is that recovery copy.
-    # Crash-recovery copy -- only meaningful when a settings.json exists.
-    # Through the one writer, so there is a single place that knows a backup
-    # may only be taken once the operation is possible -- and so a BOM survives,
-    # which the WriteAllText round-trip this replaced would have dropped. The
-    # target was validated well above; $resolvedForBackup carries that proof.
-    # A failure here was swallowed by `catch { }`, so the picker previewed and
-    # applied over a .bak still holding the state from the user's last real
-    # apply -- and with -Quiet the failed and successful backups produce
-    # byte-identical output. Captured into a note the frame paints, because
-    # everything printed above the menu is wiped by its Clear-Host.
-    $backupNote = $null
+    # The first copy of settings.json, taken as the picker opens: the file as
+    # it was before tstyles' first change to it, kept beside it as
+    # settings.json.bak-<stamp>, once, and never changed or deleted -- so
+    # taking it here spends nothing (Save-WTSettingsKeptCopy).
+    # The rolling .bak is not rolled here any more. It was, as crash recovery,
+    # and that spent the undo of the user's last apply on browsing: open the
+    # picker, press Esc, and the .bak held the file as it is now. Crash
+    # recovery is the preview session's own record copy (Write-FilePreview),
+    # and Enter rolls the .bak from that copy ($backupFoundFile, below). The
+    # note is painted inside the frame: everything printed above the menu is
+    # wiped by its Clear-Host.
+    $keptCopyNote = $null
     $backupFoundFile = $null
     if ($useSettingsFile) {
+        $keptCopyNote = Get-WTSettingsKeptCopyNote -Result (Save-WTSettingsKeptCopy -Path $settingsPath) -By picker
+        # The target was validated well above; $resolvedForBackup carries that
+        # proof to Save-SettingsBackup, which will not roll the .bak without it.
         $resolvedForBackup = Resolve-WTProfileTarget -Settings $originalSettings -TargetName $Target
-        try { Save-SettingsBackup -Path $settingsPath -ResolvedTarget $resolvedForBackup -Quiet }
-        catch { $backupNote = Get-BackupFailureNote -Reason "$_" -InFrame }
         # Enter's .bak: the file as the picker found it, which
         # Complete-FilePreview -BeforeChange hands over -- the session's own
         # copy, byte for byte -- before the commit writes, and only when the
@@ -2155,7 +2153,7 @@ function Invoke-TerminalStyle {
             # $renderHomeY.
             $notes = 0
             if ($unreadableNote) { $notes++ }
-            if ($backupNote)     { $notes++ }
+            if ($keptCopyNote)   { $notes++ }
             if ($capabilityNote) { $notes++ }
             $wh = 0
             try { $wh = [Console]::WindowHeight } catch { $wh = 0 }
@@ -2225,7 +2223,7 @@ function Invoke-TerminalStyle {
             # means saying it above the frame, where the Clear-Host wipes it.
             # Like $unreadableNote it is decided once, before the loop, so the
             # frame's height is still identical on every redraw.
-            if ($backupNote) { Write-Host "$el$hintColor$backupNote$resetColor" }
+            if ($keptCopyNote) { Write-Host "$el$hintColor$keptCopyNote$resetColor" }
             # Third note, same reason, and the one that was outside the frame
             # for longest: what this terminal cannot render. Also decided once,
             # before the loop, so the frame's height is identical every redraw.

@@ -160,10 +160,12 @@ Describe 'README claims that the code can settle' {
     }
 
     It 'does not claim the picker skips the rolling backup' {
-        # The picker writes one before its first preview -- Invoke-TerminalStyle
-        # calls Save-SettingsBackup, which copies settings.json to "<path>.bak".
-        # The README said the opposite, which would have talked someone out of a
-        # recovery path that exists.
+        # The picker rolls one at Enter -- Invoke-TerminalStyle calls
+        # Save-SettingsBackup -From the copy of the file it found, which writes
+        # "<path>.bak" (it rolled one as it opened, before the first preview,
+        # until opening and pressing Esc stopped spending the undo). The README
+        # once said the picker writes none, which would have talked someone out
+        # of a recovery path that exists.
         #
         # This assertion used to sit behind `if ($src -match '\$settingsPath\.bak')`
         # -- a probe of Invoke-TerminalStyle's OWN SOURCE TEXT. The picker's
@@ -186,7 +188,7 @@ Describe 'README claims that the code can settle' {
         $section | Should -Match '(?i)picker' `
             -Because 'a section that never mentions the picker would make the check below vacuous'
         $section | Should -Not -Match '(?i)picker[^.]{0,80}\b(does not|doesn''t|never|skips)\b' `
-            -Because 'the picker rolls settings.json.bak before its first preview'
+            -Because "the picker's Enter rolls settings.json.bak from the file it found"
     }
 
     It 'names every command that spends the rolling backup' {

@@ -1391,11 +1391,15 @@ function Invoke-TerminalStyleTune {
         foreach ($notice in (Get-TuneSeedNotice -Seed $seed)) {
             Write-Host ($ui.($notice.Tone) + $notice.Text + $ui.Reset)
         }
-        # The rolling backup could not be taken. Said HERE, and not where it
-        # happened: this menu Clear-Host's on every redraw, so the line printed
-        # beside the failure is wiped before a human can read it -- the same
-        # reason the update notice is held back to the end.
-        if ($backupNote) { Write-Host ($ui.Warn + $backupNote + $ui.Reset) }
+        # The first copy of settings.json, taken (or not) as the tuner opened.
+        # Said HERE, and not where it happened: this menu Clear-Host's on every
+        # redraw, so a line printed there is wiped before a human can read it --
+        # the same reason the update notice is held back to the end. A failure
+        # ("  ! ...") in the warning colour; a copy taken, quietly.
+        if ($keptCopyNote) {
+            $noteColor = if ($keptCopyNote.TrimStart().StartsWith('!')) { $ui.Warn } else { $ui.Dim }
+            Write-Host ($noteColor + $keptCopyNote + $ui.Reset)
+        }
         Write-Host ""
         $rows = @(Get-TuneKnobRow -Brightness $brightness -Saturation $saturation `
             -Opacity $opacity -FontFace $fontFace -FontSize $fontSize)
@@ -1411,22 +1415,17 @@ function Invoke-TerminalStyleTune {
         Write-Host ""
     }
 
-    # On-disk rolling backup before any preview write, so a hard kill mid-tune
-    # leaves a recoverable copy (the in-memory $originalJson snapshot dies with
-    # the process). Same rolling .bak the direct-apply/reset paths write.
-    # Crash-recovery copy -- only meaningful where a settings.json is written.
-    # Same single writer as the picker and the direct apply.
-    # A failure here was swallowed by `catch { }`: the preview writes went
-    # ahead over a .bak still holding the state from the user's last real apply,
-    # and nothing said so -- with -Quiet the failed and successful backups
-    # produce byte-identical output. Captured into a note $drawMenu paints
-    # inside the frame instead, because anything printed from here is wiped by
-    # the menu's own Clear-Host.
-    $backupNote = $null
+    # The first copy of settings.json, taken as the tuner opens: kept beside it
+    # as settings.json.bak-<stamp>, once, and never changed or deleted, so
+    # taking it here spends nothing (Save-WTSettingsKeptCopy). The rolling .bak
+    # is not rolled here any more: Esc changes nothing, and the save rolls it
+    # through Apply-StyleDirect once the preview is out of the file. Crash
+    # recovery is the preview session's own record copy. The note is painted
+    # by $drawMenu inside the frame, because anything printed from here is
+    # wiped by the menu's own Clear-Host.
+    $keptCopyNote = $null
     if ($tuneUsesSettings) {
-        $resolvedForBackup = Resolve-WTProfileTarget -Settings $originalSettings -TargetName $target
-        try { Save-SettingsBackup -Path $settingsPath -ResolvedTarget $resolvedForBackup -Quiet }
-        catch { $backupNote = Get-BackupFailureNote -Reason "$_" -InFrame }
+        $keptCopyNote = Get-WTSettingsKeptCopyNote -Result (Save-WTSettingsKeptCopy -Path $settingsPath) -By tuner
     }
 
     [Console]::CursorVisible = $false

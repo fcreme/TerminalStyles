@@ -187,21 +187,22 @@ target has been resolved and found valid.
     }
 }
 
-Describe 'only a redraw loop takes the backup quietly' {
+Describe 'only the picker takes the backup quietly' {
     # -Quiet suppresses "Backed up settings to: <path>", and its own docstring
-    # scopes it: "The picker, the tuner and the creator take this as
-    # crash-recovery behind a menu that redraws every frame; announcing it
-    # would be noise." Nothing
-    # enforced that, so `tstyles font` -- a linear one-shot command with ordinary
-    # line output -- inherited the silence without the reason for it, spent the
-    # single rolling .bak, and printed only "Applied '<family>' to '<target>'".
+    # scopes it: the picker's Enter commits before its screen clear, so a line
+    # printed there would be wiped unread, and a failure comes back on the
+    # commit's result instead. Nothing enforced the rule, so `tstyles font` --
+    # a linear one-shot command with ordinary line output -- inherited the
+    # silence without the reason for it, spent the single rolling .bak, and
+    # printed only "Applied '<family>' to '<target>'".
     #
-    # The rule is in prose in one place and applied in five others, which is the
-    # shape this project keeps finding. This is the lint for it.
-    # The creator (`tstyles create`) is the third: its pages redraw on every
-    # key too, and it says a failed backup inside its frame.
-    It 'passes -Quiet only from the picker loop, the tuner and the creator' {
-        $allowed = @('Invoke-TerminalStyle', 'Invoke-TerminalStyleTune', 'Invoke-TerminalStyleCreate')
+    # The rule is in prose in one place and applied in others, which is the
+    # shape this project keeps finding. This is the lint for it. The tuner and
+    # the creator took the .bak quietly as they opened, until that roll was
+    # dropped: opening a menu and pressing Esc changes nothing, and their saves
+    # roll it through Apply-StyleDirect, which says so.
+    It 'passes -Quiet only from the picker' {
+        $allowed = @('Invoke-TerminalStyle')
 
         $repoRoot = Split-Path $PSScriptRoot -Parent
         $files = Get-ChildItem -LiteralPath $repoRoot -Recurse -Filter '*.ps1' -File |
@@ -229,7 +230,7 @@ Describe 'only a redraw loop takes the backup quietly' {
         }
 
         $callSites  | Should -BeGreaterThan 2 -Because 'the lint must actually be finding call sites'
-        $quietSites.Count | Should -BeGreaterThan 0 -Because 'the two redraw loops still take it quietly'
+        $quietSites.Count | Should -BeGreaterThan 0 -Because "control: the picker's Enter still takes it quietly"
         @($quietSites | Where-Object { $_ -notin $allowed }) -join ', ' | Should -BeNullOrEmpty -Because @'
 -Quiet exists for a menu that redraws every frame. Any other command spends the
 user's single rolling settings.json.bak without a word on screen.

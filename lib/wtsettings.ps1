@@ -1017,7 +1017,8 @@ function Get-BackupFailureNote {
     What a caller says when the rolling settings.json.bak could NOT be taken.
 
     .DESCRIPTION
-    One sentence, in one place, for the five commands that roll the one .bak.
+    One sentence, in one place, for every write that rolls the one .bak: the
+    apply, the reset and the font writer, and the picker's Enter.
     Three of them said nothing at all: the call sat in `try { ... } catch { }`,
     so a Copy-Item that really failed -- measured with the .bak alone unwritable
     while its directory stayed writable, which is what a sync client, an editor
@@ -1031,9 +1032,10 @@ function Get-BackupFailureNote {
     font.face or the JSONC comments an apply drops, so "the backup could not be
     taken" and "the backup was taken" must not be the same outcome.
 
-    -InFrame is for the picker and the tuner, whose menus Clear-Host on every
-    redraw: a line printed where the failure happened is wiped unread, so theirs
-    is phrased as a standing state and painted inside the frame.
+    -InFrame is for the picker's Enter, which rolls the .bak before its screen
+    clear: the line is printed after the clear (Show-FilePreviewResult, and the
+    picker's finally), so it is phrased as a standing state rather than as
+    something happening now.
     #>
     [CmdletBinding()]
     param(
