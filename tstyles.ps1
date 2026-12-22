@@ -2429,7 +2429,7 @@ function Invoke-TerminalStyle {
             Clear-Host
             if ($pickerState.SettingsRestoreError -and -not ($pickerState.SettingsRestore -and $pickerState.SettingsRestore.Arm -eq 'merge')) {
                 Show-SettingsRestoreFailure -Reason $pickerState.SettingsRestoreError -SettingsPath $settingsPath `
-                    -By picker -BackupTaken:(-not $backupNote)
+                    -By picker -FoundCopy (Get-FilePreviewFoundCopy -Session $settingsSession)
             } elseif (-not $pickerState.SettingsRestoreError) {
                 Write-Host "Reverted." -ForegroundColor Yellow
             }
@@ -2740,7 +2740,7 @@ function Invoke-TerminalStyle {
                 try { & $restoreOriginalLook } catch { }
                 if ($pickerState.SettingsRestoreError -and -not ($pickerState.SettingsRestore -and $pickerState.SettingsRestore.Arm -eq 'merge')) {
                     Show-SettingsRestoreFailure -Reason $pickerState.SettingsRestoreError -SettingsPath $settingsPath `
-                        -By picker -BackupTaken:(-not $backupNote)
+                        -By picker -FoundCopy (Get-FilePreviewFoundCopy -Session $settingsSession)
                 }
                 Show-VSCodeRestoreResult -Result $pickerState.VSCodeRestore
                 $srf = $pickerState.SettingsRestore

@@ -514,7 +514,7 @@ function Invoke-TerminalStyleCreate {
                 $sr = $createState.SettingsRestore
                 if ($revert -eq 'failed' -and (& $restoreFailedHere)) {
                     Show-SettingsRestoreFailure -Reason $createState.SettingsRestoreError -SettingsPath $settingsPath `
-                        -By creator -BackupTaken:(-not $backupNote) -Unchecked:([bool]$createState.SettingsRestoreUnchecked)
+                        -By creator -FoundCopy (Get-FilePreviewFoundCopy -Session $session) -Unchecked:([bool]$createState.SettingsRestoreUnchecked)
                 } elseif ($revert -ne 'failed' -and (-not $sr -or $sr.Status -eq 'restored')) {
                     Write-Host "Cancelled. Your terminal is back as it was." -ForegroundColor Yellow
                 } else {
@@ -594,7 +594,7 @@ function Invoke-TerminalStyleCreate {
             try { $finalRevert = & $restoreLook } catch { }
             if ($finalRevert -eq 'failed' -and (& $restoreFailedHere)) {
                 Show-SettingsRestoreFailure -Reason $createState.SettingsRestoreError -SettingsPath $settingsPath `
-                    -By creator -BackupTaken:(-not $backupNote) -Unchecked:([bool]$createState.SettingsRestoreUnchecked)
+                    -By creator -FoundCopy (Get-FilePreviewFoundCopy -Session $session) -Unchecked:([bool]$createState.SettingsRestoreUnchecked)
             }
         }
         if (Test-Path -LiteralPath $scratchSession) {

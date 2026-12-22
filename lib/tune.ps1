@@ -1556,7 +1556,7 @@ function Invoke-TerminalStyleTune {
                         Clear-Host
                         if ($revert -eq 'failed' -and -not ($tuneState.SettingsRestore -and $tuneState.SettingsRestore.Arm -eq 'merge')) {
                             Show-SettingsRestoreFailure -Reason $tuneState.SettingsRestoreError -SettingsPath $settingsPath `
-                                -By tuner -BackupTaken:(-not $backupNote) -Unchecked:([bool]$tuneState.SettingsRestoreUnchecked)
+                                -By tuner -FoundCopy (Get-FilePreviewFoundCopy -Session $settingsSession) -Unchecked:([bool]$tuneState.SettingsRestoreUnchecked)
                         } elseif ($revert -ne 'failed') {
                             Write-Host "Reverted." -ForegroundColor Yellow
                         }
@@ -1666,7 +1666,7 @@ function Invoke-TerminalStyleTune {
             if ($revert -eq 'failed' -and -not ($tuneState.SettingsRestore -and $tuneState.SettingsRestore.Arm -eq 'merge')) {
                 Write-Host "  Nothing saved." -ForegroundColor Yellow
                 Show-SettingsRestoreFailure -Reason $tuneState.SettingsRestoreError -SettingsPath $settingsPath `
-                    -By tuner -BackupTaken:(-not $backupNote) -Unchecked:([bool]$tuneState.SettingsRestoreUnchecked)
+                    -By tuner -FoundCopy (Get-FilePreviewFoundCopy -Session $settingsSession) -Unchecked:([bool]$tuneState.SettingsRestoreUnchecked)
             } elseif ($revert -ne 'failed') {
                 Write-Host "  Reverted (nothing saved)." -ForegroundColor Yellow
             } else {
@@ -1740,7 +1740,7 @@ function Invoke-TerminalStyleTune {
             if ($restoreBaseLook) { try { $finalRevert = & $restoreBaseLook } catch { } }
             if ($finalRevert -eq 'failed' -and -not ($tuneState.SettingsRestore -and $tuneState.SettingsRestore.Arm -eq 'merge')) {
                 Show-SettingsRestoreFailure -Reason $tuneState.SettingsRestoreError -SettingsPath $settingsPath `
-                    -By tuner -BackupTaken:(-not $backupNote) -Unchecked:([bool]$tuneState.SettingsRestoreUnchecked)
+                    -By tuner -FoundCopy (Get-FilePreviewFoundCopy -Session $settingsSession) -Unchecked:([bool]$tuneState.SettingsRestoreUnchecked)
             }
         }
         # Recursive and forced, so prove the target is really under the scratch

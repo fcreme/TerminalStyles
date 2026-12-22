@@ -1058,20 +1058,27 @@ function Show-SettingsRestoreFailure {
     both printed "Reverted." whether or not that write landed. It now stops at
     the writer's own error, so the exit can say which happened.
 
-    -BackupTaken says the session took settings.json.bak when it opened, so
-    that copy is the file as it found it, and this prints the Copy-Item that
-    puts it back. Without it, the .bak still holds the last real apply's state,
-    and pointing at it would undo more than the session. -Unchecked is for a
-    put-back the tuner could not read back afterwards: it cannot say whether
-    the file is back. Paths are single-quoted with any ' doubled, so the line
-    pastes as it is.
+    -FoundCopy is the session's own copy of the file as it found it
+    (Get-FilePreviewFoundCopy), and this prints the Copy-Item that puts it
+    back. It is not settings.json.bak: that is rolled by the writes that
+    commit, not as a session opens, so it holds the file before the last
+    change, which may be older than the session. The copy stays with its
+    record when a put-back fails, so the next command that writes
+    settings.json puts the file back too -- these callers print this only
+    then, not when the file changed under the session. Without a copy there
+    is nothing to point at. -Unchecked is for a put-back the tuner could not
+    read back afterwards: it cannot say whether the file is back. Paths are
+    single-quoted through EscapeSingleQuotedStringContent, as install.ps1's
+    loader line is: it doubles ' and the curly quotes PowerShell also reads
+    as single quotes (U+2018 to U+201B), so a path like O'Brien's with
+    either kind of apostrophe pastes as it is.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][AllowEmptyString()][string]$Reason,
         [Parameter(Mandatory)][string]$SettingsPath,
         [Parameter(Mandatory)][ValidateSet('picker', 'tuner', 'creator')][string]$By,
-        [switch]$BackupTaken,
+        [string]$FoundCopy,
         [switch]$Unchecked
     )
 
@@ -1082,14 +1089,14 @@ function Show-SettingsRestoreFailure {
     } else {
         Write-Host "  settings.json is not back as the $By found it." -ForegroundColor Yellow
     }
-    if ($BackupTaken) {
-        $quote = { param([string]$s) "'" + $s.Replace("'", "''") + "'" }
-        Write-Host "  The copy it took when it opened is settings.json.bak, beside it. To put that back:" -ForegroundColor Yellow
+    if ($FoundCopy) {
+        $quote = { param([string]$s) "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($s) + "'" }
+        Write-Host ("  The {0} kept a copy of the file as it found it, at {1}. To put that back:" -f $By, $FoundCopy) -ForegroundColor Yellow
         Write-Host ("    Copy-Item -LiteralPath {0} -Destination {1} -Force" -f
-                    (& $quote ($SettingsPath + '.bak')), (& $quote $SettingsPath)) -ForegroundColor Cyan
+                    (& $quote $FoundCopy), (& $quote $SettingsPath)) -ForegroundColor Cyan
+        Write-Host "  The next tstyles command that writes settings.json puts it back too." -ForegroundColor Yellow
     } else {
-        Write-Host "  And settings.json.bak could not be taken when it opened," -ForegroundColor Yellow
-        Write-Host "  so it does not hold that copy either." -ForegroundColor Yellow
+        Write-Host ("  And the {0} kept no copy of the file as it found it." -f $By) -ForegroundColor Yellow
     }
 }
 
