@@ -850,6 +850,102 @@ function Write-AmbiguousTargetNote {
     }
 }
 
+function Save-WTSettingsKeptCopy {
+    <#
+    .SYNOPSIS
+    The first copy of settings.json: settings.json.bak-<stamp>, taken once and
+    never changed or deleted. @{ Status; Path; Reason }, and never throws.
+
+    .DESCRIPTION
+    settings.json is the user's file, and the one rolling .bak is overwritten
+    by every write: after an apply, a second apply and a reset, nothing kept
+    still held their own colour scheme, font or JSONC comments. Every other
+    user-owned file has a first-touch copy (Save-FirstTouchBackup); this is
+    settings.json's.
+
+    A first touch is told by the folder, not a record in the data root: any
+    FILE named settings.json.bak-* beside it -- an earlier copy, or one
+    apply.ps1 took -- means one is there already ('exists'). A user who deletes
+    it gets a new one at the next change. 'none': there is no settings.json.
+
+    Copied to a temporary name outside that pattern and then moved onto the
+    final one, so a copy cut short never leaves a truncated settings.json.bak-*
+    that would count as the copy and stop every later one. [System.IO.File]
+    rather than Copy-Item: the bytes are the file's, a BOM included. The stamp
+    is formatted with the invariant culture, whose calendar is Gregorian.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Path)
+
+    $out = @{ Status = 'exists'; Path = $null; Reason = $null }
+    $tmp = $null
+    try {
+        if (-not [System.IO.File]::Exists($Path)) {
+            $out.Status = 'none'
+            return $out
+        }
+        $full = [System.IO.Path]::GetFullPath($Path)
+        $prefix = [System.IO.Path]::GetFileName($full) + '.bak-'
+        foreach ($f in [System.IO.Directory]::GetFiles([System.IO.Path]::GetDirectoryName($full))) {
+            if ([System.IO.Path]::GetFileName($f).StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                return $out
+            }
+        }
+        $dest = $full + '.bak-' + (Get-Date).ToString('yyyyMMdd-HHmmss', [cultureinfo]::InvariantCulture)
+        $tmp = '{0}.tstyles-keep-{1}.tmp' -f $full, [guid]::NewGuid().ToString('n')
+        [System.IO.File]::Copy($full, $tmp)
+        [System.IO.File]::Move($tmp, $dest)
+        $tmp = $null
+        $out.Status = 'taken'
+        $out.Path = $dest
+    } catch {
+        $out.Status = 'failed'
+        $out.Reason = $_.Exception.GetBaseException().Message
+        if ($tmp -and [System.IO.File]::Exists($tmp)) {
+            try { [System.IO.File]::Delete($tmp) } catch { }
+        }
+    }
+    return $out
+}
+
+function Get-WTSettingsKeptCopyNote {
+    <#
+    .SYNOPSIS
+    What to say about Save-WTSettingsKeptCopy's result: one line, or $null when
+    there is nothing to say ('exists', 'none').
+
+    .DESCRIPTION
+    Without -By, the line a committed write prints as it takes the copy. With
+    -By, the note the picker, the tuner or the creator paints in its frame:
+    each takes the copy as it opens, and a line printed there is wiped by the
+    menu's Clear-Host. A failed note starts with "  ! ", as the frames' other
+    warnings do. No line calls the copy "the original": for a user updating
+    from a version that did not keep one, it holds the file as it was at
+    their first change after the update.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][hashtable]$Result,
+        [ValidateSet('picker', 'tuner', 'creator')][string]$By
+    )
+    switch ($Result.Status) {
+        'taken' {
+            if ($By) {
+                return ('  Kept a copy of settings.json as the {0} found it, beside it: {1}' -f
+                        $By, [System.IO.Path]::GetFileName($Result.Path))
+            }
+            return ('Kept a copy of settings.json as it was before this change: {0} (tstyles never changes or deletes it)' -f $Result.Path)
+        }
+        'failed' {
+            if ($By) {
+                return ('  ! Could not keep a copy of settings.json as the {0} found it ({1})' -f $By, $Result.Reason)
+            }
+            return ('Warning: could not keep a copy of settings.json before this change ({0}); tstyles tries again the next time it writes the file.' -f $Result.Reason)
+        }
+    }
+    return $null
+}
+
 function Save-SettingsBackup {
     <#
     .SYNOPSIS
@@ -870,22 +966,46 @@ function Save-SettingsBackup {
 
     Copy-Item rather than a read/write round-trip, so the bytes are preserved
     exactly -- a BOM included.
+
+    Every write that is not a preview passes here, so this is also where the
+    first copy is taken (Save-WTSettingsKeptCopy), after the same check: a
+    command that does nothing leaves no new file either. Its line is printed
+    even with -Quiet: it happens once, and the user is told the copy exists.
+
+    -From copies that file to the .bak instead of $Path. It is for the
+    picker's Enter, whose settings.json holds its last preview by then: the
+    .bak is the file as the picker found it, from the copy its session keeps.
+    No first copy is taken with -From -- the picker took it as it opened, and
+    the file on disk is a preview.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Path,
         # The result of Resolve-WTProfileTarget for the operation about to run.
         [Parameter(Mandatory)][AllowNull()]$ResolvedTarget,
-        # The picker, the tuner and the creator take this as crash-recovery
-        # behind a menu that redraws every frame; announcing it would be noise.
-        [switch]$Quiet
+        # The picker's Enter: it commits before its screen clear, so a line
+        # printed here would be wiped unread. A failure comes back on the
+        # commit's result instead (Complete-FilePreview -BeforeChange).
+        [switch]$Quiet,
+        [string]$From
     )
 
     if (-not $ResolvedTarget -or -not $ResolvedTarget.Ok) {
         throw "Save-SettingsBackup called before the target was known to be valid. This is a bug: the backup consumes the user's undo, so it must be taken only once the operation is known to be possible."
     }
 
-    Copy-Item -LiteralPath $Path -Destination "$Path.bak" -Force -ErrorAction Stop
+    $source = $Path
+    if ($From) {
+        $source = $From
+    } else {
+        $kept = Save-WTSettingsKeptCopy -Path $Path
+        $note = Get-WTSettingsKeptCopyNote -Result $kept
+        if ($note) {
+            $color = if ($kept.Status -eq 'failed') { 'Yellow' } else { 'Gray' }
+            Write-Host $note -ForegroundColor $color
+        }
+    }
+    Copy-Item -LiteralPath $source -Destination "$Path.bak" -Force -ErrorAction Stop
     if (-not $Quiet) {
         Write-Host "Backed up settings to: $Path.bak" -ForegroundColor Gray
     }

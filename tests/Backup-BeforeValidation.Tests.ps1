@@ -130,6 +130,10 @@ Describe 'Save-SettingsBackup makes the rule structural' {
 
             { Save-SettingsBackup -Path $p -ResolvedTarget $bad } | Should -Throw
             Test-Path -LiteralPath "$p.bak" | Should -BeFalse
+            # Nor the first copy it takes on the way: a command that turns out
+            # to do nothing leaves no new file beside settings.json.
+            @([System.IO.Directory]::GetFiles($TestDrive) | Where-Object {
+                [System.IO.Path]::GetFileName($_).StartsWith('s.json.bak-') }).Count | Should -Be 0
         }
 
         It 'writes the backup once the target resolves' {
