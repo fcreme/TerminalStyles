@@ -293,6 +293,29 @@ function Restore-FilePreview {
     return $out
 }
 
+function Get-FilePreviewFoundCopy {
+    <#
+    .SYNOPSIS
+    The copy of the file as the session found it -- the record's .original --
+    while that record is still this session's; else $null.
+
+    .DESCRIPTION
+    One answer for both of its readers: the picker's Enter rolls the .bak from
+    it (Complete-FilePreview -BeforeChange), and a failed undo prints the
+    Copy-Item that puts it back (Show-SettingsRestoreFailure -FoundCopy). A
+    session that wrote no preview took no copy. A record another session
+    holds names that session's copy, not this one's, and a session that ended
+    dropped its own.
+    #>
+    [CmdletBinding()]
+    param([AllowNull()][hashtable]$Session)
+    if (-not $Session -or -not $Session.Recorded) { return $null }
+    $p = Get-FilePreviewRecordPath -Kind $Session.Kind -Path $Session.Path
+    if (-not [System.IO.File]::Exists($p.Original)) { return $null }
+    if (-not (Test-FilePreviewRecordOurs -Session $Session)) { return $null }
+    return $p.Original
+}
+
 function Complete-FilePreview {
     <#
     .SYNOPSIS
@@ -314,13 +337,25 @@ function Complete-FilePreview {
 
     WezTerm: the publish that follows Enter writes the module itself, so this
     only drops the session's record.
+
+    -BeforeChange is handed one path, once, when the file this commit leaves
+    differs from the file the session found -- before the file is written and
+    before the record and its copy go. The path is the session's copy of the
+    file as found (Get-FilePreviewFoundCopy), byte for byte, while there is
+    one; else settings.json itself, which nothing has written yet. The picker
+    rolls settings.json.bak from it: the undo of an Enter is the file the
+    picker found, and an Enter that leaves that file as it was spends no undo.
+    A throw from it is kept on the result as BackupReason and the commit goes
+    on: a .bak that cannot be written has never stopped a write.
     #>
     [CmdletBinding()]
     param(
         [AllowNull()][hashtable]$Session,
-        [scriptblock]$Merge
+        [scriptblock]$Merge,
+        [scriptblock]$BeforeChange
     )
-    $out = @{ Event = 'commit'; Status = 'done'; Kind = $null; By = $null; Path = $null; Kept = @(); Reason = $null; Style = $null }
+    $out = @{ Event = 'commit'; Status = 'done'; Kind = $null; By = $null; Path = $null; Kept = @(); Reason = $null; Style = $null
+              BackupReason = $null }
     if (-not $Session) { return $out }
     $out.Kind = $Session.Kind; $out.By = $Session.By; $out.Path = $Session.Path
     if ($Session.Kind -eq 'WezTerm') {
@@ -333,12 +368,26 @@ function Complete-FilePreview {
         $now = Read-FilePreviewText -Path $Session.Path
         $expected = $Session.LastWrittenText
         if ($null -eq $expected) { $expected = $Session.OriginalText }
+
+        $fromPath = Get-FilePreviewFoundCopy -Session $Session
+        $fromText = $Session.OriginalText
+        if (-not $fromPath) { $fromPath = $Session.Path; $fromText = $now }
+        $beforeWrite = {
+            param($Final)
+            if ($BeforeChange -and $Final -cne $fromText) {
+                try { & $BeforeChange $fromPath }
+                catch { $out.BackupReason = $_.Exception.GetBaseException().Message }
+            }
+        }
+
         if ((-not $Session.Recorded -or $ours) -and $now -ceq $expected) {
+            $chosen = $now
             if ($Merge) {
                 $chosen = & $Merge $Session.OriginalText
                 if ($null -eq $chosen) { $chosen = $Session.OriginalText }
-                if ($chosen -cne $now) { Write-SettingsAtomic -Path $Session.Path -Json $chosen }
             }
+            & $beforeWrite $chosen
+            if ($chosen -cne $now) { Write-SettingsAtomic -Path $Session.Path -Json $chosen }
             Remove-FilePreviewRecord -Kind $Session.Kind -Path $Session.Path -SessionId $Session.Id
             $Session.LastWrittenText = $null
             return $out
@@ -356,6 +405,7 @@ function Complete-FilePreview {
             $m = & $Merge $base
             if ($null -ne $m) { $final = $m }
         }
+        & $beforeWrite $final
         if ($final -cne $now) {
             Write-SettingsAtomic -Path $Session.Path -Json $final
             $out.Status = 'merged'
@@ -513,5 +563,10 @@ function Show-FilePreviewResult {
         'commit/failed' {
             Write-Host ("  Could not write '{0}' into {1}: {2}" -f $Result.Style, $Result.Path, $Result.Reason) -ForegroundColor Yellow
         }
+    }
+    # The picker's Enter rolls settings.json.bak before it writes, and prints
+    # nothing there: it commits before its screen clear. This is its one line.
+    if ($Result.Event -eq 'commit' -and $Result.BackupReason) {
+        Write-Host (Get-BackupFailureNote -Reason $Result.BackupReason -InFrame) -ForegroundColor Yellow
     }
 }

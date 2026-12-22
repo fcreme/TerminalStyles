@@ -1997,10 +1997,19 @@ function Invoke-TerminalStyle {
     # byte-identical output. Captured into a note the frame paints, because
     # everything printed above the menu is wiped by its Clear-Host.
     $backupNote = $null
+    $backupFoundFile = $null
     if ($useSettingsFile) {
         $resolvedForBackup = Resolve-WTProfileTarget -Settings $originalSettings -TargetName $Target
         try { Save-SettingsBackup -Path $settingsPath -ResolvedTarget $resolvedForBackup -Quiet }
         catch { $backupNote = Get-BackupFailureNote -Reason "$_" -InFrame }
+        # Enter's .bak: the file as the picker found it, which
+        # Complete-FilePreview -BeforeChange hands over -- the session's own
+        # copy, byte for byte -- before the commit writes, and only when the
+        # commit leaves the file different from that.
+        $backupFoundFile = {
+            param($From)
+            Save-SettingsBackup -Path $settingsPath -ResolvedTarget $resolvedForBackup -Quiet -From $From
+        }
     }
 
     # VS Code: ask (once per editor) before the menu takes the screen, and keep
@@ -2476,7 +2485,7 @@ function Invoke-TerminalStyle {
             # `tstyles <name>` would. One that cannot be written applies
             # nothing -- no record, no prompt, no "Style applied".
             $pickedDir = $selectedStyle.FullName
-            $pickerState.SettingsCommit = Complete-FilePreview -Session $settingsSession -Merge {
+            $pickerState.SettingsCommit = Complete-FilePreview -Session $settingsSession -BeforeChange $backupFoundFile -Merge {
                 param($b)
                 Get-StylePreviewJson -OriginalJson $b -StyleDir $pickedDir -TargetName $Target `
                     -BackgroundImage $BackgroundImage -BackgroundImageProvided $bgProvided
@@ -2744,9 +2753,13 @@ function Invoke-TerminalStyle {
         # An error after Enter but before a commit settled: the preview on
         # disk was what was chosen, so its record goes rather than be taken
         # back out by the next command. Complete-FilePreview with no -Merge
-        # does exactly that when the file still holds it.
+        # does exactly that when the file still holds it -- and the .bak is
+        # rolled from the file the picker found, as Enter's commit would have.
         if ($confirmed -and $settingsSession -and -not $pickerState.SettingsCommit) {
-            [void](Complete-FilePreview -Session $settingsSession)
+            $lateCommit = Complete-FilePreview -Session $settingsSession -BeforeChange $backupFoundFile
+            if ($lateCommit.BackupReason) {
+                Write-Host (Get-BackupFailureNote -Reason $lateCommit.BackupReason -InFrame) -ForegroundColor Yellow
+            }
         }
         if ($confirmed -and $wezSession) { [void](Complete-FilePreview -Session $wezSession) }
         # Enter sets $confirmed before the VS Code commit runs, so an error in
