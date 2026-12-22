@@ -2420,6 +2420,7 @@ function Invoke-TerminalStylesUninstall {
         Write-Host "Open a new pwsh tab to confirm the loader is gone." -ForegroundColor Gray
     }
     Write-Host "Windows Terminal's settings.json was NOT modified. If you want its default look" -ForegroundColor Gray
-    Write-Host "back, restore a settings.json.bak-* backup or edit it via WT Settings -> Open JSON file." -ForegroundColor Gray
+    Write-Host "back, restore the first copy tstyles kept beside it (settings.json.bak-<timestamp>)," -ForegroundColor Gray
+    Write-Host "or edit it via WT Settings -> Open JSON file." -ForegroundColor Gray
     Write-Host ""
 }

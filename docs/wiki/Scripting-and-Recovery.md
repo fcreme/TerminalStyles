@@ -25,9 +25,11 @@ into `current-style.ps1` (none with `-KeepPrompt`); it records the style
 for `tstyles current`. It never edits `$PROFILE`: a new tab shows the
 prompt when its `$PROFILE` imports TerminalStyles (the line in
 [Install](Install.md#install), which `tstyles register` adds). Where `tstyles` rolls
-one `settings.json.bak`, it takes a timestamped
+one `settings.json.bak` and keeps one first copy, it takes a timestamped
 `settings.json.bak-<timestamp>` before each change, keeping a full audit
-trail of every run. See `apply.ps1 -?` for the full parameter list.
+trail of every run; the oldest of them is the first copy
+([below](#recovering-from-a-bad-write-to-settingsjson)). See `apply.ps1 -?`
+for the full parameter list.
 
 It edits the `settings.json` of the Windows Terminal it runs in, as
 `tstyles` does. Run outside one — from a scheduled task, say — on a machine
@@ -36,16 +38,37 @@ mean and stops: pass `-SettingsPath`.
 
 ### Recovering from a bad write to `settings.json`
 
-There is exactly ONE rolling backup, `settings.json.bak` (no timestamp),
-in the same directory as the `settings.json` tstyles edited — that of the
-Windows Terminal you ran it in. Every command that writes
-`settings.json` rolls it first: `tstyles <name>`, `tstyles random`,
-`tstyles reset`, `tstyles font <name>`, `tstyles tune`, `tstyles create`,
-and opening the picker (`tstyles` with no arg, which backs up before its
-first preview).
-So it holds the state from immediately before the **most recent** of
-those — a font change or a tune after an apply is what you will get
-back, not the file from before the apply. To restore it:
+tstyles keeps two copies of the `settings.json` it edits, in the same
+directory as that file — the one of the Windows Terminal you ran it in.
+
+**The first copy, `settings.json.bak-<timestamp>`.** Before tstyles first
+changes `settings.json`, it copies the file beside it, byte for byte, and
+says so. The picker, the tuner and the creator take it as they open, so it
+is the file as they found it. There is only ever one: while any
+`settings.json.bak-*` file is in that directory (one `apply.ps1` took
+counts), tstyles takes no other, and it never changes or deletes the one
+there. It keeps your own `colorScheme`, `font.face` and JSONC comments as
+they were before tstyles changed the file. If you updated from a version
+that did not keep this copy, it was taken at your first change after the
+update, so styles you applied before that may already be in it.
+
+**The rolling backup, `settings.json.bak`.** This one is overwritten: every
+command that changes `settings.json` copies the file to it first, so it
+holds the file from immediately before the **most recent** of these:
+
+- `tstyles <name>`, `tstyles random` and `tstyles reset`;
+- `tstyles font`, with a name or by Enter in its picker;
+- saving in `tstyles tune` or `tstyles create`;
+- Enter in the picker (`tstyles` with no arg) — the copy is of the file as
+  the picker found it, not of its last preview;
+- `tstyles delete`, when the style it deletes is the one in use (it resets
+  it, or applies the bundled style of that name again), or when the style in
+  use was tuned from it and shows its background (it applies that style
+  again).
+
+Opening the picker, the tuner or the creator leaves it as it is, and so
+does Esc in them. A font change or a tune after an apply is what this copy
+gives back, not the file from before the apply. To put it back:
 
 ```powershell
 # Stable's. Preview and Canary keep theirs in their own package folders under
@@ -57,29 +80,41 @@ $wt = "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalS
 Copy-Item "$wt.bak" $wt -Force
 ```
 
+To put the first copy back instead — the file from before tstyles first
+changed it, which also undoes any edit made to the file since:
+
+```powershell
+# $wt as above. The oldest copy, by the timestamp in its name:
+Get-ChildItem "$wt.bak-*" | Sort-Object Name | Select-Object -First 1 | Copy-Item -Destination $wt -Force
+```
+
 Windows Terminal's Settings → Open JSON file opens the one in use, and
 `tstyles <name>`, `random`, `reset` and `font` print the backup's path as
-they take it (`Backed up settings to: ...`). If the write itself then
-fails — a read-only `settings.json`, or one another program has locked — the
-command stops at `Could not write <path>: <reason>`. It prints no success line
-and leaves the style record and your prompt as they were; the `.bak` it has
-just taken is a copy of the file as it still is.
+they take it (`Backed up settings to: ...`), and the first copy's when they
+take that
+(`Kept a copy of settings.json as it was before this change: ...`). If the
+write itself then fails — a read-only `settings.json`, or one another
+program has locked — the command stops at `Could not write <path>: <reason>`.
+It prints no success line and leaves the style record and your prompt as
+they were; the `.bak` it has just taken is a copy of the file as it still
+is.
 
 `tstyles reset` is not a substitute: it removes the fields a style
 added, but it cannot put back what the style overwrote — your own
 `colorScheme`, your `font.face`, or the JSONC comments a successful
-apply drops when it re-serializes the file. The `.bak` is the only
-route back to those.
+apply drops when it re-serializes the file. The two copies are the route
+back to those: the `.bak` until the next command that writes the file, and
+the first copy for as long as you keep it.
 
-The picker and the tuner do not need this file to undo a preview: Esc puts
-back the exact bytes they found — unless `settings.json` cannot be written
-at that moment, when it says so instead of "Reverted." and prints the
-`Copy-Item` that puts this `.bak` back. If one ends without Enter or Esc —
-the tab is closed, or the process is killed — the copy it keeps of the file
-it found is still in the data root, and the next tstyles command that writes
-`settings.json` puts that file back before it reads it or rolls this backup,
-and says so. If `settings.json` has changed since, it is left as it is, and
-the file the picker found is moved beside it as
+The picker and the tuner do not need either copy to undo a preview: Esc
+puts back the exact bytes they found — unless `settings.json` cannot be
+written at that moment, when it says so instead of "Reverted." and prints
+the `Copy-Item` that puts back the copy of the file they keep in the data
+root. If one ends without Enter or Esc — the tab is closed, or the process
+is killed — that copy is still in the data root, and the next tstyles
+command that writes `settings.json` puts that file back before it reads it
+or rolls the `.bak`, and says so. If `settings.json` has changed since, it
+is left as it is, and the file the picker found is moved beside it as
 `settings.json.preview-<timestamp>`.
 
 `tstyles create` previews through the same kind of session, with the same

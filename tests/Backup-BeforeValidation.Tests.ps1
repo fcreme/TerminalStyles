@@ -327,10 +327,11 @@ Describe 'no caller of the rolling backup swallows its failure' {
 
         $checked | Should -BeGreaterThan 2 -Because 'the lint must actually be finding call sites'
         $offenders -join ', ' | Should -BeNullOrEmpty -Because @'
-there is ONE rolling settings.json.bak and README calls it the only route back to
-a colorScheme, a font.face or the JSONC comments an apply drops. A caller that
-cannot take it must say so -- in the frame, where a redraw loop's message can be
-read, or on the line, for a one-shot command.
+there is ONE rolling settings.json.bak, and the recovery docs name it, beside the
+first copy, as the route back to a colorScheme, a font.face or the JSONC
+comments a write drops. A caller that cannot take it must say so -- after the
+picker's screen clear, where its message can be read, or on the line, for a
+one-shot command.
 '@
     }
 }

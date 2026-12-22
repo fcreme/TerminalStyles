@@ -143,8 +143,10 @@ be taken out, or the record of what was saved cannot be read,
 uninstall says so at the end rather than reporting a clean
 uninstall.
 
-If you want a clean default look back, either restore a
-`settings.json.bak-<timestamp>` file from the folder that holds your Windows
-Terminal's `settings.json`
+If you want a clean default look back, either restore the first copy
+tstyles kept of your Windows Terminal's `settings.json`, the
+`settings.json.bak-<timestamp>` file in the folder that holds it
 (`%LOCALAPPDATA%\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\`
-for Stable), or open WT Settings → "Open JSON file" and edit by hand.
+for Stable), or open WT Settings → "Open JSON file" and edit by hand. That
+copy is the file from before tstyles first changed it; see
+[Recovering from a bad write to `settings.json`](Scripting-and-Recovery.md#recovering-from-a-bad-write-to-settingsjson).

@@ -73,8 +73,10 @@ for the session. See
 
 ### Windows Terminal's `settings.json` is broken
 
-Restore the rolling `settings.json.bak` beside it. It holds the file from
-before the most recent command that wrote it. See
+Restore one of the two copies tstyles keeps beside it: the rolling
+`settings.json.bak` holds the file from before the most recent command that
+wrote it, and the first copy, `settings.json.bak-<timestamp>`, the file from
+before tstyles first changed it. See
 [Recovering from a bad write to `settings.json`](Scripting-and-Recovery.md#recovering-from-a-bad-write-to-settingsjson).
 
 ### I deleted a style by mistake
