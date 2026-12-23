@@ -43,12 +43,12 @@ directory as that file — the one of the Windows Terminal you ran it in.
 
 **The first copy, `settings.json.bak-<timestamp>`.** The first tstyles
 command that changes `settings.json` copies the file beside it first, byte
-for byte, and says so; Enter in the picker copies the file as the picker
-found it, not its last preview. Opening the picker, the tuner or the
-creator takes no copy, and neither does Esc. There is only ever one: while
-any `settings.json.bak-*` file is in that directory (one `apply.ps1` took
-counts), tstyles takes no other, and it never changes or deletes the one
-there. Taken before tstyles' first change, it keeps your own `colorScheme`,
+for byte, and says so; Enter in the picker, and a save in the tuner or the
+creator, copy the file as they found it, not their last preview. Opening
+the picker, the tuner or the creator takes no copy, and neither does Esc.
+tstyles takes only one: while any `settings.json.bak-*` file is in that
+directory (one `apply.ps1` took counts), it takes no other, and it never
+changes or deletes the one there. Taken before tstyles' first change, it keeps your own `colorScheme`,
 `font.face` and JSONC comments as they were. If you updated from a version
 that did not keep this copy, it was taken at your first change after
 updating, so it may already hold a style you applied before, without the
@@ -87,9 +87,10 @@ To put the first copy back instead — which also undoes every change made to
 the file since it was taken, yours included:
 
 ```powershell
-# $wt as above. The oldest copy, by the timestamp in its name. A copy an older
-# apply.ps1 took under a non-Gregorian calendar (ar-SA, fa-IR) sorts first, so
-# check the name it says.
+# $wt as above. The oldest copy, by the timestamp in its name. Names an older
+# apply.ps1 stamped under a non-Gregorian calendar sort out of place (ar-SA and
+# fa-IR first, th-TH last): if the name it says is not the oldest, put that one
+# back the same way.
 $first = Get-ChildItem "$wt.bak-*" | Sort-Object Name | Select-Object -First 1
 if ($first) { Copy-Item -LiteralPath $first.FullName -Destination $wt -Force; "Put back $($first.Name)." }
 else { "There is no settings.json.bak-* copy beside $wt." }

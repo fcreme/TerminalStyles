@@ -36,7 +36,8 @@ Describe 'the docs on the copies of settings.json' {
     It 'the recovery section names the first copy and says tstyles never changes or deletes it' {
         $script:section | Should -Not -BeNullOrEmpty -Because 'control: the section the rest of this file reads'
         $script:section.Contains('settings.json.bak-<timestamp>') | Should -BeTrue
-        $script:section.Contains('never changes or deletes') | Should -BeTrue
+        # Wrapped prose: the phrase may break across lines.
+        ($script:section -replace '\s+', ' ').Contains('never changes or deletes') | Should -BeTrue
     }
 
     It "the recovery section lists delete and the font picker's Enter among the commands that roll .bak" {
@@ -47,7 +48,9 @@ Describe 'the docs on the copies of settings.json' {
     It 'the recovery section has Enter in the picker roll .bak, and opening a menu or Esc leave it as it is' {
         # Positive: a negative regex here could not tell "rolls" from "does
         # not roll", and the true sentence failed it.
-        $script:section.Contains('Enter in the picker') | Should -BeTrue
+        # The list item itself: the first-copy paragraph names Enter in the
+        # picker too, so a bare substring stayed true without the bullet.
+        $script:section | Should -Match '(?m)^- Enter in the picker \(`tstyles` with no arg\)'
         $script:section.Contains('leaves it as it is') | Should -BeTrue
         $script:section | Should -Not -Match 'backs up before its\s+first preview'
     }
@@ -103,16 +106,33 @@ Describe 'the docs on the copies of settings.json' {
         # The name the recipe reads ("$wt as above").
         $wt = Join-Path $dir 'settings.json'
         [System.IO.File]::WriteAllText($wt, 'now')
+        # Documentation code, run on a contributor's machine: it may set nothing
+        # but its own $first. One doc edit -- the $wt line copied in from the
+        # snippet above it -- would point it at the real settings.json and put
+        # the oldest copy over it. And where it could still reach a real path
+        # through the environment, that path is in the sandbox while it runs.
+        $parsed = [System.Management.Automation.Language.Parser]::ParseInput($recipe[0], [ref]$null, [ref]$null)
+        $sets = @($parsed.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] }, $true) |
+            ForEach-Object { $_.Left.Extent.Text })
+        ($sets -join ', ') | Should -Be '$first' -Because 'the recipe runs against this test''s $wt, and nothing it sets for itself is sandboxed'
         $run = [scriptblock]::Create($recipe[0])
+        $envNames = 'LOCALAPPDATA', 'APPDATA', 'USERPROFILE', 'HOME'
+        $envSaved = @{}
+        foreach ($n in $envNames) { $envSaved[$n] = [Environment]::GetEnvironmentVariable($n) }
+        try {
+            foreach ($n in $envNames) { [Environment]::SetEnvironmentVariable($n, (Join-Path $dir "env-$n")) }
 
-        $said = & $run 6>&1 | Out-String
-        $said | Should -Match 'no settings\.json\.bak-\* copy'
-        [System.IO.File]::ReadAllText($wt) | Should -BeExactly 'now'
+            $said = & $run 6>&1 | Out-String
+            $said | Should -Match 'no settings\.json\.bak-\* copy'
+            [System.IO.File]::ReadAllText($wt) | Should -BeExactly 'now'
 
-        [System.IO.File]::WriteAllText("$wt.bak-20261222-101500-1", 'the same second, after it')
-        [System.IO.File]::WriteAllText("$wt.bak-20270101-000000", 'a year later')
-        [System.IO.File]::WriteAllText("$wt.bak-20261222-101500", 'the first copy')
-        $null = & $run 6>&1
-        [System.IO.File]::ReadAllText($wt) | Should -BeExactly 'the first copy'
+            [System.IO.File]::WriteAllText("$wt.bak-20261222-101500-1", 'the same second, after it')
+            [System.IO.File]::WriteAllText("$wt.bak-20270101-000000", 'a year later')
+            [System.IO.File]::WriteAllText("$wt.bak-20261222-101500", 'the first copy')
+            $null = & $run 6>&1
+            [System.IO.File]::ReadAllText($wt) | Should -BeExactly 'the first copy'
+        } finally {
+            foreach ($n in $envNames) { [Environment]::SetEnvironmentVariable($n, $envSaved[$n]) }
+        }
     }
 }

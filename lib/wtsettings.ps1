@@ -999,6 +999,53 @@ function Get-WTSettingsKeptCopyNote {
     return $null
 }
 
+function Write-WTSettingsKeptCopyNote {
+    <#
+    .SYNOPSIS
+    Says what taking the first copy came to: its path in gray, a failure in
+    yellow, nothing when one was already there.
+
+    .DESCRIPTION
+    One printer for every place that says it -- the rolling backup's own
+    line, the picker's commit (Show-FilePreviewBackupNote), the tuner's and
+    the creator's saves -- so the line and its colours cannot drift apart.
+    #>
+    [CmdletBinding()]
+    param([AllowNull()]$Result, [string]$Indent = '')
+    if (-not $Result) { return }
+    $note = Get-WTSettingsKeptCopyNote -Result $Result
+    if (-not $note) { return }
+    $color = if ($Result.Status -eq 'failed') { 'Yellow' } else { 'Gray' }
+    Write-Host ($Indent + $note) -ForegroundColor $color
+}
+
+function Save-WTSettingsSessionKeptCopy {
+    <#
+    .SYNOPSIS
+    The first copy of settings.json at a tuner's or creator's save: taken
+    from the file that session found, before its preview comes out.
+
+    .DESCRIPTION
+    Their save takes the preview out (Restore-FilePreview -End) and then
+    applies through Apply-StyleDirect, whose backup comes after. In a file
+    that changed while the session was open, -End writes back the file as
+    it is now without the preview -- re-serialized, comments and layout
+    gone -- and deletes the session's copy of the file as found: a first
+    copy taken by the apply would be of that file, and the file the session
+    found would be nowhere. So it is taken here, from that copy while there
+    is one (Get-FilePreviewFoundCopy), else from settings.json, which no
+    preview has written; the picker's Enter takes it from the same copy,
+    through its hook's -From. Once taken, the apply's own try answers
+    'exists'. Nothing for no session, or one that is not Windows Terminal's.
+    #>
+    [CmdletBinding()]
+    param([AllowNull()][hashtable]$Session)
+    if (-not $Session -or $Session.Kind -ne 'WindowsTerminal') { return $null }
+    $from = Get-FilePreviewFoundCopy -Session $Session
+    if ($from) { return Save-WTSettingsKeptCopy -Path $Session.Path -From $from }
+    return Save-WTSettingsKeptCopy -Path $Session.Path
+}
+
 function Save-SettingsBackup {
     <#
     .SYNOPSIS
@@ -1054,13 +1101,7 @@ function Save-SettingsBackup {
     $source = if ($From) { $From } else { $Path }
     $kept = Save-WTSettingsKeptCopy -Path $Path -From $source
     if ($null -ne $Report) { $Report.KeptCopy = $kept }
-    if (-not $Quiet) {
-        $note = Get-WTSettingsKeptCopyNote -Result $kept
-        if ($note) {
-            $color = if ($kept.Status -eq 'failed') { 'Yellow' } else { 'Gray' }
-            Write-Host $note -ForegroundColor $color
-        }
-    }
+    if (-not $Quiet) { Write-WTSettingsKeptCopyNote -Result $kept }
     Copy-Item -LiteralPath $source -Destination "$Path.bak" -Force -ErrorAction Stop
     if (-not $Quiet) {
         Write-Host "Backed up settings to: $Path.bak" -ForegroundColor Gray
@@ -1109,12 +1150,14 @@ function Get-BackupFailureNote {
 function Show-SettingsRestoreFailure {
     <#
     .SYNOPSIS
-    What the picker and the tuner print, in place of "Reverted.", when
-    settings.json could not be put back the way they found it.
+    What the picker, the tuner and the creator print, in place of
+    "Reverted.", when settings.json could not be put back the way they found
+    it.
 
     .DESCRIPTION
-    Both put the file back on Esc, an aborted save and in their finally, and
-    both printed "Reverted." whether or not that write landed. It now stops at
+    Each puts the file back on Esc and in its finally (the tuner on an
+    aborted save too), and each printed "Reverted." whether or not that
+    write landed. It now stops at
     the writer's own error, so the exit can say which happened.
 
     -FoundCopy is the session's own copy of the file as it found it

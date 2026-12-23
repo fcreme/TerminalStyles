@@ -11,7 +11,9 @@
 # copy, settings.json.bak-<stamp>, went the same way: taken as a menu opened,
 # it was a new file in the user's folder for an Esc that changed nothing, and
 # it could be another tab's preview, since nothing checks whether a session
-# is still open. Save-SettingsBackup takes it, at a change that commits.
+# is still open. Save-SettingsBackup takes it, at a change that commits; the
+# tuner's and the creator's saves take it from the file their session found,
+# before they put the file back (Save-WTSettingsSessionKeptCopy).
 #
 # The key loops need a console no test can give them (see
 # tests/Preview-Wiring.Tests.ps1), so their wiring is pinned by shape, by what
@@ -63,16 +65,50 @@ Describe 'opening a preview owner takes no copy of settings.json' {
     It '<_> takes no first copy as it opens, and paints no note of one' -ForEach @('Invoke-TerminalStyle', 'Invoke-TerminalStyleTune', 'Invoke-TerminalStyleCreate') {
         $ast = & $script:astOf $_
         @(& $script:callsTo $ast 'Save-WTSettingsKeptCopy').Count | Should -Be 0 `
-            -Because 'Save-SettingsBackup takes the first copy, at a change that commits; an Esc changes nothing'
+            -Because 'the first copy is taken at a change that commits (Save-SettingsBackup, Save-WTSettingsSessionKeptCopy); an Esc changes nothing'
         @(& $script:callsTo $ast 'Get-WTSettingsKeptCopyNote').Count | Should -Be 0
         @(& $script:varsNamed $ast 'keptCopyNote').Count | Should -Be 0
         @(& $script:varsNamed $ast 'backupNote').Count | Should -Be 0
     }
 
+    It '<Name> takes the first copy from the file its session found, at its save, before the preview comes out' -ForEach @(
+        @{ Name = 'Invoke-TerminalStyleTune';   Session = '$settingsSession'; Saves = 'Save-TunedStyle' }
+        @{ Name = 'Invoke-TerminalStyleCreate'; Session = '$session';         Saves = 'Save-CreatedStyle' }
+    ) {
+        $ast = & $script:astOf $Name
+        $at = { param($n) $n.Extent.StartOffset }
+        $takes = @(& $script:callsTo $ast 'Save-WTSettingsSessionKeptCopy')
+        $takes.Count | Should -Be 1
+        (& $script:argOf $takes[0] 'Session').Extent.Text | Should -Be $Session
+        $take = & $at $takes[0]
+        # After the style is saved: an Esc, or a save that failed, takes none.
+        @(& $script:callsTo $ast $Saves | Where-Object { (& $at $_) -lt $take }).Count | Should -BeGreaterThan 0
+        # Before that session's put-back, which deletes its copy of the file as
+        # found, and the apply after it.
+        $ends = @(& $script:callsTo $ast 'Restore-FilePreview' | Where-Object {
+            $_.Extent.Text -match '\s-End\b' -and (& $script:argOf $_ 'Session').Extent.Text -eq $Session -and (& $at $_) -gt $take } |
+            Sort-Object { & $at $_ })
+        $applies = @(& $script:callsTo $ast 'Apply-StyleDirect' | Where-Object { (& $at $_) -gt $take } | Sort-Object { & $at $_ })
+        $ends.Count | Should -BeGreaterThan 0
+        $applies.Count | Should -BeGreaterThan 0
+        (& $at $ends[0]) | Should -BeLessThan (& $at $applies[0])
+        # Said once, after the last screen clear before the apply: the apply's
+        # own try answers 'exists' and says nothing.
+        $kept = $takes[0].Parent.Parent
+        $kept | Should -BeOfType ([System.Management.Automation.Language.AssignmentStatementAst])
+        $notes = @(& $script:callsTo $ast 'Write-WTSettingsKeptCopyNote')
+        $notes.Count | Should -Be 1
+        (& $script:argOf $notes[0] 'Result').Extent.Text | Should -Be $kept.Left.Extent.Text
+        $lastClear = (@(& $script:callsTo $ast 'Clear-Host' | Where-Object { (& $at $_) -lt (& $at $applies[0]) }) |
+            ForEach-Object { & $at $_ } | Measure-Object -Maximum).Maximum
+        (& $at $notes[0]) | Should -BeGreaterThan $lastClear
+        (& $at $notes[0]) | Should -BeLessThan (& $at $applies[0])
+    }
+
     It 'the tuner and the creator roll no .bak of their own' {
         foreach ($name in 'Invoke-TerminalStyleTune', 'Invoke-TerminalStyleCreate') {
             @(& $script:callsTo (& $script:astOf $name) 'Save-SettingsBackup').Count | Should -Be 0 `
-                -Because "$name's save goes through Apply-StyleDirect, which rolls the .bak and takes the first copy after the preview is out"
+                -Because "$name's save goes through Apply-StyleDirect, which rolls the .bak once the preview is out"
         }
     }
 }
@@ -141,6 +177,35 @@ Describe "the picker's Enter backs up the file it found" {
         }
     }
 
+    It 'every name the hook reads is set by the picker before it, the target proof by Resolve-WTProfileTarget' {
+        # The It above runs the hook with these names set by the test, so it
+        # cannot see the picker lose one: without $resolvedForBackup, Enter's
+        # .bak and first copy stop, and the commit says only that a backup
+        # failed.
+        $defs = @($script:pickerAst.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$backupFoundFile' -and
+            $n.Right.Extent.Text.TrimStart().StartsWith('{') }, $true))
+        $defs.Count | Should -Be 1
+        $hook = $defs[0]
+        $body = @($hook.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.ScriptBlockAst] }, $true))[0]
+        $params = @($body.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+        ($params -join ',') | Should -Be 'From,Report'
+        $reads = @($body.FindAll({ param($n) $n -is [System.Management.Automation.Language.VariableExpressionAst] }, $true) |
+            ForEach-Object { $_.VariablePath.UserPath } | Where-Object { $_ -notin $params } | Sort-Object -Unique)
+        ($reads -join ',') | Should -Be 'resolvedForBackup,settingsPath'
+        $above = @()
+        for ($a = $hook.Parent; $a; $a = $a.Parent) { $above += $a }
+        foreach ($name in $reads) {
+            $sets = @($script:pickerAst.FindAll({ param($n)
+                $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq "`$$name" -and
+                $n.Extent.StartOffset -lt $hook.Extent.StartOffset }, $true) | Where-Object { $above -contains $_.Parent })
+            $sets.Count | Should -BeGreaterThan 0 -Because "`$$name has to be set where the hook can see it, before it"
+            if ($name -eq 'resolvedForBackup') {
+                @($sets | Where-Object { @(& $script:callsTo $_ 'Resolve-WTProfileTarget').Count -gt 0 }).Count | Should -BeGreaterThan 0
+            }
+        }
+    }
+
     It "the finally says what a late commit's backups came to, and nothing of a merged pick" {
         $late = @($script:sessionCommits | Where-Object { -not (& $script:argOf $_ 'Merge') })
         $late.Count | Should -Be 1
@@ -156,5 +221,30 @@ Describe "the picker's Enter backs up the file it found" {
             -Because 'a preview another session left, put back before this commit, is news too'
         (& $resultOf 'Show-FilePreviewResult' $var).Count | Should -Be 0 `
             -Because "a commit with no -Merge merged no pick, and Show-FilePreviewResult's 'merged' line says one was"
+    }
+
+    It 'says its open-time put-back again only as it still stands, so a failure Enter put right is not repeated' {
+        # Only the print right after the recovery takes the result as it is.
+        $direct = @(& $script:callsTo $script:pickerAst 'Show-FilePreviewResult' | Where-Object {
+            $a = & $script:argOf $_ 'Result'
+            $a -and $a.Extent.Text -eq '$pickerRecovered' })
+        $direct.Count | Should -Be 1
+        $stmt = $direct[0].Parent
+        $siblings = @($stmt.Parent.Statements)
+        $at = [array]::IndexOf($siblings, $stmt)
+        $at | Should -BeGreaterThan 0
+        $siblings[$at - 1].Extent.Text | Should -Match '^\$pickerRecovered = Restore-AbandonedFilePreview '
+        # Every other read goes through the check, with the commit Enter made.
+        $reads = @(& $script:varsNamed $script:pickerAst 'pickerRecovered' | Where-Object {
+            -not ($_.Parent -is [System.Management.Automation.Language.AssignmentStatementAst] -and $_.Parent.Left -eq $_) -and
+            -not ($_.Parent -eq $direct[0]) })
+        $reads.Count | Should -Be 2 -Because 'the Esc exits and the Enter exit'
+        foreach ($r in $reads) {
+            $r.Parent | Should -BeOfType ([System.Management.Automation.Language.CommandAst])
+            $r.Parent.GetCommandName() | Should -Be 'Get-FilePreviewStandingRecovery'
+            (& $script:argOf $r.Parent 'Earlier').Extent.Text | Should -Be '$pickerRecovered'
+            (& $script:argOf $r.Parent 'Commit').Extent.Text | Should -Be '$pickerState.SettingsCommit'
+            $r.Parent.Parent.Parent.Parent.GetCommandName() | Should -Be 'Show-FilePreviewResult' -Because $r.Parent.Parent.Parent.Parent.Extent.Text
+        }
     }
 }

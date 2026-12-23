@@ -232,8 +232,9 @@ Describe 'only the picker takes the backup quietly' {
         $callSites  | Should -BeGreaterThan 2 -Because 'the lint must actually be finding call sites'
         $quietSites.Count | Should -BeGreaterThan 0 -Because "control: the picker's Enter still takes it quietly"
         @($quietSites | Where-Object { $_ -notin $allowed }) -join ', ' | Should -BeNullOrEmpty -Because @'
--Quiet exists for a menu that redraws every frame. Any other command spends the
-user's single rolling settings.json.bak without a word on screen.
+-Quiet exists for the picker's Enter, which commits before its screen clear and
+says its backups after it. Any other command spends the user's single rolling
+settings.json.bak without a word on screen.
 '@
     }
 }

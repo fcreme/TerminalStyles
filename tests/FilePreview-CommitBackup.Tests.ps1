@@ -10,7 +10,10 @@
 # found it -- the copy the session keeps beside its record, byte for byte --
 # before it writes, and only when the commit leaves the file different. A
 # record another session holds is put back first, as every writer does, so
-# Enter never backs up a preview a second picker left on disk.
+# Enter does not back up a preview a second picker left on disk while that
+# put-back can be written. Also here: what the picker says again about a
+# put-back at its exits, and the first copy at the tuner's and the creator's
+# save, taken from the file the session found before that save puts it back.
 #
 # Run: Invoke-Pester -Path tests
 #Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.0.0' }
@@ -191,6 +194,30 @@ Describe 'Complete-FilePreview -BeforeChange' {
                 -Because 'the second picker''s Esc then finds its record gone and leaves the commit alone'
         }
 
+        It 'a commit whose put-back left the file as the session found it is not called merged' {
+            # The same two pickers. Once the second one's preview is put back the
+            # file is the one this picker found: nothing that changed while it was
+            # open is left, and 'merged' would print "The change is kept" right
+            # under the line saying that change was put back. The surviving
+            # outside change stays 'merged' (the two Its above).
+            Write-FilePreview -Session $script:s -Text $script:preview | Should -Be 'written'
+            (Restore-AbandonedFilePreview -Kind WindowsTerminal -Path $script:p).Status | Should -Be 'restored'
+            $b = New-FilePreviewSession -Kind WindowsTerminal -Path $script:p -By picker -TargetName 'PowerShell'
+            $o = $b.OriginalText | ConvertFrom-Json
+            $o | Add-Member -NotePropertyName 'secondPicker' -NotePropertyValue $true
+            Write-FilePreview -Session $b -Text ($o | ConvertTo-Json -Depth 100) | Should -Be 'written'
+
+            $r = Complete-FilePreview -Session $script:s -Merge { param($x) $script:preview } -BeforeChange $script:block
+
+            $r.Recovered.Status | Should -Be 'restored'
+            Read-FilePreviewText -Path $script:p | Should -BeExactly $script:preview
+            $r.Status | Should -Be 'done'
+            $r.Style = 'probe'
+            $out = Show-FilePreviewResult -Result $r 6>&1 | Out-String -Width 500
+            $out | Should -Match 'held a preview from a tstyles picker' -Because 'the put-back is said (control: the output is not empty)'
+            $out | Should -Not -Match 'The change is kept' -Because $out
+        }
+
         It 'hands the hook the commit''s result, so what it reports is on the result' {
             $r = Complete-FilePreview -Session $script:s -Merge { param($b) $script:preview } -BeforeChange {
                 param($From, $Report) $Report.KeptCopy = @{ Status = 'taken'; Path = '/x/settings.json.bak-1'; Reason = $null }
@@ -220,6 +247,52 @@ Describe 'Complete-FilePreview -BeforeChange' {
             $null = Restore-FilePreview -Session $script:s -End
             Get-FilePreviewFoundCopy -Session $script:s | Should -BeNullOrEmpty -Because 'the put-back dropped it'
             Get-FilePreviewFoundCopy -Session $null | Should -BeNullOrEmpty
+        }
+    }
+}
+
+Describe 'Get-FilePreviewStandingRecovery: a put-back the picker says again at its exits' {
+    # The picker says its open-time put-back again below the screen clear that
+    # erased it. A failed one says the file still holds a closed session's
+    # preview and names the copy kept of the file it found -- false once
+    # Enter's commit has put that preview back itself (Complete-FilePreview,
+    # Recovered), and said twice when the commit's put-back failed too.
+    InModuleScope TerminalStyles {
+        BeforeAll {
+            $script:copyThere = Join-Path $TestDrive 'wt-standing.original'
+            [System.IO.File]::WriteAllText($script:copyThere, '{}')
+            $script:failed = @{ Event = 'recover'; Status = 'failed'; Kind = 'WindowsTerminal'; By = 'tuner'
+                                Path = (Join-Path $TestDrive 'settings.json'); Copy = $script:copyThere; Reason = 'locked'; Backup = $null }
+        }
+
+        It 'drops a failed put-back once Enter''s commit put that preview back itself' {
+            $commit = @{ Event = 'commit'; Status = 'merged'; Recovered = @{ Event = 'recover'; Status = 'restored' } }
+            Get-FilePreviewStandingRecovery -Earlier $script:failed -Commit $commit | Should -BeNullOrEmpty
+        }
+
+        It 'drops a failed put-back once Enter''s commit tried again and failed too: the commit says it' {
+            $commit = @{ Event = 'commit'; Status = 'failed'; Recovered = @{ Event = 'recover'; Status = 'failed' } }
+            Get-FilePreviewStandingRecovery -Earlier $script:failed -Commit $commit | Should -BeNullOrEmpty
+        }
+
+        It 'drops a failed put-back whose copy is gone: another command put that preview back since' {
+            $gone = $script:failed.Clone()
+            $gone.Copy = Join-Path $TestDrive 'gone.original'
+            Get-FilePreviewStandingRecovery -Earlier $gone -Commit $null | Should -BeNullOrEmpty
+        }
+
+        It 'keeps a failed put-back that still stands, as at Esc' {
+            (Get-FilePreviewStandingRecovery -Earlier $script:failed -Commit $null).Status | Should -Be 'failed'
+        }
+
+        It 'keeps a put-back that was done, whatever the commit did: it happened' {
+            $restored = @{ Event = 'recover'; Status = 'restored'; Kind = 'WindowsTerminal'; By = 'tuner'; Path = '/x/settings.json' }
+            $commit = @{ Event = 'commit'; Status = 'done'; Recovered = @{ Event = 'recover'; Status = 'restored' } }
+            (Get-FilePreviewStandingRecovery -Earlier $restored -Commit $commit).Status | Should -Be 'restored'
+        }
+
+        It 'nothing for nothing' {
+            Get-FilePreviewStandingRecovery -Earlier $null -Commit $null | Should -BeNullOrEmpty
         }
     }
 }
@@ -274,6 +347,81 @@ Describe 'what the picker is told about a backup at its commit' {
             $quiet.Trim() | Should -BeNullOrEmpty
             $out.Contains('Kept a copy of settings.json as it was before this change: /x/settings.json.bak-1') | Should -BeTrue -Because $out
             $out.Contains('settings.json.bak could not be written (denied)') | Should -BeTrue -Because $out
+        }
+    }
+}
+
+Describe 'Save-WTSettingsSessionKeptCopy: the first copy at a tuner''s or creator''s save' {
+    # Their save takes the preview out (Restore-FilePreview -End) and applies
+    # through Apply-StyleDirect, whose backup comes after. In a file that changed
+    # while the session was open, -End writes back the file as it is now without
+    # the preview -- re-serialized, comments and layout gone -- and deletes the
+    # session's copy of the file as found, so a first copy the apply took would
+    # be of that file, and the file the session found would be nowhere. The
+    # picker's Enter takes it from the same copy (Save-SettingsBackup -From).
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:savedRoot = $script:TStylesDataRoot
+            $sand = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            $script:TStylesDataRoot = Join-Path $sand 'data'
+            [void][System.IO.Directory]::CreateDirectory($script:TStylesDataRoot)
+            $script:p = Join-Path $sand 'settings.json'
+            $text = "{`r`n    // mine`r`n    `"profiles`": { `"list`": [ { `"guid`": `"{a}`", `"name`": `"PowerShell`" } ] }`r`n}"
+            $script:bytes = [byte[]](0xEF, 0xBB, 0xBF) + [System.Text.Encoding]::UTF8.GetBytes($text)
+            [System.IO.File]::WriteAllBytes($script:p, $script:bytes)
+            # A real style's preview, so -End knows which keys to take back out.
+            $enc = [System.Text.UTF8Encoding]::new($false)
+            $probe = Join-Path (Join-Path $script:TStylesDataRoot 'styles') 'probe'
+            [void][System.IO.Directory]::CreateDirectory($probe)
+            [System.IO.File]::WriteAllText((Join-Path $probe 'scheme.json'), '{"name":"probe","background":"#101010","foreground":"#f0f0f0"}', $enc)
+            [System.IO.File]::WriteAllText((Join-Path $probe 'theme.json'), '{"colorScheme":"probe","opacity":85}', $enc)
+            Mock Get-StyleBundledBackground { $null }
+            Mock Test-InteractiveConsole { $false }
+            $script:s = New-FilePreviewSession -Kind WindowsTerminal -Path $script:p -By tuner -TargetName 'PowerShell'
+            $preview = Get-StylePreviewJson -OriginalJson $script:s.OriginalText -StyleDir $probe -TargetName 'PowerShell' `
+                -BackgroundImage '' -BackgroundImageProvided $false
+            $preview | Should -Match '"colorScheme":\s*"probe"'
+            Write-FilePreview -Session $script:s -Text $preview | Should -Be 'written'
+            # Something else writes the file while the tuner is open: the preview
+            # stays in it, beside an edit.
+            $now = (Read-FilePreviewText -Path $script:p) | ConvertFrom-Json
+            $now | Add-Member -NotePropertyName 'copyOnSelect' -NotePropertyValue $true
+            Write-SettingsAtomic -Path $script:p -Json ($now | ConvertTo-Json -Depth 100)
+        }
+        AfterEach { $script:TStylesDataRoot = $script:savedRoot }
+
+        It 'in a file that changed while the session was open, the copy is the file it found, byte for byte' {
+            $k = Save-WTSettingsSessionKeptCopy -Session $script:s
+            (Restore-FilePreview -Session $script:s -End).Status | Should -Be 'merged' `
+                -Because 'the put-back the save makes next takes the merge arm'
+
+            $k.Status | Should -Be 'taken'
+            ([System.IO.File]::ReadAllBytes($k.Path) -join ',') | Should -Be ($script:bytes -join ',')
+            (Save-WTSettingsKeptCopy -Path $script:p).Status | Should -Be 'exists' `
+                -Because 'the apply''s own backup then takes no other'
+        }
+
+        It 'control: a copy taken after that put-back is not the file the session found' {
+            (Restore-FilePreview -Session $script:s -End).Status | Should -Be 'merged'
+            $late = Save-WTSettingsKeptCopy -Path $script:p
+            $late.Status | Should -Be 'taken'
+            ([System.IO.File]::ReadAllBytes($late.Path) -join ',') | Should -Not -Be ($script:bytes -join ',')
+            [System.IO.File]::ReadAllText($late.Path) | Should -Not -Match '// mine'
+        }
+
+        It 'with no preview written, the copy is settings.json as it is' {
+            $q = Join-Path (Split-Path $script:p) 'other.json'
+            [System.IO.File]::WriteAllBytes($q, $script:bytes)
+            $t = New-FilePreviewSession -Kind WindowsTerminal -Path $q -By creator -TargetName 'PowerShell'
+            $k = Save-WTSettingsSessionKeptCopy -Session $t
+            $k.Status | Should -Be 'taken'
+            ([System.IO.File]::ReadAllBytes($k.Path) -join ',') | Should -Be ($script:bytes -join ',')
+        }
+
+        It 'nothing for no session, or one that is not Windows Terminal''s' {
+            Save-WTSettingsSessionKeptCopy -Session $null | Should -BeNullOrEmpty
+            Save-WTSettingsSessionKeptCopy -Session @{ Kind = 'WezTerm'; Path = $script:p } | Should -BeNullOrEmpty
+            @(Get-ChildItem -LiteralPath (Split-Path $script:p) -Filter 'settings.json.bak-*').Count | Should -Be 0
         }
     }
 }

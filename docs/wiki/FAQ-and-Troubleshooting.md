@@ -75,7 +75,8 @@ for the session. See
 
 Restore one of the two copies tstyles keeps beside it: the rolling
 `settings.json.bak` holds the file from before the most recent command that
-wrote it, and the first copy, `settings.json.bak-<timestamp>`, the file from
+changed it (a preview, or a menu closed with Esc, does not count), and the
+first copy, `settings.json.bak-<timestamp>`, the file from
 before tstyles first changed it, or from before your first change after
 updating if you used a version that did not keep that copy. Restoring the
 first copy also undoes every change made to the file since. See

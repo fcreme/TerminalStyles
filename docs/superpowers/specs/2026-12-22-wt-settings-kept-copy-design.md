@@ -134,15 +134,25 @@ disagree.
   the file as found (-From) and says it after its screen clear: -Quiet fills
   a -Report hashtable, Complete-FilePreview hands its result to the hook,
   and Show-FilePreviewBackupNote prints it. The tuner's and the creator's
-  saves take it through Apply-StyleDirect, after the preview is out. The
-  three frame notes and Get-WTSettingsKeptCopyNote -By are gone.
-- **A preview is never the first copy.** Save-WTSettingsKeptCopy refuses a
-  source whose text is one of a recorded session's previews and is not the
-  file that session found (Test-FilePreviewHoldsPreview, shared with the
-  recovery); the next write tries again.
+  saves take it from the same copy, before their save puts the file back
+  (Save-WTSettingsSessionKeptCopy): in a file that changed while they were
+  open, that put-back writes the file re-serialized and deletes the
+  session's copy, so a copy Apply-StyleDirect took after it would not be
+  the file they found. The three frame notes and
+  Get-WTSettingsKeptCopyNote -By are gone; one printer says the line
+  everywhere (Write-WTSettingsKeptCopyNote).
+- **tstyles takes no preview as the first copy.** Save-WTSettingsKeptCopy
+  refuses a source whose text is one of a recorded session's previews and is
+  not the file that session found (Test-FilePreviewHoldsPreview, shared with
+  the recovery); the next write tries again. apply.ps1's own copy before
+  each run does not check (deferred).
 - **The picker's Enter puts back another session's record first**, as every
-  other writer of settings.json does (Recovered on its result), so its
-  backups and its pick are never laid over another tab's preview.
+  other writer of settings.json does (Recovered on its result), so when that
+  put-back can be written its backups and its pick are not laid over another
+  tab's preview. The commit is 'merged' ("the change is kept") only when the
+  file it lands on is not the one the session found, and the picker says an
+  open-time put-back that failed again only while it still stands
+  (Get-FilePreviewStandingRecovery).
 - **apply.ps1 is no longer left alone** (Non-goals): it overwrote a copy
   taken in the same second and stamped in the current culture's calendar,
   and its copies count as the first copy. It and the first copy now share

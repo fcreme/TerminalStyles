@@ -1407,10 +1407,11 @@ function Invoke-TerminalStyleTune {
     }
 
     # Nothing is backed up as the tuner opens: Esc changes nothing. The save
-    # rolls the .bak, and takes the first copy of settings.json if there is
-    # none, through Apply-StyleDirect once the preview is out of the file, and
-    # prints both after the menu's last Clear-Host. Crash recovery is the
-    # preview session's own record copy.
+    # takes the first copy of settings.json, if there is none, from the file
+    # the session found, before the preview comes out
+    # (Save-WTSettingsSessionKeptCopy), and rolls the .bak through
+    # Apply-StyleDirect once it is out; both are said after the menu's last
+    # Clear-Host. Crash recovery is the preview session's own record copy.
 
     [Console]::CursorVisible = $false
     $originalTitle = $Host.UI.RawUI.WindowTitle
@@ -1674,7 +1675,14 @@ function Invoke-TerminalStyleTune {
         # found go back, or, in a file that changed, the preview is taken out of
         # it. The record goes with it, before Apply-StyleDirect's own recovery.
         $saveRestore = $null
-        if ($tuneUsesSettings) { $saveRestore = Restore-FilePreview -Session $settingsSession -End }
+        if ($tuneUsesSettings) {
+            # The first copy first, from the file the session found: in a file
+            # that changed meanwhile, -End writes back the file as it is now,
+            # re-serialized, and deletes that copy.
+            $saveKept = Save-WTSettingsSessionKeptCopy -Session $settingsSession
+            Write-WTSettingsKeptCopyNote -Result $saveKept
+            $saveRestore = Restore-FilePreview -Session $settingsSession -End
+        }
         # -Target is a Windows Terminal profile name; off WT it is $null and the
         # apply resolves the host terminal itself.
         #

@@ -115,7 +115,7 @@ Describe 'Invoke-TerminalStyleFont' {
             It 'says that it spent the rolling backup, and really took it' {
                 # There is ONE settings.json.bak, and README teaches it as the
                 # undo for the last apply. This path rolled it with -Quiet, whose
-                # own docstring scopes the switch to "the picker and the tuner
+                # docstring then scoped the switch to "the picker and the tuner
                 # ... a menu that redraws every frame" -- so a linear one-shot
                 # command inherited the silence without the reason for it, and
                 # `tstyles font` printed two lines, neither of them the one that

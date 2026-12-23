@@ -1655,7 +1655,7 @@ function Invoke-TerminalStyle {
             Show-FilePreviewResult -Result $sr
         }
         Show-FilePreviewResult -Result $pickerState.WezRestore
-        Show-FilePreviewResult -Result $pickerRecovered
+        Show-FilePreviewResult -Result (Get-FilePreviewStandingRecovery -Earlier $pickerRecovered -Commit $pickerState.SettingsCommit)
         Show-FilePreviewResult -Result $wezRecovered
     }
 
@@ -2637,7 +2637,9 @@ function Invoke-TerminalStyle {
         if ($wezCommit) { Write-HostRecord -Record $wezCommit.Notes }
         Write-Host ""
         Show-FilePreviewResult -Result $pickerState.SettingsCommit
-        Show-FilePreviewResult -Result $pickerRecovered
+        # The open-time put-back, unless the commit put that preview back
+        # itself, or tried and says so (Get-FilePreviewStandingRecovery).
+        Show-FilePreviewResult -Result (Get-FilePreviewStandingRecovery -Earlier $pickerRecovered -Commit $pickerState.SettingsCommit)
         Show-FilePreviewResult -Result $wezRecovered
         if ($settingsPayload) {
             # Captured and replayed only to know whether to close it with a

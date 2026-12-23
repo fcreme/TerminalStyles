@@ -363,8 +363,11 @@ function Complete-FilePreview {
     A valid record another session holds -- a second picker, tuner or
     creator, open in another tab or closed -- is put back first, as every
     settings.json writer does (Restore-AbandonedFilePreview, kept on the
-    result as Recovered): the pick lands on the file as found, never merged
-    over that session's preview, and the backup below is never of it.
+    result as Recovered): when that works, the pick lands on the file as
+    found, not merged over that session's preview, and the backup below is
+    not of it; when it cannot be written, the commit goes on over the file
+    as it is, as it did before. The commit is 'merged' -- "the change is
+    kept" -- only when the file it lands on is not the one it found.
 
     -BeforeChange is handed the path of the file to back up and this result,
     once, when the file this commit leaves differs from that file -- before
@@ -443,7 +446,10 @@ function Complete-FilePreview {
         & $beforeWrite $final
         if ($final -cne $now) {
             Write-SettingsAtomic -Path $Session.Path -Json $final
-            $out.Status = 'merged'
+            # 'merged' tells the user a change made while the session was open
+            # is kept. Not when the file is the one it found: a put-back above
+            # took that change out.
+            if ($now -cne $Session.OriginalText) { $out.Status = 'merged' }
         }
         Remove-FilePreviewRecord -Kind $Session.Kind -Path $Session.Path -SessionId $Session.Id
         $Session.LastWrittenText = $null
@@ -516,8 +522,9 @@ function Restore-AbandonedFilePreview {
             return $out
         }
         if ($Kind -eq 'WindowsTerminal' -and $null -ne $copy) {
-            # Not "$Path.bak-<timestamp>": apply.ps1 copies to exactly that name,
-            # without -Force, milliseconds after its own recovery.
+            # Not "$Path.bak-<timestamp>": any settings.json.bak-* file counts
+            # as the first copy (Save-WTSettingsKeptCopy), and this one is the
+            # file as a closed session found it, not as the user had it.
             $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss', [cultureinfo]::InvariantCulture)
             $dest = "$Path.preview-$stamp"
             $n = 1
@@ -605,6 +612,30 @@ function Show-FilePreviewResult {
     if ($Result.Event -eq 'commit') { Show-FilePreviewBackupNote -Result $Result }
 }
 
+function Get-FilePreviewStandingRecovery {
+    <#
+    .SYNOPSIS
+    An earlier put-back of a closed session's preview, as it still stands:
+    a failed one is dropped once a later put-back answered for it.
+
+    .DESCRIPTION
+    The picker says its open-time put-back (Restore-AbandonedFilePreview)
+    again at its exits, below the screen clear that erased it. A done one
+    happened, and stays said. A failed one says the file still holds the
+    preview and names the copy kept of the file that session found: false
+    once Enter's commit has put that preview back itself (-Commit, its
+    Recovered), and said twice when the commit's own try failed too -- the
+    commit says that one. Without a commit's answer, it stands while the
+    copy it names is there: a command in another tab that put the preview
+    back since took the copy with it.
+    #>
+    param($Earlier, $Commit)
+    if (-not $Earlier -or "$($Earlier.Status)" -ne 'failed') { return $Earlier }
+    if ($Commit -and $Commit.Recovered) { return $null }
+    if ($Earlier.Copy -and -not [System.IO.File]::Exists("$($Earlier.Copy)")) { return $null }
+    return $Earlier
+}
+
 function Show-FilePreviewBackupNote {
     <#
     .SYNOPSIS
@@ -619,13 +650,7 @@ function Show-FilePreviewBackupNote {
     [CmdletBinding()]
     param([AllowNull()]$Result)
     if (-not $Result) { return }
-    if ($Result.KeptCopy) {
-        $note = Get-WTSettingsKeptCopyNote -Result $Result.KeptCopy
-        if ($note) {
-            $color = if ($Result.KeptCopy.Status -eq 'failed') { 'Yellow' } else { 'Gray' }
-            Write-Host ('  ' + $note) -ForegroundColor $color
-        }
-    }
+    Write-WTSettingsKeptCopyNote -Result $Result.KeptCopy -Indent '  '
     if ($Result.BackupReason) {
         Write-Host (Get-BackupFailureNote -Reason $Result.BackupReason -InFrame) -ForegroundColor Yellow
     }
