@@ -98,6 +98,22 @@ Describe 'apply.ps1 routes the merge through the module' {
         $calls | Should -Contain 'Write-SettingsFile'
     }
 
+    It 'takes its timestamped copy through the library, never with Copy-Item' {
+        # Copy-Item replaces a file that is there, so two runs in the same
+        # second left one copy, of the file between them; and Get-Date -Format
+        # stamps in the current culture's calendar. Copy-WTSettingsToStampedName
+        # names the copy as the module's first copy is named, each counting the
+        # other's (tests/WTSettings-KeptCopy.Tests.ps1 tests what it does).
+        $calls = @($script:applyAst.FindAll({
+            param($n) $n -is [System.Management.Automation.Language.CommandAst]
+        }, $true))
+        @($calls | Where-Object { $_.GetCommandName() -eq 'Copy-WTSettingsToStampedName' }).Count | Should -Be 1
+        @($calls | Where-Object { $_.GetCommandName() -eq 'Copy-Item' }).Count | Should -Be 0
+        @($script:applyAst.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-Date' -and
+            $n.Extent.Text -match '-Format' }, $true)).Count | Should -Be 0
+    }
+
     It 'passes the ownership flag the merge needs to protect a user background' {
         # -BackgroundImageProvided $false is what tells the merge "work it out
         # from the style", which is the branch that consults

@@ -360,13 +360,13 @@ Describe 'the picker itself' {
             # Every conditional row is therefore tested TWICE -- once to print
             # it, once in the height budget -- and the rule is asserted over all
             # of them rather than over the one that existed when this was
-            # written. The backup-failure row joined it in 0.8.28; it is the
-            # first-copy row ($keptCopyNote) since the .bak stopped rolling on open.
+            # written. The backup-failure row joined it in 0.8.28 and left when
+            # the .bak stopped rolling on open; the capability row is the other.
             $body = $draw[0].Right.Extent.Text
             # The budget moved into Get-PickerFramePlan; what the picker still
             # owes it is the COUNT of conditional rows it is about to paint.
             $body | Should -Match '\$notes'
-            foreach ($note in '$unreadableNote', '$keptCopyNote') {
+            foreach ($note in '$unreadableNote', '$capabilityNote') {
                 ([regex]::Matches($body, [regex]::Escape("if ($note)"))).Count |
                     Should -BeGreaterOrEqual 2 `
                     -Because "$note is a conditional row, so the height budget has to count it too"

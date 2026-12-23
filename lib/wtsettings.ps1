@@ -850,6 +850,62 @@ function Write-AmbiguousTargetNote {
     }
 }
 
+function Copy-WTSettingsToStampedName {
+    <#
+    .SYNOPSIS
+    Copy settings.json (or -From) to settings.json.bak-<yyyyMMdd-HHmmss>
+    beside it, under a name no file holds yet. Returns the path; throws,
+    leaving nothing behind, when it cannot.
+
+    .DESCRIPTION
+    The one writer of those names: the first copy (Save-WTSettingsKeptCopy)
+    and apply.ps1's copy at every run each count the other's, so one rule
+    names both. A name a file holds already -- two apply.ps1 runs in the same
+    second, or a run and a first copy -- gets -1, -2, ...: a copy is never
+    written over another. The stamp is formatted with the invariant culture,
+    whose calendar is Gregorian.
+
+    Copied to a temporary name outside the pattern first, then moved onto the
+    final one, so a copy cut short never leaves a truncated settings.json.bak-*
+    that would count as the first copy and stop every later one.
+    [System.IO.File]::Move rather than Move-Item: it refuses a final name a
+    file holds, where Move-Item -Force and Copy-Item replace it, so a name is
+    claimed or not, with no window between a check and the write. And the
+    rolling .bak's Copy-Item stays the only Copy-Item on a write's path, so a
+    test can fail the .bak alone. Anything but a file at a final name -- a
+    directory -- is a failure, not a name to step past.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [string]$From
+    )
+    $full = [System.IO.Path]::GetFullPath($Path)
+    $source = if ($From) { [System.IO.Path]::GetFullPath($From) } else { $full }
+    $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss', [cultureinfo]::InvariantCulture)
+    $tmp = '{0}.tstyles-keep-{1}.tmp' -f $full, [guid]::NewGuid().ToString('n')
+    try {
+        [System.IO.File]::Copy($source, $tmp)
+        for ($n = 0; $n -lt 1000; $n++) {
+            $dest = if ($n -eq 0) { "$full.bak-$stamp" } else { "$full.bak-$stamp-$n" }
+            if ([System.IO.File]::Exists($dest)) { continue }
+            try {
+                [System.IO.File]::Move($tmp, $dest)
+                return $dest
+            } catch [System.IO.IOException] {
+                # Taken between the check and the move, by another process:
+                # the next name. Anything else stands.
+                if (-not [System.IO.File]::Exists($dest)) { throw }
+            }
+        }
+        throw ('every name for {0}.bak-{1} is taken' -f $full, $stamp)
+    } finally {
+        if ([System.IO.File]::Exists($tmp)) {
+            try { [System.IO.File]::Delete($tmp) } catch { }
+        }
+    }
+}
+
 function Save-WTSettingsKeptCopy {
     <#
     .SYNOPSIS
@@ -868,19 +924,26 @@ function Save-WTSettingsKeptCopy {
     apply.ps1 took -- means one is there already ('exists'). A user who deletes
     it gets a new one at the next change. 'none': there is no settings.json.
 
-    Copied to a temporary name outside that pattern and then moved onto the
-    final one, so a copy cut short never leaves a truncated settings.json.bak-*
-    that would count as the copy and stop every later one. [System.IO.File]
-    rather than Copy-Item: the bytes are the file's, a BOM included. The stamp
-    is formatted with the invariant culture, whose calendar is Gregorian.
+    -From copies that file instead of settings.json: the picker's Enter, whose
+    settings.json holds its last preview by then, hands over its session's
+    copy of the file as it found it. Never a preview: a source that still
+    holds one a closed session left, because putting it back failed, is
+    refused ('failed', and the next write tries again), since a first copy is
+    never taken twice (Test-FilePreviewHoldsPreview).
+
+    Copied, named and stamped by Copy-WTSettingsToStampedName, the writer
+    apply.ps1's copies go through too.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][string]$Path)
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [string]$From
+    )
 
     $out = @{ Status = 'exists'; Path = $null; Reason = $null }
-    $tmp = $null
     try {
-        if (-not [System.IO.File]::Exists($Path)) {
+        $source = if ($From) { $From } else { $Path }
+        if (-not [System.IO.File]::Exists($Path) -or -not [System.IO.File]::Exists($source)) {
             $out.Status = 'none'
             return $out
         }
@@ -891,19 +954,21 @@ function Save-WTSettingsKeptCopy {
                 return $out
             }
         }
-        $dest = $full + '.bak-' + (Get-Date).ToString('yyyyMMdd-HHmmss', [cultureinfo]::InvariantCulture)
-        $tmp = '{0}.tstyles-keep-{1}.tmp' -f $full, [guid]::NewGuid().ToString('n')
-        [System.IO.File]::Copy($full, $tmp)
-        [System.IO.File]::Move($tmp, $dest)
-        $tmp = $null
+        $record = Read-FilePreviewRecord -Kind WindowsTerminal -Path $Path
+        if ($record.Valid) {
+            $orig = (Get-FilePreviewRecordPath -Kind WindowsTerminal -Path $Path).Original
+            $found = if ([System.IO.File]::Exists($orig)) { Read-FilePreviewText -Path $orig } else { $null }
+            if (Test-FilePreviewHoldsPreview -Record $record.Data -Text (Read-FilePreviewText -Path $source) -Found $found) {
+                $out.Status = 'failed'
+                $out.Reason = 'it still holds a tstyles {0} preview that could not be put back' -f $record.Data.by
+                return $out
+            }
+        }
+        $out.Path = Copy-WTSettingsToStampedName -Path $Path -From $source
         $out.Status = 'taken'
-        $out.Path = $dest
     } catch {
         $out.Status = 'failed'
         $out.Reason = $_.Exception.GetBaseException().Message
-        if ($tmp -and [System.IO.File]::Exists($tmp)) {
-            try { [System.IO.File]::Delete($tmp) } catch { }
-        }
     }
     return $out
 }
@@ -915,31 +980,19 @@ function Get-WTSettingsKeptCopyNote {
     there is nothing to say ('exists', 'none').
 
     .DESCRIPTION
-    Without -By, the line a committed write prints as it takes the copy. With
-    -By, the note the picker, the tuner or the creator paints in its frame:
-    each takes the copy as it opens, and a line printed there is wiped by the
-    menu's Clear-Host. A failed note starts with "  ! ", as the frames' other
-    warnings do. No line calls the copy "the original": for a user updating
-    from a version that did not keep one, it holds the file as it was at
-    their first change after the update.
+    The line a committed write prints as it takes the copy, beside the rolling
+    .bak; the picker's Enter, which commits before its screen clear, says it
+    after the clear (Show-FilePreviewBackupNote). No line calls the
+    copy "the original": for a user updating from a version that did not keep
+    one, it holds the file as it was at their first change after the update.
     #>
     [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][hashtable]$Result,
-        [ValidateSet('picker', 'tuner', 'creator')][string]$By
-    )
+    param([Parameter(Mandatory)][hashtable]$Result)
     switch ($Result.Status) {
         'taken' {
-            if ($By) {
-                return ('  Kept a copy of settings.json as the {0} found it, beside it: {1}' -f
-                        $By, [System.IO.Path]::GetFileName($Result.Path))
-            }
             return ('Kept a copy of settings.json as it was before this change: {0} (tstyles never changes or deletes it)' -f $Result.Path)
         }
         'failed' {
-            if ($By) {
-                return ('  ! Could not keep a copy of settings.json as the {0} found it ({1})' -f $By, $Result.Reason)
-            }
             return ('Warning: could not keep a copy of settings.json before this change ({0}); tstyles tries again the next time it writes the file.' -f $Result.Reason)
         }
     }
@@ -969,14 +1022,12 @@ function Save-SettingsBackup {
 
     Every write that is not a preview passes here, so this is also where the
     first copy is taken (Save-WTSettingsKeptCopy), after the same check: a
-    command that does nothing leaves no new file either. Its line is printed
-    even with -Quiet: it happens once, and the user is told the copy exists.
+    command that does nothing leaves no new file either.
 
-    -From copies that file to the .bak instead of $Path. It is for the
-    picker's Enter, whose settings.json holds its last preview by then: the
-    .bak is the file as the picker found it, from the copy its session keeps.
-    No first copy is taken with -From -- the picker took it as it opened, and
-    the file on disk is a preview.
+    -From copies that file to the .bak, and to the first copy, instead of
+    $Path. It is for the picker's Enter, whose settings.json holds its last
+    preview by then: both are the file as the picker found it, from the copy
+    its session keeps.
     #>
     [CmdletBinding()]
     param(
@@ -984,21 +1035,26 @@ function Save-SettingsBackup {
         # The result of Resolve-WTProfileTarget for the operation about to run.
         [Parameter(Mandatory)][AllowNull()]$ResolvedTarget,
         # The picker's Enter: it commits before its screen clear, so a line
-        # printed here would be wiped unread. A failure comes back on the
-        # commit's result instead (Complete-FilePreview -BeforeChange).
+        # printed here would be wiped unread. Nothing is printed; the first
+        # copy's result goes to -Report, and a failure to roll the .bak throws
+        # (Complete-FilePreview -BeforeChange keeps it as BackupReason), to be
+        # said after the clear.
         [switch]$Quiet,
-        [string]$From
+        [string]$From,
+        # A hashtable that gets KeptCopy, the first copy's result, before the
+        # .bak is written: a .bak that then fails does not lose the news that
+        # the copy exists.
+        [hashtable]$Report
     )
 
     if (-not $ResolvedTarget -or -not $ResolvedTarget.Ok) {
         throw "Save-SettingsBackup called before the target was known to be valid. This is a bug: the backup consumes the user's undo, so it must be taken only once the operation is known to be possible."
     }
 
-    $source = $Path
-    if ($From) {
-        $source = $From
-    } else {
-        $kept = Save-WTSettingsKeptCopy -Path $Path
+    $source = if ($From) { $From } else { $Path }
+    $kept = Save-WTSettingsKeptCopy -Path $Path -From $source
+    if ($null -ne $Report) { $Report.KeptCopy = $kept }
+    if (-not $Quiet) {
         $note = Get-WTSettingsKeptCopyNote -Result $kept
         if ($note) {
             $color = if ($kept.Status -eq 'failed') { 'Yellow' } else { 'Gray' }
@@ -1028,9 +1084,10 @@ function Get-BackupFailureNote {
     settings to: <path>", so failure and success differed only by an absence;
     with -Quiet they were byte-identical.
 
-    README teaches that file as the only route back to a colorScheme, a
-    font.face or the JSONC comments an apply drops, so "the backup could not be
-    taken" and "the backup was taken" must not be the same outcome.
+    The recovery docs teach that file, beside the first copy, as the route
+    back to a colorScheme, a font.face or the JSONC comments an apply drops,
+    so "the backup could not be taken" and "the backup was taken" must not be
+    the same outcome.
 
     -InFrame is for the picker's Enter, which rolls the .bak before its screen
     clear: the line is printed after the clear (Show-FilePreviewResult, and the

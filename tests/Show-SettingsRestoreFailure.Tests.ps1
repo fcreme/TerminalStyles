@@ -130,24 +130,43 @@ Describe 'the picker and the tuner report a failed put-back' {
 
     It "every caller points at its session's own copy, and none at the .bak" {
         # The .bak is no longer rolled as a session opens, so it is not the
-        # file the session found; the session's record copy is.
-        $calls = @(foreach ($a in $script:pickerAst, $script:tunerAst, $script:creatorAst) {
-            & $script:callsTo $a 'Show-SettingsRestoreFailure'
-        })
-        $calls.Count | Should -Be 7
-        foreach ($c in $calls) {
-            $el = @($c.CommandElements)
-            @($el | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and
-                $_.ParameterName -eq 'BackupTaken' }).Count | Should -Be 0 -Because $c.Extent.Text
-            $at = -1
-            for ($i = 0; $i -lt $el.Count; $i++) {
-                if ($el[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $el[$i].ParameterName -eq 'FoundCopy') { $at = $i }
+        # file the session found; the session's record copy is. Its OWN
+        # session's: each owner keeps a settings.json session and the picker a
+        # WezTerm one too, and a copy asked of the wrong one is no copy, or
+        # another file's.
+        $total = 0
+        foreach ($a in $script:pickerAst, $script:tunerAst, $script:creatorAst) {
+            # The variable this owner keeps its settings.json session in.
+            $opened = @($a.FindAll({ param($n)
+                $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                @($n.Right.FindAll({ param($m)
+                    $m -is [System.Management.Automation.Language.CommandAst] -and $m.GetCommandName() -eq 'New-FilePreviewSession' -and
+                    $m.Extent.Text -match '-Kind\s+WindowsTerminal\b' }, $true)).Count -gt 0 }, $true))
+            $opened.Count | Should -Be 1 -Because "$($a.Name) opens one settings.json session"
+            $sessionVar = $opened[0].Left.Extent.Text
+
+            $calls = @(& $script:callsTo $a 'Show-SettingsRestoreFailure')
+            $total += $calls.Count
+            foreach ($c in $calls) {
+                $el = @($c.CommandElements)
+                @($el | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and
+                    $_.ParameterName -eq 'BackupTaken' }).Count | Should -Be 0 -Because $c.Extent.Text
+                $at = -1
+                for ($i = 0; $i -lt $el.Count; $i++) {
+                    if ($el[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $el[$i].ParameterName -eq 'FoundCopy') { $at = $i }
+                }
+                $at | Should -BeGreaterOrEqual 0 -Because $c.Extent.Text
+                $found = @($el[$at + 1].FindAll({ param($n)
+                    $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-FilePreviewFoundCopy' }, $true))
+                $found.Count | Should -Be 1 -Because $c.Extent.Text
+                $fe = @($found[0].CommandElements)
+                $bound = $null
+                for ($i = 0; $i -lt $fe.Count - 1; $i++) {
+                    if ($fe[$i] -is [System.Management.Automation.Language.CommandParameterAst] -and $fe[$i].ParameterName -eq 'Session') { $bound = $fe[$i + 1].Extent.Text }
+                }
+                $bound | Should -BeExactly $sessionVar -Because $c.Extent.Text
             }
-            $at | Should -BeGreaterOrEqual 0 -Because $c.Extent.Text
-            $arg = $el[$at + 1]
-            @($arg.FindAll({ param($n)
-                $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-FilePreviewFoundCopy' }, $true)).Count |
-                Should -Be 1 -Because $c.Extent.Text
         }
+        $total | Should -Be 7
     }
 }

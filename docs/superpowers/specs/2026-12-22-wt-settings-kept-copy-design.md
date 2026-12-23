@@ -117,3 +117,39 @@ update.
 ## Left to the builder
 
 Nothing that changes behaviour. Test layout and helper names follow the plan.
+
+## Addendum, 2026-12-23: after the final review
+
+The whole-branch review changed four things this design had decided. The
+code and the docs follow this section where it and the sections above
+disagree.
+
+- **The first copy is taken at the first change that commits, not as the
+  picker, the tuner and the creator open.** Taken at open, it was a new file
+  for an Esc that changed nothing, it could be another tab's live preview
+  (nothing checks whether a session is still open), it was older than the
+  first change, so hand edits made in between were never in it, and its note
+  painted in the frame wrapped at common widths. Save-SettingsBackup takes
+  it with the .bak. The picker's Enter takes it from the session's copy of
+  the file as found (-From) and says it after its screen clear: -Quiet fills
+  a -Report hashtable, Complete-FilePreview hands its result to the hook,
+  and Show-FilePreviewBackupNote prints it. The tuner's and the creator's
+  saves take it through Apply-StyleDirect, after the preview is out. The
+  three frame notes and Get-WTSettingsKeptCopyNote -By are gone.
+- **A preview is never the first copy.** Save-WTSettingsKeptCopy refuses a
+  source whose text is one of a recorded session's previews and is not the
+  file that session found (Test-FilePreviewHoldsPreview, shared with the
+  recovery); the next write tries again.
+- **The picker's Enter puts back another session's record first**, as every
+  other writer of settings.json does (Recovered on its result), so its
+  backups and its pick are never laid over another tab's preview.
+- **apply.ps1 is no longer left alone** (Non-goals): it overwrote a copy
+  taken in the same second and stamped in the current culture's calendar,
+  and its copies count as the first copy. It and the first copy now share
+  one writer, Copy-WTSettingsToStampedName (temporary name, then a move
+  that never replaces; -1, -2 on a taken name; invariant stamp).
+
+The messages say what the copy is for a user who updated (the file at the
+first change after updating, which may hold a style) and that restoring it
+also undoes every change made to the file since; uninstall's closing lines
+no longer promise "its default look".

@@ -41,13 +41,16 @@
 - **Comments in Windows Terminal's `settings.json` are dropped.** Every
   tstyles command that writes the file (`tstyles <name>`, `random`, `reset`,
   `font`, a pick saved with Enter, a saved tune or create, deleting the style
-  you wear, `apply.ps1`) parses it and writes it back with PowerShell's
+  you wear or the one it was tuned from when it shows that style's
+  background, `apply.ps1`) parses it and writes it back with PowerShell's
   `ConvertTo-Json`. The layout changes, trailing commas go, and every `//`
   and `/* */` comment is removed. Windows Terminal reads the result the same
   way, but the comments are gone: `settings.json.bak` keeps them only until
   the next command that writes the file, and the first copy,
   `settings.json.bak-<timestamp>`, keeps the file as it was before tstyles
-  first changed it. See
+  first changed it. If you used a version that did not keep that copy, it
+  holds the file as it was at your first change after updating, and the
+  writes before that may already have dropped them. See
   [Recovering from a bad write to `settings.json`](Scripting-and-Recovery.md#recovering-from-a-bad-write-to-settingsjson).
 - **User state lives outside the install** regardless of install method:
   `%LOCALAPPDATA%\TerminalStyles\` on Windows,

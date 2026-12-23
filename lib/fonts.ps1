@@ -1045,14 +1045,15 @@ function Invoke-TerminalStyleFont {
     # in green either way.
     Write-AmbiguousTargetNote -ResolvedTarget $resolvedTarget -TargetName $Target -Verb 'Applied to'
 
-    # Announced, like the apply and reset paths. -Quiet is for the picker and the
-    # tuner, whose own docstring scopes it to "a menu that redraws every frame";
-    # this is a linear one-shot command that inherited the silence without the
-    # reason for it. There is ONE rolling .bak, so this write spends the copy the
-    # last real apply left -- the only surviving record of the user's own
-    # colorScheme, font and JSONC comments, since a successful apply re-serializes
-    # settings.json and drops them. README teaches that file as the undo; a
-    # command that consumes it has to say so on the same screen.
+    # Announced, like the apply and reset paths. -Quiet is for the picker's
+    # Enter alone, which commits before its screen clear and says what its
+    # backups came to after it; this is a linear one-shot command that
+    # inherited the silence without the reason for it. There is ONE rolling
+    # .bak, so this write spends the copy the last real apply left -- beside
+    # the first copy, the record of the user's own colorScheme, font and JSONC
+    # comments, since a successful apply re-serializes settings.json and drops
+    # them. The recovery docs teach that file as the undo; a command that
+    # consumes it has to say so on the same screen.
     # The catch here was empty, so a Copy-Item that really failed left the .bak
     # holding the state from the user's LAST REAL APPLY while settings.json was
     # rewritten underneath it, and the whole of what the user saw was "Applied

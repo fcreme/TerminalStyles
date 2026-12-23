@@ -1731,8 +1731,8 @@ function Invoke-TerminalStyle {
     # below -- it used to be two Write-Hosts right at this line, and the
     # picker's own Clear-Host (pwsh emits ESC[3J ESC[H ESC[2J, and ESC[3J erases
     # the scrollback) took both of them a few hundred bytes later. Constant for
-    # the life of the picker, like $unreadableNote and $keptCopyNote, so the
-    # in-place redraw keeps a fixed height.
+    # the life of the picker, like $unreadableNote, so the in-place redraw
+    # keeps a fixed height.
     $capabilityNote = Get-PickerCapabilityNote -Kind $termKind -UseSettingsFile $useSettingsFile
 
     # The update check, taken HERE rather than at the top of the command.
@@ -1982,31 +1982,30 @@ function Invoke-TerminalStyle {
     # skips ConvertFrom-Json + Merge + ConvertTo-Json (~100ms per cycle).
     $mergedCache = @{}
 
-    # The first copy of settings.json, taken as the picker opens: the file as
-    # it was before tstyles' first change to it, kept beside it as
-    # settings.json.bak-<stamp>, once, and never changed or deleted -- so
-    # taking it here spends nothing (Save-WTSettingsKeptCopy).
-    # The rolling .bak is not rolled here any more. It was, as crash recovery,
-    # and that spent the undo of the user's last apply on browsing: open the
-    # picker, press Esc, and the .bak held the file as it is now. Crash
-    # recovery is the preview session's own record copy (Write-FilePreview),
-    # and Enter rolls the .bak from that copy ($backupFoundFile, below). The
-    # note is painted inside the frame: everything printed above the menu is
-    # wiped by its Clear-Host.
-    $keptCopyNote = $null
+    # Nothing is backed up as the picker opens. The rolling .bak was, as crash
+    # recovery, and that spent the undo of the user's last apply on browsing:
+    # open the picker, press Esc, and the .bak held the file as it is now. The
+    # first copy of settings.json (settings.json.bak-<stamp>) is not taken
+    # here either: Esc changes nothing, so it would be a new file for nothing,
+    # and the file could hold another tab's preview. Crash recovery is the
+    # preview session's own record copy (Write-FilePreview); Enter rolls the
+    # .bak, and takes the first copy if there is none, from that copy
+    # ($backupFoundFile, below).
     $backupFoundFile = $null
     if ($useSettingsFile) {
-        $keptCopyNote = Get-WTSettingsKeptCopyNote -Result (Save-WTSettingsKeptCopy -Path $settingsPath) -By picker
         # The target was validated well above; $resolvedForBackup carries that
         # proof to Save-SettingsBackup, which will not roll the .bak without it.
         $resolvedForBackup = Resolve-WTProfileTarget -Settings $originalSettings -TargetName $Target
-        # Enter's .bak: the file as the picker found it, which
+        # Enter's backups: the file as the picker found it, which
         # Complete-FilePreview -BeforeChange hands over -- the session's own
         # copy, byte for byte -- before the commit writes, and only when the
-        # commit leaves the file different from that.
+        # commit leaves the file different from that. -Quiet, because Enter
+        # commits before the screen clear: the first copy's line goes on the
+        # commit's result (-Report) and is said after it, with the .bak's
+        # failure (Show-FilePreviewResult).
         $backupFoundFile = {
-            param($From)
-            Save-SettingsBackup -Path $settingsPath -ResolvedTarget $resolvedForBackup -Quiet -From $From
+            param($From, $Report)
+            Save-SettingsBackup -Path $settingsPath -ResolvedTarget $resolvedForBackup -Quiet -From $From -Report $Report
         }
     }
 
@@ -2153,7 +2152,6 @@ function Invoke-TerminalStyle {
             # $renderHomeY.
             $notes = 0
             if ($unreadableNote) { $notes++ }
-            if ($keptCopyNote)   { $notes++ }
             if ($capabilityNote) { $notes++ }
             $wh = 0
             try { $wh = [Console]::WindowHeight } catch { $wh = 0 }
@@ -2218,13 +2216,7 @@ function Invoke-TerminalStyle {
             # same height on every REDRAW, which it is -- $unreadableNote cannot
             # change while the picker is up.
             if ($unreadableNote) { Write-Host "$el$hintColor$unreadableNote$resetColor" }
-            # Same reasoning, same place: the rolling backup this picker takes
-            # before its first preview can fail, and saying so where it happened
-            # means saying it above the frame, where the Clear-Host wipes it.
-            # Like $unreadableNote it is decided once, before the loop, so the
-            # frame's height is still identical on every redraw.
-            if ($keptCopyNote) { Write-Host "$el$hintColor$keptCopyNote$resetColor" }
-            # Third note, same reason, and the one that was outside the frame
+            # Second note, same reason, and the one that was outside the frame
             # for longest: what this terminal cannot render. Also decided once,
             # before the loop, so the frame's height is identical every redraw.
             if ($capabilityNote) { Write-Host "$el$hintColor$capabilityNote$resetColor" }
@@ -2233,9 +2225,9 @@ function Invoke-TerminalStyle {
             # blank, the header line, the two hint lines, the two always-present
             # scroll indicators, the trailing blank, and one spare so the shell's
             # own prompt has somewhere to land -- plus the unreadable-styles
-            # line, the backup-failure line and the capability line, when there
-            # are any. Every row the frame paints has to be bought here, or the
-            # menu runs off the bottom of the window.
+            # line and the capability line, when there are any. Every row the
+            # frame paints has to be bought here, or the menu runs off the
+            # bottom of the window.
             # Both indicator rows are ALWAYS emitted, blank when there is
             # nothing to report. The frame is overwritten in place rather than
             # cleared, so its height has to be identical every redraw -- a row
@@ -2751,13 +2743,16 @@ function Invoke-TerminalStyle {
         # An error after Enter but before a commit settled: the preview on
         # disk was what was chosen, so its record goes rather than be taken
         # back out by the next command. Complete-FilePreview with no -Merge
-        # does exactly that when the file still holds it -- and the .bak is
-        # rolled from the file the picker found, as Enter's commit would have.
+        # does exactly that when the file still holds it -- and the .bak and
+        # the first copy are taken from the file the picker found, as Enter's
+        # commit would have. Said here: a preview another session left, put
+        # back first, and what the backups came to. Not the commit itself:
+        # Show-FilePreviewResult says a 'merged' commit merged the pick, and
+        # this one has no pick to merge.
         if ($confirmed -and $settingsSession -and -not $pickerState.SettingsCommit) {
             $lateCommit = Complete-FilePreview -Session $settingsSession -BeforeChange $backupFoundFile
-            if ($lateCommit.BackupReason) {
-                Write-Host (Get-BackupFailureNote -Reason $lateCommit.BackupReason -InFrame) -ForegroundColor Yellow
-            }
+            Show-FilePreviewResult -Result $lateCommit.Recovered
+            Show-FilePreviewBackupNote -Result $lateCommit
         }
         if ($confirmed -and $wezSession) { [void](Complete-FilePreview -Session $wezSession) }
         # Enter sets $confirmed before the VS Code commit runs, so an error in

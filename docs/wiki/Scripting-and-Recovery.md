@@ -41,16 +41,18 @@ mean and stops: pass `-SettingsPath`.
 tstyles keeps two copies of the `settings.json` it edits, in the same
 directory as that file — the one of the Windows Terminal you ran it in.
 
-**The first copy, `settings.json.bak-<timestamp>`.** Before tstyles first
-changes `settings.json`, it copies the file beside it, byte for byte, and
-says so. The picker, the tuner and the creator take it as they open, so it
-is the file as they found it. There is only ever one: while any
-`settings.json.bak-*` file is in that directory (one `apply.ps1` took
+**The first copy, `settings.json.bak-<timestamp>`.** The first tstyles
+command that changes `settings.json` copies the file beside it first, byte
+for byte, and says so; Enter in the picker copies the file as the picker
+found it, not its last preview. Opening the picker, the tuner or the
+creator takes no copy, and neither does Esc. There is only ever one: while
+any `settings.json.bak-*` file is in that directory (one `apply.ps1` took
 counts), tstyles takes no other, and it never changes or deletes the one
-there. It keeps your own `colorScheme`, `font.face` and JSONC comments as
-they were before tstyles changed the file. If you updated from a version
-that did not keep this copy, it was taken at your first change after the
-update, so styles you applied before that may already be in it.
+there. Taken before tstyles' first change, it keeps your own `colorScheme`,
+`font.face` and JSONC comments as they were. If you updated from a version
+that did not keep this copy, it was taken at your first change after
+updating, so it may already hold a style you applied before, without the
+comments that apply dropped.
 
 **The rolling backup, `settings.json.bak`.** This one is overwritten: every
 command that changes `settings.json` copies the file to it first, so it
@@ -60,7 +62,8 @@ holds the file from immediately before the **most recent** of these:
 - `tstyles font`, with a name or by Enter in its picker;
 - saving in `tstyles tune` or `tstyles create`;
 - Enter in the picker (`tstyles` with no arg) — the copy is of the file as
-  the picker found it, not of its last preview;
+  the picker found it (or, if another tstyles command wrote the file while
+  the picker was open, as that command left it), never of its last preview;
 - `tstyles delete`, when the style it deletes is the one in use (it resets
   it, or applies the bundled style of that name again), or when the style in
   use was tuned from it and shows its background (it applies that style
@@ -80,20 +83,25 @@ $wt = "$env:LOCALAPPDATA\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalS
 Copy-Item "$wt.bak" $wt -Force
 ```
 
-To put the first copy back instead — the file from before tstyles first
-changed it, which also undoes any edit made to the file since:
+To put the first copy back instead — which also undoes every change made to
+the file since it was taken, yours included:
 
 ```powershell
-# $wt as above. The oldest copy, by the timestamp in its name:
-Get-ChildItem "$wt.bak-*" | Sort-Object Name | Select-Object -First 1 | Copy-Item -Destination $wt -Force
+# $wt as above. The oldest copy, by the timestamp in its name. A copy an older
+# apply.ps1 took under a non-Gregorian calendar (ar-SA, fa-IR) sorts first, so
+# check the name it says.
+$first = Get-ChildItem "$wt.bak-*" | Sort-Object Name | Select-Object -First 1
+if ($first) { Copy-Item -LiteralPath $first.FullName -Destination $wt -Force; "Put back $($first.Name)." }
+else { "There is no settings.json.bak-* copy beside $wt." }
 ```
 
 Windows Terminal's Settings → Open JSON file opens the one in use, and
 `tstyles <name>`, `random`, `reset` and `font` print the backup's path as
 they take it (`Backed up settings to: ...`), and the first copy's when they
 take that
-(`Kept a copy of settings.json as it was before this change: ...`). If the
-write itself then fails — a read-only `settings.json`, or one another
+(`Kept a copy of settings.json as it was before this change: ...`); Enter
+in the picker says the first copy's line too, once its screen has cleared,
+but not the backup's path. If the write itself then fails — a read-only `settings.json`, or one another
 program has locked — the command stops at `Could not write <path>: <reason>`.
 It prints no success line and leaves the style record and your prompt as
 they were; the `.bak` it has just taken is a copy of the file as it still

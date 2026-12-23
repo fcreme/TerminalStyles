@@ -1391,15 +1391,6 @@ function Invoke-TerminalStyleTune {
         foreach ($notice in (Get-TuneSeedNotice -Seed $seed)) {
             Write-Host ($ui.($notice.Tone) + $notice.Text + $ui.Reset)
         }
-        # The first copy of settings.json, taken (or not) as the tuner opened.
-        # Said HERE, and not where it happened: this menu Clear-Host's on every
-        # redraw, so a line printed there is wiped before a human can read it --
-        # the same reason the update notice is held back to the end. A failure
-        # ("  ! ...") in the warning colour; a copy taken, quietly.
-        if ($keptCopyNote) {
-            $noteColor = if ($keptCopyNote.TrimStart().StartsWith('!')) { $ui.Warn } else { $ui.Dim }
-            Write-Host ($noteColor + $keptCopyNote + $ui.Reset)
-        }
         Write-Host ""
         $rows = @(Get-TuneKnobRow -Brightness $brightness -Saturation $saturation `
             -Opacity $opacity -FontFace $fontFace -FontSize $fontSize)
@@ -1415,18 +1406,11 @@ function Invoke-TerminalStyleTune {
         Write-Host ""
     }
 
-    # The first copy of settings.json, taken as the tuner opens: kept beside it
-    # as settings.json.bak-<stamp>, once, and never changed or deleted, so
-    # taking it here spends nothing (Save-WTSettingsKeptCopy). The rolling .bak
-    # is not rolled here any more: Esc changes nothing, and the save rolls it
-    # through Apply-StyleDirect once the preview is out of the file. Crash
-    # recovery is the preview session's own record copy. The note is painted
-    # by $drawMenu inside the frame, because anything printed from here is
-    # wiped by the menu's own Clear-Host.
-    $keptCopyNote = $null
-    if ($tuneUsesSettings) {
-        $keptCopyNote = Get-WTSettingsKeptCopyNote -Result (Save-WTSettingsKeptCopy -Path $settingsPath) -By tuner
-    }
+    # Nothing is backed up as the tuner opens: Esc changes nothing. The save
+    # rolls the .bak, and takes the first copy of settings.json if there is
+    # none, through Apply-StyleDirect once the preview is out of the file, and
+    # prints both after the menu's last Clear-Host. Crash recovery is the
+    # preview session's own record copy.
 
     [Console]::CursorVisible = $false
     $originalTitle = $Host.UI.RawUI.WindowTitle

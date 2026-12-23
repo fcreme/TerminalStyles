@@ -182,12 +182,14 @@ Describe 'README claims that the code can settle' {
         # Anchored to the `### Recovering` section the neighbouring It already
         # extracts, so the two bound the same sentences from both sides: that
         # one requires the section to NAME the picker among the writers, this
-        # one requires it not to deny that it writes.
+        # one requires it not to deny that its Enter writes. Opening the picker
+        # no longer rolls the .bak (Esc changes nothing), so a sentence saying
+        # so is true, and only a denial about Enter is checked.
         $section = ([regex]::Match($script:readme, '(?ms)^### Recovering.*?(?=^#{2,3} |\z)')).Value
         $section | Should -Not -BeNullOrEmpty -Because 'the recovery recipe is what this test is about'
         $section | Should -Match '(?i)picker' `
             -Because 'a section that never mentions the picker would make the check below vacuous'
-        $section | Should -Not -Match '(?i)picker[^.]{0,80}\b(does not|doesn''t|never|skips)\b' `
+        $section | Should -Not -Match '(?i)(Enter in the picker|the picker''s Enter)[^.]{0,80}\b(does not|doesn''t|never|skips)\b' `
             -Because "the picker's Enter rolls settings.json.bak from the file it found"
     }
 

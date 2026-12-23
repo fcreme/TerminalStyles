@@ -400,13 +400,10 @@ function Invoke-TerminalStyleCreate {
     }
     $session.TargetName = $target
 
-    # The first copy of settings.json, taken as the creator opens: kept beside
-    # it as settings.json.bak-<stamp>, once, and never changed or deleted, so
-    # taking it here spends nothing (Save-WTSettingsKeptCopy). The rolling
-    # .bak is rolled by the save, through Apply-StyleDirect, not here; crash
-    # recovery is the preview session's own record copy. Said inside the
-    # frame: anything printed here is wiped by the first redraw.
-    $keptCopyNote = Get-WTSettingsKeptCopyNote -Result (Save-WTSettingsKeptCopy -Path $settingsPath) -By creator
+    # Nothing is backed up as the creator opens: Esc changes nothing. The save
+    # rolls the .bak, and takes the first copy of settings.json if there is
+    # none, through Apply-StyleDirect once the preview is out of the file.
+    # Crash recovery is the preview session's own record copy.
 
     # Per process, like the tuner's .tune-preview: two creators in two tabs
     # never share (or delete) one folder. Sessions a closed tab left go first.
@@ -450,14 +447,7 @@ function Invoke-TerminalStyleCreate {
         # (Get-CreatorPageLines), so with a note or two it still fits a
         # 30-row window without scrolling its title away.
         Clear-Host
-        # The first copy's note is a warning only when it failed ("  ! ...");
-        # a copy taken is said quietly, like the page's other asides.
-        if ($keptCopyNote -and -not $keptCopyNote.TrimStart().StartsWith('!')) {
-            Write-Host ("  " + $keptCopyNote.Trim()) -ForegroundColor DarkGray
-        }
-        $warnings = @($previewNote, $message)
-        if ($keptCopyNote -and $keptCopyNote.TrimStart().StartsWith('!')) { $warnings = @($keptCopyNote) + $warnings }
-        foreach ($note in $warnings) {
+        foreach ($note in @($previewNote, $message)) {
             if ($note) { Write-Host ("  $e[33m! " + ([string]$note).Trim().TrimStart('!').Trim() + "$e[0m") }
         }
         # Assigned first, never @(): Get-CreatorPageLines emits its lines as
