@@ -2045,7 +2045,8 @@ function Reset-StyleDirect {
     # it never touched, and the honest answer is to change nothing rather than
     # guess. This runs BEFORE the backup
     # on purpose -- see Save-SettingsBackup below, whose rolling .bak is the
-    # user's only undo and must not be spent on a call that writes nothing.
+    # user's undo of their last write and must not be spent on a call that
+    # writes nothing.
     #
     # Get-AvailableStyles enumerates styles/ under the two roots, and that is
     # the whole of what it can see -- so the marker is false for a style that

@@ -239,6 +239,26 @@ Describe 'tstyles uninstall' {
                 $out | Should -Match '(?m)^TerminalStyles uninstalled\.\s*$'
             }
 
+            It "says how to undo tstyles' changes to Windows Terminal's settings.json, and what that costs" {
+                # On the output, not lib/update.ps1's text: a line moved under a
+                # condition a clean uninstall never meets would still be in the file.
+                Mock Uninstall-PSResource { Remove-Item -LiteralPath $script:copy -Recurse -Force }
+
+                $out = Invoke-TerminalStylesUninstall -HomeDir $script:h -Yes -ProfileTarget @() `
+                           -HasPSResourceGet:$true 6>&1 | Out-String -Width 500
+
+                $flat = $out -replace '\s+', ' '
+                $at = $flat.IndexOf("Windows Terminal's settings.json was NOT modified.")
+                $at | Should -BeGreaterOrEqual 0 -Because $out
+                $wt = $flat.Substring($at)
+                $wt.Contains('restore the first copy tstyles kept beside it') | Should -BeTrue -Because $wt
+                $wt.Contains('settings.json.bak-<timestamp>') | Should -BeTrue -Because $wt
+                $wt.Contains('if there is one') | Should -BeTrue -Because 'a user who never changed the file has no copy'
+                $wt.Contains('also undoes your edits since') | Should -BeTrue -Because $wt
+                $wt.Contains('it may already hold a style') | Should -BeTrue -Because 'a copy taken after updating holds the file as it was then'
+                $wt.Contains('default look') | Should -BeFalse -Because 'the copy may hold a style, so it is no promise of the default look'
+            }
+
             It 'removes every version with Uninstall-Module where PSResourceGet is not installed' {
                 # The engine the Gallery's own page sends people to Install-Module
                 # on. -AllVersions because Update-Module installs side by side and

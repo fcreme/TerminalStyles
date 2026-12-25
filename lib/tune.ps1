@@ -1391,11 +1391,6 @@ function Invoke-TerminalStyleTune {
         foreach ($notice in (Get-TuneSeedNotice -Seed $seed)) {
             Write-Host ($ui.($notice.Tone) + $notice.Text + $ui.Reset)
         }
-        # The rolling backup could not be taken. Said HERE, and not where it
-        # happened: this menu Clear-Host's on every redraw, so the line printed
-        # beside the failure is wiped before a human can read it -- the same
-        # reason the update notice is held back to the end.
-        if ($backupNote) { Write-Host ($ui.Warn + $backupNote + $ui.Reset) }
         Write-Host ""
         $rows = @(Get-TuneKnobRow -Brightness $brightness -Saturation $saturation `
             -Opacity $opacity -FontFace $fontFace -FontSize $fontSize)
@@ -1411,23 +1406,12 @@ function Invoke-TerminalStyleTune {
         Write-Host ""
     }
 
-    # On-disk rolling backup before any preview write, so a hard kill mid-tune
-    # leaves a recoverable copy (the in-memory $originalJson snapshot dies with
-    # the process). Same rolling .bak the direct-apply/reset paths write.
-    # Crash-recovery copy -- only meaningful where a settings.json is written.
-    # Same single writer as the picker and the direct apply.
-    # A failure here was swallowed by `catch { }`: the preview writes went
-    # ahead over a .bak still holding the state from the user's last real apply,
-    # and nothing said so -- with -Quiet the failed and successful backups
-    # produce byte-identical output. Captured into a note $drawMenu paints
-    # inside the frame instead, because anything printed from here is wiped by
-    # the menu's own Clear-Host.
-    $backupNote = $null
-    if ($tuneUsesSettings) {
-        $resolvedForBackup = Resolve-WTProfileTarget -Settings $originalSettings -TargetName $target
-        try { Save-SettingsBackup -Path $settingsPath -ResolvedTarget $resolvedForBackup -Quiet }
-        catch { $backupNote = Get-BackupFailureNote -Reason "$_" -InFrame }
-    }
+    # Nothing is backed up as the tuner opens: Esc changes nothing. The save
+    # takes the first copy of settings.json, if there is none, from the file
+    # the session found, before the preview comes out
+    # (Save-WTSettingsSessionKeptCopy), and rolls the .bak through
+    # Apply-StyleDirect once it is out; both are said after the menu's last
+    # Clear-Host. Crash recovery is the preview session's own record copy.
 
     [Console]::CursorVisible = $false
     $originalTitle = $Host.UI.RawUI.WindowTitle
@@ -1556,7 +1540,7 @@ function Invoke-TerminalStyleTune {
                         Clear-Host
                         if ($revert -eq 'failed' -and -not ($tuneState.SettingsRestore -and $tuneState.SettingsRestore.Arm -eq 'merge')) {
                             Show-SettingsRestoreFailure -Reason $tuneState.SettingsRestoreError -SettingsPath $settingsPath `
-                                -By tuner -BackupTaken:(-not $backupNote) -Unchecked:([bool]$tuneState.SettingsRestoreUnchecked)
+                                -By tuner -FoundCopy (Get-FilePreviewFoundCopy -Session $settingsSession) -Unchecked:([bool]$tuneState.SettingsRestoreUnchecked)
                         } elseif ($revert -ne 'failed') {
                             Write-Host "Reverted." -ForegroundColor Yellow
                         }
@@ -1666,7 +1650,7 @@ function Invoke-TerminalStyleTune {
             if ($revert -eq 'failed' -and -not ($tuneState.SettingsRestore -and $tuneState.SettingsRestore.Arm -eq 'merge')) {
                 Write-Host "  Nothing saved." -ForegroundColor Yellow
                 Show-SettingsRestoreFailure -Reason $tuneState.SettingsRestoreError -SettingsPath $settingsPath `
-                    -By tuner -BackupTaken:(-not $backupNote) -Unchecked:([bool]$tuneState.SettingsRestoreUnchecked)
+                    -By tuner -FoundCopy (Get-FilePreviewFoundCopy -Session $settingsSession) -Unchecked:([bool]$tuneState.SettingsRestoreUnchecked)
             } elseif ($revert -ne 'failed') {
                 Write-Host "  Reverted (nothing saved)." -ForegroundColor Yellow
             } else {
@@ -1691,7 +1675,14 @@ function Invoke-TerminalStyleTune {
         # found go back, or, in a file that changed, the preview is taken out of
         # it. The record goes with it, before Apply-StyleDirect's own recovery.
         $saveRestore = $null
-        if ($tuneUsesSettings) { $saveRestore = Restore-FilePreview -Session $settingsSession -End }
+        if ($tuneUsesSettings) {
+            # The first copy first, from the file the session found: in a file
+            # that changed meanwhile, -End writes back the file as it is now,
+            # re-serialized, and deletes that copy.
+            $saveKept = Save-WTSettingsSessionKeptCopy -Session $settingsSession
+            Write-WTSettingsKeptCopyNote -Result $saveKept
+            $saveRestore = Restore-FilePreview -Session $settingsSession -End
+        }
         # -Target is a Windows Terminal profile name; off WT it is $null and the
         # apply resolves the host terminal itself.
         #
@@ -1740,7 +1731,7 @@ function Invoke-TerminalStyleTune {
             if ($restoreBaseLook) { try { $finalRevert = & $restoreBaseLook } catch { } }
             if ($finalRevert -eq 'failed' -and -not ($tuneState.SettingsRestore -and $tuneState.SettingsRestore.Arm -eq 'merge')) {
                 Show-SettingsRestoreFailure -Reason $tuneState.SettingsRestoreError -SettingsPath $settingsPath `
-                    -By tuner -BackupTaken:(-not $backupNote) -Unchecked:([bool]$tuneState.SettingsRestoreUnchecked)
+                    -By tuner -FoundCopy (Get-FilePreviewFoundCopy -Session $settingsSession) -Unchecked:([bool]$tuneState.SettingsRestoreUnchecked)
             }
         }
         # Recursive and forced, so prove the target is really under the scratch

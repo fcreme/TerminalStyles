@@ -9,8 +9,9 @@
 #    unrecoverable. Measured on a pty: the note at byte 283, the first ESC[3J
 #    410 bytes later, one uninterrupted burst with no input wait, and the string
 #    never appearing again in the capture. tstyles.ps1 had already learned this
-#    three times -- $unreadableNote, $backupNote and the update notice each
-#    carry a comment saying anything printed above the menu is wiped unread.
+#    three times -- $unreadableNote, the backup-failure note it had then, and
+#    the update notice each carried a comment saying anything printed above
+#    the menu is wiped unread.
 #
 # 2. The confirm block said nothing about capabilities at all. On iTerm2,
 #    `tstyles eva` printed "iTerm2 can't show: tab color." and the picker
@@ -110,7 +111,7 @@ Describe 'the picker paints that note inside its frame, not above it' {
             # $chrome is the viewport's budget for everything that is not a
             # style row. A painted line that is not counted pushes the menu off
             # the bottom of the window -- the same accounting $unreadableNote
-            # and $backupNote already do.
+            # already does.
             $fn = (Get-Command Invoke-TerminalStyle).ScriptBlock.Ast
             $draw = @($fn.FindAll({ param($n)
                 $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and

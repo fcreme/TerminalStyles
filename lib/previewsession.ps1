@@ -85,6 +85,28 @@ function Test-FilePreviewRecordOurs {
     return ($r.Valid -and "$($r.Data.session)" -ceq $Session.Id)
 }
 
+function Test-FilePreviewHoldsPreview {
+    <#
+    .SYNOPSIS
+    Whether -Text is one of the previews a recorded session wrote: in the
+    record's written list, and not the file that session found.
+
+    .DESCRIPTION
+    One rule, two readers: the recovery puts the found file back only over a
+    preview (Restore-AbandonedFilePreview), and the first copy of settings.json
+    is never taken of one (Save-WTSettingsKeptCopy). The found file is not a
+    preview even when its hash is listed -- after a first preview the record
+    lists what was on disk as the record was written, which is that file.
+    #>
+    # Untyped: a [string] parameter turns $null into '', and a missing file
+    # (Read-FilePreviewText returns $null) is not the text ''.
+    param($Record, $Text, $Found)
+    if ($null -eq $Record -or $null -eq $Text) { return $false }
+    if ($null -ne $Found -and $Text -ceq $Found) { return $false }
+    $written = @(@($Record.written) | ForEach-Object { "$_" })
+    return ($written -ccontains (Get-FilePreviewTextHash -Text $Text))
+}
+
 function Remove-FilePreviewRecord {
     <#
     .SYNOPSIS
@@ -293,6 +315,29 @@ function Restore-FilePreview {
     return $out
 }
 
+function Get-FilePreviewFoundCopy {
+    <#
+    .SYNOPSIS
+    The copy of the file as the session found it -- the record's .original --
+    while that record is still this session's; else $null.
+
+    .DESCRIPTION
+    One answer for both of its readers: the picker's Enter rolls the .bak from
+    it (Complete-FilePreview -BeforeChange), and a failed undo prints the
+    Copy-Item that puts it back (Show-SettingsRestoreFailure -FoundCopy). A
+    session that wrote no preview took no copy. A record another session
+    holds names that session's copy, not this one's, and a session that ended
+    dropped its own.
+    #>
+    [CmdletBinding()]
+    param([AllowNull()][hashtable]$Session)
+    if (-not $Session -or -not $Session.Recorded) { return $null }
+    $p = Get-FilePreviewRecordPath -Kind $Session.Kind -Path $Session.Path
+    if (-not [System.IO.File]::Exists($p.Original)) { return $null }
+    if (-not (Test-FilePreviewRecordOurs -Session $Session)) { return $null }
+    return $p.Original
+}
+
 function Complete-FilePreview {
     <#
     .SYNOPSIS
@@ -314,13 +359,38 @@ function Complete-FilePreview {
 
     WezTerm: the publish that follows Enter writes the module itself, so this
     only drops the session's record.
+
+    A valid record another session holds -- a second picker, tuner or
+    creator, open in another tab or closed -- is put back first, as every
+    settings.json writer does (Restore-AbandonedFilePreview, kept on the
+    result as Recovered): when that works, the pick lands on the file as
+    found, not merged over that session's preview, and the backup below is
+    not of it; when it cannot be written, the commit goes on over the file
+    as it is, as it did before. The commit is 'merged' -- "the change is
+    kept" -- only when the file it lands on is not the one it found.
+
+    -BeforeChange is handed the path of the file to back up and this result,
+    once, when the file this commit leaves differs from that file -- before
+    the file is written and before the record and its copy go. The file is
+    the session's copy of the file as found (Get-FilePreviewFoundCopy), byte
+    for byte, while there is one; else settings.json as it is before this
+    write. The comparison is with the file handed over, not the one the
+    session found: an Enter that leaves the file as it is spends no undo,
+    even when another command changed it while the picker was open. The
+    picker rolls settings.json.bak and takes the first copy from it, and its
+    hook puts the first copy's result on this result (KeptCopy), to be said
+    after its screen clear (Show-FilePreviewBackupNote). A throw from it is
+    kept as BackupReason and the commit goes on: a .bak that cannot be
+    written has never stopped a write.
     #>
     [CmdletBinding()]
     param(
         [AllowNull()][hashtable]$Session,
-        [scriptblock]$Merge
+        [scriptblock]$Merge,
+        [scriptblock]$BeforeChange
     )
-    $out = @{ Event = 'commit'; Status = 'done'; Kind = $null; By = $null; Path = $null; Kept = @(); Reason = $null; Style = $null }
+    $out = @{ Event = 'commit'; Status = 'done'; Kind = $null; By = $null; Path = $null; Kept = @(); Reason = $null; Style = $null
+              BackupReason = $null; KeptCopy = $null; Recovered = $null }
     if (-not $Session) { return $out }
     $out.Kind = $Session.Kind; $out.By = $Session.By; $out.Path = $Session.Path
     if ($Session.Kind -eq 'WezTerm') {
@@ -330,15 +400,32 @@ function Complete-FilePreview {
     }
     try {
         $ours = $Session.Recorded -and (Test-FilePreviewRecordOurs -Session $Session)
+        if (-not $ours -and (Read-FilePreviewRecord -Kind $Session.Kind -Path $Session.Path).Valid) {
+            $out.Recovered = Restore-AbandonedFilePreview -Kind $Session.Kind -Path $Session.Path
+        }
         $now = Read-FilePreviewText -Path $Session.Path
         $expected = $Session.LastWrittenText
         if ($null -eq $expected) { $expected = $Session.OriginalText }
+
+        $fromPath = Get-FilePreviewFoundCopy -Session $Session
+        $fromText = $Session.OriginalText
+        if (-not $fromPath) { $fromPath = $Session.Path; $fromText = $now }
+        $beforeWrite = {
+            param($Final)
+            if ($BeforeChange -and $Final -cne $fromText) {
+                try { $null = & $BeforeChange $fromPath $out }
+                catch { $out.BackupReason = $_.Exception.GetBaseException().Message }
+            }
+        }
+
         if ((-not $Session.Recorded -or $ours) -and $now -ceq $expected) {
+            $chosen = $now
             if ($Merge) {
                 $chosen = & $Merge $Session.OriginalText
                 if ($null -eq $chosen) { $chosen = $Session.OriginalText }
-                if ($chosen -cne $now) { Write-SettingsAtomic -Path $Session.Path -Json $chosen }
             }
+            & $beforeWrite $chosen
+            if ($chosen -cne $now) { Write-SettingsAtomic -Path $Session.Path -Json $chosen }
             Remove-FilePreviewRecord -Kind $Session.Kind -Path $Session.Path -SessionId $Session.Id
             $Session.LastWrittenText = $null
             return $out
@@ -356,9 +443,13 @@ function Complete-FilePreview {
             $m = & $Merge $base
             if ($null -ne $m) { $final = $m }
         }
+        & $beforeWrite $final
         if ($final -cne $now) {
             Write-SettingsAtomic -Path $Session.Path -Json $final
-            $out.Status = 'merged'
+            # 'merged' tells the user a change made while the session was open
+            # is kept. Not when the file is the one it found: a put-back above
+            # took that change out.
+            if ($now -cne $Session.OriginalText) { $out.Status = 'merged' }
         }
         Remove-FilePreviewRecord -Kind $Session.Kind -Path $Session.Path -SessionId $Session.Id
         $Session.LastWrittenText = $null
@@ -418,8 +509,7 @@ function Restore-AbandonedFilePreview {
             Remove-FilePreviewRecord -Kind $Kind -Path $Path
             return $out
         }
-        $written = @(@($d.written) | ForEach-Object { "$_" })
-        if ($null -ne $now -and $written -ccontains (Get-FilePreviewTextHash -Text $now)) {
+        if (Test-FilePreviewHoldsPreview -Record $d -Text $now -Found $copy) {
             if ($Kind -eq 'WindowsTerminal') {
                 Write-SettingsAtomic -Path $Path -Json $copy
             } elseif ($existed) {
@@ -432,8 +522,9 @@ function Restore-AbandonedFilePreview {
             return $out
         }
         if ($Kind -eq 'WindowsTerminal' -and $null -ne $copy) {
-            # Not "$Path.bak-<timestamp>": apply.ps1 copies to exactly that name,
-            # without -Force, milliseconds after its own recovery.
+            # Not "$Path.bak-<timestamp>": any settings.json.bak-* file counts
+            # as the first copy (Save-WTSettingsKeptCopy), and this one is the
+            # file as a closed session found it, not as the user had it.
             $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss', [cultureinfo]::InvariantCulture)
             $dest = "$Path.preview-$stamp"
             $n = 1
@@ -459,6 +550,7 @@ function Show-FilePreviewResult {
     [CmdletBinding()]
     param([AllowNull()]$Result)
     if (-not $Result) { return }
+    if ($Result.Event -eq 'commit' -and $Result.Recovered) { Show-FilePreviewResult -Result $Result.Recovered }
     $by = if ($Result.By) { $Result.By } else { 'picker' }
     $wez = ($Result.Kind -eq 'WezTerm')
     switch ("$($Result.Event)/$($Result.Status)") {
@@ -513,5 +605,53 @@ function Show-FilePreviewResult {
         'commit/failed' {
             Write-Host ("  Could not write '{0}' into {1}: {2}" -f $Result.Style, $Result.Path, $Result.Reason) -ForegroundColor Yellow
         }
+    }
+    # The picker's Enter rolls settings.json.bak, and takes the first copy,
+    # before it writes, and prints nothing there: it commits before its screen
+    # clear. What they came to is said here, after it.
+    if ($Result.Event -eq 'commit') { Show-FilePreviewBackupNote -Result $Result }
+}
+
+function Get-FilePreviewStandingRecovery {
+    <#
+    .SYNOPSIS
+    An earlier put-back of a closed session's preview, as it still stands:
+    a failed one is dropped once a later put-back answered for it.
+
+    .DESCRIPTION
+    The picker says its open-time put-back (Restore-AbandonedFilePreview)
+    again at its exits, below the screen clear that erased it. A done one
+    happened, and stays said. A failed one says the file still holds the
+    preview and names the copy kept of the file that session found: false
+    once Enter's commit has put that preview back itself (-Commit, its
+    Recovered), and said twice when the commit's own try failed too -- the
+    commit says that one. Without a commit's answer, it stands while the
+    copy it names is there: a command in another tab that put the preview
+    back since took the copy with it.
+    #>
+    param($Earlier, $Commit)
+    if (-not $Earlier -or "$($Earlier.Status)" -ne 'failed') { return $Earlier }
+    if ($Commit -and $Commit.Recovered) { return $null }
+    if ($Earlier.Copy -and -not [System.IO.File]::Exists("$($Earlier.Copy)")) { return $null }
+    return $Earlier
+}
+
+function Show-FilePreviewBackupNote {
+    <#
+    .SYNOPSIS
+    What a commit's backups came to: the first copy it took, and a .bak it
+    could not write. Nothing for a clean commit.
+
+    .DESCRIPTION
+    The picker's Enter commits before its screen clear, so both are said
+    after it: by Show-FilePreviewResult, and by the picker's finally for a
+    commit an error cut short. Indented like the commit's other lines.
+    #>
+    [CmdletBinding()]
+    param([AllowNull()]$Result)
+    if (-not $Result) { return }
+    Write-WTSettingsKeptCopyNote -Result $Result.KeptCopy -Indent '  '
+    if ($Result.BackupReason) {
+        Write-Host (Get-BackupFailureNote -Reason $Result.BackupReason -InFrame) -ForegroundColor Yellow
     }
 }

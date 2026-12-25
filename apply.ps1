@@ -233,9 +233,11 @@ if ($payload.Ok) {
     # Timestamped, unlike the module's rolling .bak: this script is the
     # scriptable path, so it keeps a full audit trail of every run. Taken only
     # once we know there is a write to make, so a no-op run does not add a
-    # backup file for a change that never happened.
-    $bak = "$SettingsPath.bak-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
-    Copy-Item -LiteralPath $SettingsPath -Destination $bak
+    # backup file for a change that never happened. Never over another copy:
+    # a second run in the same second gets -1 (Copy-Item replaced the first
+    # run's copy). It counts as the module's first copy, which is named the
+    # same way. A copy that cannot be taken throws, and nothing is written.
+    $bak = Copy-WTSettingsToStampedName -Path $SettingsPath
     Write-Host "Backed up settings to: $bak" -ForegroundColor Gray
 
     # --- Merge scheme + theme (the module's own merge, not a fork of it) ---

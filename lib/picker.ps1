@@ -692,9 +692,9 @@ function Get-PickerCapabilityNote {
     in one uninterrupted output burst with no input wait, and the string never
     appears again in the capture.
 
-    tstyles.ps1 had already learned this three times -- $unreadableNote,
-    $backupNote and the update notice each carry a comment saying anything
-    printed above the menu is wiped unread. This is the note that was left
+    tstyles.ps1 had already learned this more than once -- $unreadableNote
+    and the update notice each carry a comment saying anything printed above
+    the menu is wiped unread. This is the note that was left
     outside the frame. Returning it as a value rather than printing it is what
     lets the frame paint it, and lets a test assert it without a console.
     #>

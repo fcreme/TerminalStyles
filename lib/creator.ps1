@@ -400,12 +400,12 @@ function Invoke-TerminalStyleCreate {
     }
     $session.TargetName = $target
 
-    # Crash-recovery copy before the first preview write. A failure is said
-    # inside the frame: anything printed here is wiped by the first redraw.
-    $backupNote = $null
-    $resolved = Resolve-WTProfileTarget -Settings $originalSettings -TargetName $target
-    try { Save-SettingsBackup -Path $settingsPath -ResolvedTarget $resolved -Quiet }
-    catch { $backupNote = Get-BackupFailureNote -Reason "$_" -InFrame }
+    # Nothing is backed up as the creator opens: Esc changes nothing. The save
+    # takes the first copy of settings.json, if there is none, from the file
+    # the session found, before the preview comes out
+    # (Save-WTSettingsSessionKeptCopy), and rolls the .bak through
+    # Apply-StyleDirect once it is out. Crash recovery is the preview
+    # session's own record copy.
 
     # Per process, like the tuner's .tune-preview: two creators in two tabs
     # never share (or delete) one folder. Sessions a closed tab left go first.
@@ -449,7 +449,7 @@ function Invoke-TerminalStyleCreate {
         # (Get-CreatorPageLines), so with a note or two it still fits a
         # 30-row window without scrolling its title away.
         Clear-Host
-        foreach ($note in @($backupNote, $previewNote, $message)) {
+        foreach ($note in @($previewNote, $message)) {
             if ($note) { Write-Host ("  $e[33m! " + ([string]$note).Trim().TrimStart('!').Trim() + "$e[0m") }
         }
         # Assigned first, never @(): Get-CreatorPageLines emits its lines as
@@ -514,7 +514,7 @@ function Invoke-TerminalStyleCreate {
                 $sr = $createState.SettingsRestore
                 if ($revert -eq 'failed' -and (& $restoreFailedHere)) {
                     Show-SettingsRestoreFailure -Reason $createState.SettingsRestoreError -SettingsPath $settingsPath `
-                        -By creator -BackupTaken:(-not $backupNote) -Unchecked:([bool]$createState.SettingsRestoreUnchecked)
+                        -By creator -FoundCopy (Get-FilePreviewFoundCopy -Session $session) -Unchecked:([bool]$createState.SettingsRestoreUnchecked)
                 } elseif ($revert -ne 'failed' -and (-not $sr -or $sr.Status -eq 'restored')) {
                     Write-Host "Cancelled. Your terminal is back as it was." -ForegroundColor Yellow
                 } else {
@@ -555,8 +555,14 @@ function Invoke-TerminalStyleCreate {
                 # bytes the creator found go back, or, in a file that changed,
                 # the preview is taken out of it -- and the style is applied
                 # from there, as the tuner does.
+                # The first copy first, from the file the session found: in a
+                # file that changed meanwhile, -End writes back the file as it
+                # is now, re-serialized, and deletes that copy. Said after the
+                # clear.
+                $saveKept = Save-WTSettingsSessionKeptCopy -Session $session
                 $saveRestore = Restore-FilePreview -Session $session -End
                 Clear-Host
+                Write-WTSettingsKeptCopyNote -Result $saveKept
                 $applyErr = $null
                 $applyThrew = $null
                 try {
@@ -594,7 +600,7 @@ function Invoke-TerminalStyleCreate {
             try { $finalRevert = & $restoreLook } catch { }
             if ($finalRevert -eq 'failed' -and (& $restoreFailedHere)) {
                 Show-SettingsRestoreFailure -Reason $createState.SettingsRestoreError -SettingsPath $settingsPath `
-                    -By creator -BackupTaken:(-not $backupNote) -Unchecked:([bool]$createState.SettingsRestoreUnchecked)
+                    -By creator -FoundCopy (Get-FilePreviewFoundCopy -Session $session) -Unchecked:([bool]$createState.SettingsRestoreUnchecked)
             }
         }
         if (Test-Path -LiteralPath $scratchSession) {
