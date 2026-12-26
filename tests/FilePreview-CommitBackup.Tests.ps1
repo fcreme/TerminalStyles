@@ -121,7 +121,7 @@ Describe 'Complete-FilePreview -BeforeChange' {
 
         It 'when the file changed under the session, the copy it found is still the one handed over' {
             Write-FilePreview -Session $script:s -Text $script:preview | Should -Be 'written'
-            $o = $script:preview | ConvertFrom-Json
+            $o = ConvertFrom-JsoncText -Json $script:preview
             $o | Add-Member -NotePropertyName 'external' -NotePropertyValue $true
             [System.IO.File]::WriteAllText($script:p, ($o | ConvertTo-Json -Depth 100), [System.Text.UTF8Encoding]::new($false))
 
@@ -134,7 +134,7 @@ Describe 'Complete-FilePreview -BeforeChange' {
         }
 
         It 'with no copy of its own and the file rewritten under it, a commit that changes it hands over the file as it is, before the write' {
-            $o = $script:s.OriginalText | ConvertFrom-Json
+            $o = ConvertFrom-JsoncText -Json $script:s.OriginalText
             $o | Add-Member -NotePropertyName 'external' -NotePropertyValue $true
             [System.IO.File]::WriteAllText($script:p, ($o | ConvertTo-Json -Depth 100), [System.Text.UTF8Encoding]::new($false))
             $rewritten = [System.IO.File]::ReadAllBytes($script:p)
@@ -149,7 +149,7 @@ Describe 'Complete-FilePreview -BeforeChange' {
         }
 
         It 'with no copy of its own and the file rewritten under it, a commit that leaves it as it is calls nothing' {
-            $o = $script:s.OriginalText | ConvertFrom-Json
+            $o = ConvertFrom-JsoncText -Json $script:s.OriginalText
             $o | Add-Member -NotePropertyName 'external' -NotePropertyValue $true
             [System.IO.File]::WriteAllText($script:p, ($o | ConvertTo-Json -Depth 100), [System.Text.UTF8Encoding]::new($false))
 
@@ -177,7 +177,7 @@ Describe 'Complete-FilePreview -BeforeChange' {
             Write-FilePreview -Session $script:s -Text $script:preview | Should -Be 'written'
             (Restore-AbandonedFilePreview -Kind WindowsTerminal -Path $script:p).Status | Should -Be 'restored'
             $b = New-FilePreviewSession -Kind WindowsTerminal -Path $script:p -By picker -TargetName 'PowerShell'
-            $o = $b.OriginalText | ConvertFrom-Json
+            $o = ConvertFrom-JsoncText -Json $b.OriginalText
             $o | Add-Member -NotePropertyName 'secondPicker' -NotePropertyValue $true
             Write-FilePreview -Session $b -Text ($o | ConvertTo-Json -Depth 100) | Should -Be 'written'
 
@@ -203,7 +203,7 @@ Describe 'Complete-FilePreview -BeforeChange' {
             Write-FilePreview -Session $script:s -Text $script:preview | Should -Be 'written'
             (Restore-AbandonedFilePreview -Kind WindowsTerminal -Path $script:p).Status | Should -Be 'restored'
             $b = New-FilePreviewSession -Kind WindowsTerminal -Path $script:p -By picker -TargetName 'PowerShell'
-            $o = $b.OriginalText | ConvertFrom-Json
+            $o = ConvertFrom-JsoncText -Json $b.OriginalText
             $o | Add-Member -NotePropertyName 'secondPicker' -NotePropertyValue $true
             Write-FilePreview -Session $b -Text ($o | ConvertTo-Json -Depth 100) | Should -Be 'written'
 
@@ -231,7 +231,7 @@ Describe 'Complete-FilePreview -BeforeChange' {
             Write-FilePreview -Session $script:s -Text $script:preview | Should -Be 'written'
             (Restore-AbandonedFilePreview -Kind WindowsTerminal -Path $script:p).Status | Should -Be 'restored'
             $b = New-FilePreviewSession -Kind WindowsTerminal -Path $script:p -By picker -TargetName 'PowerShell'
-            $o = $b.OriginalText | ConvertFrom-Json
+            $o = ConvertFrom-JsoncText -Json $b.OriginalText
             $o | Add-Member -NotePropertyName 'secondPicker' -NotePropertyValue $true
             Write-FilePreview -Session $b -Text ($o | ConvertTo-Json -Depth 100) | Should -Be 'written'
 
@@ -384,7 +384,7 @@ Describe 'Save-WTSettingsSessionKeptCopy: the first copy at a tuner''s or creato
             Write-FilePreview -Session $script:s -Text $preview | Should -Be 'written'
             # Something else writes the file while the tuner is open: the preview
             # stays in it, beside an edit.
-            $now = (Read-FilePreviewText -Path $script:p) | ConvertFrom-Json
+            $now = ConvertFrom-JsoncText -Json (Read-FilePreviewText -Path $script:p)
             $now | Add-Member -NotePropertyName 'copyOnSelect' -NotePropertyValue $true
             Write-SettingsAtomic -Path $script:p -Json ($now | ConvertTo-Json -Depth 100)
         }
