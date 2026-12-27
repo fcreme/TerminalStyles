@@ -3,10 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Switch terminal themes live. Run tstyles, arrow through 20 themes previewing each in your current tab. Enter keeps it, Esc puts it back.">
-<meta property="og:title" content="TerminalStyles">
-<meta property="og:description" content="Retheme the tab you're already in. 20 live-previewable terminal themes for Windows Terminal, Terminal.app, iTerm2, zsh and bash.">
+<meta name="description" content="Preview 20 terminal themes in your browser. Install TerminalStyles to switch themes live in Windows Terminal, WezTerm, iTerm2 and more.">
+<link rel="canonical" href="https://fcreme.github.io/TerminalStyles/">
+<meta property="og:url" content="https://fcreme.github.io/TerminalStyles/">
+<meta property="og:title" content="TerminalStyles — Preview terminal themes in your current tab">
+<meta property="og:description" content="Try the interactive demo, then switch themes on Windows, macOS or Linux. Keep your own prompt and press Esc to undo a preview.">
 <meta property="og:type" content="website">
+<meta property="og:image" content="https://fcreme.github.io/TerminalStyles/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="TerminalStyles showing the eva, phosphor and neon-rain themes side by side">
+<meta name="twitter:card" content="summary_large_image">
 <style>
 *,*::before,*::after{box-sizing:border-box}
 html{color-scheme:light dark}
@@ -14,7 +21,7 @@ body{margin:0}
 img{max-width:100%}
 [hidden]{display:none!important}
 </style>
-<title>TerminalStyles</title>
+<title>TerminalStyles — Live terminal themes for Windows, macOS and Linux</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;500;700&display=swap">
@@ -24,7 +31,7 @@ img{max-width:100%}
   --ground:#e9ecf2; --panel:#ffffff; --sunk:#dfe3ec;
   --line:#c8cedb; --fg:#171d29; --dim:#5b6577; --faint:#8a93a4;
   --shadow:0 1px 2px rgba(16,22,34,.06),0 8px 24px rgba(16,22,34,.08);
-  --accent:#c41e3a; --accent-ink:#ffffff;
+  --accent:#c41e3a; --accent:color-mix(in srgb, var(--cursor, #c41e3a) 40%, var(--fg)); --accent-ink:#ffffff;
   --term-shell:#f2f4f8;
   --step--1:.8125rem; --step-0:1rem; --step-1:1.25rem;
   --step-2:1.6rem; --step-3:2.2rem; --step-4:3.2rem; --step-5:clamp(2.6rem,7vw,5rem);
@@ -73,7 +80,16 @@ code,kbd{font-family:var(--mono)}
 .top nav a:hover{color:var(--accent)}
 
 /* ---- hero ---- */
-.hero{padding:72px 0 8px}
+.hero{padding:clamp(28px,5vw,60px) 0 8px}
+.actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:24px}
+.actions a{display:inline-flex;align-items:center;min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:8px;color:var(--fg);text-decoration:none;font-weight:500}
+.actions a:first-child,.actions a:hover{background:var(--fg);color:var(--ground)}
+#demo,#install{scroll-margin-top:20px}
+@media(max-width:560px){
+  .top .wrap{height:auto;flex-wrap:wrap;gap:8px;padding-block:14px}
+  .top nav{width:100%;margin:0;gap:8px;justify-content:space-between;flex-wrap:wrap}
+  .wrap{padding-inline:16px}
+}
 .hero h1{font-size:var(--step-5);font-weight:800;letter-spacing:-.035em}
 .hero h1 em{font-style:normal;color:var(--accent)}
 .lede{max-width:62ch;color:var(--dim);font-size:var(--step-1);margin:20px 0 0}
@@ -240,12 +256,15 @@ footer .sp{margin-left:auto}
 <main class="wrap">
   <div class="hero">
     <p class="eyebrow">PowerShell module &middot; 20 themes</p>
-    <h1>Retheme the tab<br>you're <em>already in</em>.</h1>
-    <p class="lede">Run <code>tstyles</code>, arrow through twenty themes previewing each one
-      <strong>live in the current window</strong>. Enter keeps it. Esc puts everything back
-      exactly as it was. Nothing is written until you say so.</p>
+    <h1>Preview themes<br>in <em>your current tab.</em></h1>
+    <p class="lede">Try a theme below, then run <code>tstyles</code> in your terminal on Windows, macOS or Linux.
+      Use the arrow keys to preview, <strong>Enter</strong> to keep a theme or <strong>Esc</strong> to restore your previous look.</p>
+    <div class="actions">
+      <a href="#demo">Try the demo</a>
+      <a href="#install">Install TerminalStyles</a>
+    </div>
 
-    <div class="demo">
+    <div class="demo" id="demo">
       <div class="term">
         <div class="bar">
           <span class="dot"></span><span class="dot"></span><span class="dot"></span>
@@ -264,7 +283,7 @@ footer .sp{margin-left:auto}
       </div>
     </div>
 
-    <div class="install">
+    <div class="install" id="install">
       <div class="cmd">
         <h3>Install</h3>
         <p class="when">PowerShell 7, on Windows, macOS or Linux</p>
@@ -364,11 +383,25 @@ const grid   = document.getElementById('grid');
 const tname  = document.getElementById('termname');
 let idx = 0;
 
+// Keep the simulated prompt readable and use bundled stills for gallery cards.
+document.addEventListener('error', event => {
+  const image = event.target;
+  if (!(image instanceof HTMLImageElement) || !image.dataset.theme) return;
+  if (image.id === 'shot') {
+    image.style.display = 'none';
+    return;
+  }
+  const fallback = 'screenshots/' + image.dataset.theme + '.png';
+  if (image.getAttribute('src') !== fallback) image.src = fallback;
+}, true);
+
 // A plausible prompt line per theme, coloured from that theme's own palette.
 function paint(i){
   const s = STYLES[i], c = s.c;
   idx = i;
   const im = document.getElementById('shot');
+  im.dataset.theme = s.n;
+  im.parentElement.style.backgroundColor = c.background;
   if (IMG[s.n]) { im.src = IMG[s.n]; im.style.display='block'; } else { im.style.display='none'; }
   // Scrim in the theme's own background colour, so the prompt stays legible
   // over a busy recording without hiding it.
@@ -377,7 +410,7 @@ function paint(i){
   tname.textContent = 'tstyles — ' + s.n;
 
   // the page's accent follows the theme, exactly as the terminal does
-  document.documentElement.style.setProperty('--accent', c.cursorColor || c.brightRed || c.red);
+  document.documentElement.style.setProperty('--cursor', c.cursorColor || c.brightRed || c.red);
 
   const accent = c.brightRed || c.red || c.cursorColor;
   const soft   = c.brightBlack || c.black;
@@ -400,7 +433,12 @@ function paint(i){
 
   [...rail.children].forEach((b,j)=>b.setAttribute('aria-current', j===i ? 'true':'false'));
   const cur = rail.children[i];
-  if (cur) cur.scrollIntoView({block:'nearest'});
+  if (cur) {
+    // Scroll only the picker so initial paint never moves the page past the headline.
+    const item = cur.getBoundingClientRect(), box = rail.getBoundingClientRect();
+    if (item.top < box.top) rail.scrollTop += item.top - box.top;
+    else if (item.bottom > box.bottom) rail.scrollTop += item.bottom - box.bottom;
+  }
 }
 function hexA(hex,a){
   const h=String(hex||'#000').replace('#','');
@@ -422,7 +460,7 @@ STYLES.forEach((s,i)=>{
   card.type='button'; card.className='card';
   const keys=['background','red','green','yellow','blue','purple','cyan','foreground'];
   card.innerHTML =
-    '<span class="shotwrap"><img loading="lazy" alt="'+esc(s.n)+' theme" src="'+(IMG[s.n]||'')+'"></span>'+
+    '<span class="shotwrap"><img loading="lazy" data-theme="'+esc(s.n)+'" alt="'+esc(s.n)+' theme" src="'+(IMG[s.n]||'')+'"></span>'+
     '<span class="swatch">'+keys.map(k=>'<span style="background:'+(s.c[k]||s.c.foreground)+'"></span>').join('')+'</span>'+
     '<span class="meta"><span class="nm">'+esc(s.n)+'</span>'+
     '<p class="ds">'+esc(s.d)+'</p>'+
