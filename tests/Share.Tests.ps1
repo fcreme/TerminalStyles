@@ -40,8 +40,19 @@ Describe 'tstyles share' {
             { Invoke-TerminalStyle share '../eva' } | Should -Throw '*Unknown style*'
             { Invoke-TerminalStyle share eva -OutputPath (Join-Path $TestDrive 'image.png') } | Should -Throw '*.svg*'
         }
+        It 'reads comments and trailing commas in custom palettes without running their prompts' {
+            $dir = Join-Path $TestDrive 'styles/custom'
+            [void][IO.Directory]::CreateDirectory($dir)
+            $source = [IO.File]::ReadAllText((Join-Path (Get-StyleDir eva) 'scheme.json'))
+            $jsonc = "// custom palette`n" + $source.TrimEnd().TrimEnd('}') + ',}'
+            [IO.File]::WriteAllText((Join-Path $dir 'scheme.json'), $jsonc)
+            [IO.File]::WriteAllText((Join-Path $dir 'profile.ps1'), "throw 'unexpected prompt execution'")
+            $out = Join-Path $TestDrive 'custom.svg'
+            Invoke-TerminalStyle share custom -OutputPath $out | Should -Be $out
+            [IO.File]::ReadAllText($out) | Should -Match 'palette: custom'
+        }
         It 'escapes custom names and rejects XML in color values before writing' {
-            $scheme = Get-Content (Join-Path (Get-StyleDir eva) 'scheme.json') -Raw | ConvertFrom-Json
+            $scheme = Read-StyleJson -StyleDir (Get-StyleDir eva) -FileName 'scheme.json'
             $xml = [xml](New-StyleShareCard -Name 'A & B <demo>' -Scheme $scheme)
             $xml.svg.title.InnerText | Should -Be 'TerminalStyles palette: A & B <demo>'
             $scheme.green = '#ffffff" onclick="alert(1)'

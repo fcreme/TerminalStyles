@@ -49,7 +49,7 @@ function Invoke-TerminalStyleShare {
     $listed = Get-ListedStyleName -Name $Name
     if (-not $listed) { throw 'Unknown style. Run tstyles list to see the available names.' }
     $dir = Get-StyleDir -StyleName $listed
-    $scheme = [IO.File]::ReadAllText((Join-Path $dir 'scheme.json')) | ConvertFrom-Json -ErrorAction Stop
+    $scheme = Read-StyleJson -StyleDir $dir -FileName 'scheme.json'
     $svg = New-StyleShareCard -Name $listed -Scheme $scheme
 
     if (-not $OutputPath) { $OutputPath = 'terminalstyles.svg' }
