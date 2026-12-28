@@ -541,9 +541,10 @@ Describe 'Reset-StyleDirect compares scheme names exactly' {
                Line = "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'PowerShell', reset that profile, do the same for Ubuntu, then delete the 'Forest' scheme by hand." }
             # Shown is the module's own rendering: Windows PowerShell 5.1's \p{Cf} does not match U+00AD
             # (.NET Framework files it under DashPunctuation), so it stays raw there; pwsh 7 shows \xad.
+            # settings.json defines Forest and Campbell, not this name, so the line ends at the reset.
             @{ How = 'through a soft hyphen'; Scheme = ('for' + [char]0x00AD + 'est'); Ubuntu = ''
                Shown = (ConvertTo-VisibleText -Text ('for' + [char]0x00AD + 'est') -SingleLine)
-               Line = "  The style 'forest' looks like it, but is spelled differently. If tstyles put it there, apply 'forest' with -Target 'PowerShell', reset that profile, then delete the '" + (ConvertTo-VisibleText -Text ('for' + [char]0x00AD + 'est') -SingleLine) + "' scheme by hand." }
+               Line = "  The style 'forest' looks like it, but is spelled differently. If tstyles put it there, apply 'forest' with -Target 'PowerShell', then reset that profile." }
         ) {
             $u = $null; if ($Ubuntu) { $u = [pscustomobject]@{ name = 'Ubuntu'; guid = '{u}'; colorScheme = $Ubuntu } }
             script:Write-CaseSettings -PsScheme $Scheme -Ubuntu $u
@@ -558,6 +559,46 @@ Describe 'Reset-StyleDirect compares scheme names exactly' {
             $script:out -ccontains "  Its colorScheme is '$Shown', which names no style tstyles lists, spelled exactly, case included." | Should -BeTrue
             $script:out -ccontains $Line | Should -BeTrue -Because ($script:out -join "`n")
             @($script:out | Where-Object { "$_".StartsWith("  The style 'forest' sets that colorScheme", [StringComparison]::Ordinal) }).Count | Should -Be 0
+        }
+        # An apply before names compared exactly could leave a profile on a name
+        # settings.json does not define, having written the scheme under
+        # scheme.json's name. There is then no scheme of that name to delete.
+        It 'ends the look-alike line at the reset when settings.json defines no such scheme<Note>' -ForEach @(
+            @{ Note = ''; Ubuntu = ''
+               Line = "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'PowerShell', then reset that profile."
+               Gone = "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'PowerShell', reset that profile, then delete the 'FOREST' scheme by hand." }
+            @{ Note = ', and asks the same for Ubuntu, on it too'; Ubuntu = 'FOREST'
+               Line = "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'PowerShell', reset that profile, then do the same for Ubuntu."
+               Gone = "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'PowerShell', reset that profile, do the same for Ubuntu, then delete the 'FOREST' scheme by hand." }
+        ) {
+            $u = $null; if ($Ubuntu) { $u = [pscustomobject]@{ name = 'Ubuntu'; guid = '{u}'; colorScheme = $Ubuntu } }
+            script:Write-CaseSettings -PsScheme 'FOREST' -Ubuntu $u
+            $before = [System.IO.File]::ReadAllText($script:caseSettings)
+            Get-ListedStyleName -Name 'FOREST' | Should -BeExactly 'forest' -Because 'premise: the listing matches this name to the bundled forest'
+            Test-WTSchemeDefined -Settings (ConvertFrom-JsoncText $before) -Name 'FOREST' | Should -BeFalse -Because 'premise: settings.json defines Forest and Campbell only'
+            Reset-StyleDirect -Target 'PowerShell'
+            Should -Invoke Write-SettingsFile -Times 0 -Exactly
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+            [System.IO.File]::ReadAllText($script:caseSettings) | Should -BeExactly $before
+            $script:out -ccontains $Line | Should -BeTrue -Because ($script:out -join "`n")
+            $script:out -cnotcontains $Gone | Should -BeTrue
+            @($script:out | Where-Object { "$_".Contains('by hand') }).Count | Should -Be 0
+        }
+        It 'names Ubuntu, on the scheme only when unfocused, after the look-alike line, and says nothing of deleting the scheme' {
+            script:Write-CaseSettings -PsScheme 'Forest' -Ubuntu ([pscustomobject]@{ name = 'Ubuntu'; guid = '{u}'; colorScheme = 'Campbell'
+                                                                                    unfocusedAppearance = [pscustomobject]@{ colorScheme = 'Forest' } })
+            $before = [System.IO.File]::ReadAllText($script:caseSettings)
+            Reset-StyleDirect -Target 'PowerShell'
+            Should -Invoke Write-SettingsFile -Times 0 -Exactly
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+            [System.IO.File]::ReadAllText($script:caseSettings) | Should -BeExactly $before
+            $o = @($script:out | ForEach-Object { "$_" })
+            $i = [array]::IndexOf($o, "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'PowerShell', then reset that profile.")
+            $i | Should -BeGreaterThan -1 -Because ($o -join "`n")
+            $o[$i + 1] | Should -BeExactly "  Ubuntu also uses 'Forest' through a light-and-dark pair or unfocusedAppearance, which reset leaves alone, so the scheme stays in use."
+            $o -cnotcontains "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'PowerShell', reset that profile, do the same for Ubuntu, then delete the 'Forest' scheme by hand." | Should -BeTrue
+            $o -cnotcontains "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'PowerShell', reset that profile, then do the same for Ubuntu." | Should -BeTrue
+            @($o | Where-Object { $_.Contains('by hand') }).Count | Should -Be 0
         }
         It 'leaves a profile with no name out of the -Target advice, and says to name it first' {
             # -Target reaches a profile by its name, or 'defaults'; a profile with no name has neither.

@@ -2094,13 +2094,24 @@ function Reset-StyleDirect {
             return
         }
         $owner = if ($schemeName) { Find-StyleBySchemeName -SchemeName $schemeName } else { $null }
-        # The other profiles on this scheme, which the way out below names:
-        # the scheme is unused, and safe to delete by hand, only once none of
-        # them wears it (Get-WTSchemeWearer). Each is named as -Target takes it,
-        # profiles.defaults as 'defaults'; a profile with no name has no
-        # -Target, so it is asked once, last, to be named first.
+        # The way out below is an apply and a reset, so the other profiles it
+        # tells the user to do the same for are those an apply and a reset can
+        # take the scheme off: the ones whose own colorScheme names it
+        # (Get-WTSchemeWearer -Form ColorScheme). Each is named as -Target
+        # takes it, profiles.defaults as 'defaults'; a profile with no name has
+        # no -Target, so it is asked once, last, to be named first.
+        #
+        # A profile that wears the scheme another way (-Form Other) -- its
+        # colorScheme as a {light, dark} pair, or its unfocusedAppearance, this
+        # profile's own included -- is not one to apply and reset: that would
+        # replace its own colorScheme and then strip it, and reset never
+        # touches unfocusedAppearance. Those are named instead, as keeping the
+        # scheme in use. So the way out says to delete the scheme by hand only
+        # when nothing wears it that way and settings.json defines it
+        # (Test-WTSchemeDefined): a scheme built into Windows Terminal, such
+        # as Campbell, is in no file.
         $wearers = [System.Collections.Generic.List[string]]::new()
-        foreach ($w in @(Get-WTSchemeWearer -Settings $settings -Scheme ([string]$schemeName))) { $wearers.Add($w) }
+        foreach ($w in @(Get-WTSchemeWearer -Settings $settings -Scheme ([string]$schemeName) -Form ColorScheme)) { $wearers.Add($w) }
         $ownLabel = if ($resolvedTarget.IsDefaults) { 'profiles.defaults' }
                     elseif ([string]$entry.name) { [string]$entry.name }
                     else { '(unnamed profile)' }
@@ -2117,17 +2128,39 @@ function Reset-StyleDirect {
         }
         if ($unnamed) { $shownList.Add('any profile with no name (name it in settings.json first)') }
         $shownOthers = $shownList -join ', '
+        # This profile's own label stays in: its unfocusedAppearance keeps the
+        # scheme in use as much as another profile's does.
+        $byHand = @(Get-WTSchemeWearer -Settings $settings -Scheme ([string]$schemeName) -Form Other)
+        $canDelete = (Test-WTSchemeDefined -Settings $settings -Name ([string]$schemeName)) -and $byHand.Count -eq 0
+        # Said after the way out. Places in settings.json, not -Target values,
+        # so profiles.defaults keeps its name; a profile with no name is said
+        # once, last.
+        $byHandLine = $null
+        if ($byHand.Count -gt 0) {
+            $shownHand = [System.Collections.Generic.List[string]]::new()
+            $handUnnamed = $false
+            foreach ($w in $byHand) {
+                if ([string]::Equals($w, '(unnamed profile)', [StringComparison]::Ordinal)) { $handUnnamed = $true }
+                else { $shownHand.Add((ConvertTo-VisibleText -Text $w -SingleLine)) }
+            }
+            if ($handUnnamed) { $shownHand.Add('a profile with no name') }
+            $handVerb = if ($shownHand.Count -eq 1) { 'uses' } else { 'use' }
+            $byHandLine = "  {0} also {1} '{2}' through a light-and-dark pair or unfocusedAppearance, which reset leaves alone, so the scheme stays in use." -f ($shownHand -join ', '), $handVerb, $shownScheme
+        }
         if ($owner) {
             $shownOwner = ConvertTo-VisibleText -Text $owner -SingleLine
             Write-Host ("  Nothing was changed: '{0}' has colorScheme '{1}', which names no style tstyles lists, spelled exactly, case included." -f $shownTarget, $shownScheme) -ForegroundColor Yellow
             Write-Host ("  The style '{0}' sets that colorScheme. If you chose it yourself, leave it: reset changes nothing on such a profile." -f $shownOwner) -ForegroundColor DarkGray
             Write-Host ("  If the style put it there, set colorScheme in its theme.json, and name in its scheme.json, to '{0}';" -f $shownOwner) -ForegroundColor DarkGray
             Write-Host ("  apply it with -Target '{0}'; then reset that profile." -f $shownTarget) -ForegroundColor DarkGray
-            if ($others.Count -eq 0) {
+            if ($canDelete -and $others.Count -eq 0) {
                 Write-Host ("  The '{0}' scheme it leaves in settings.json is then unused: delete it by hand." -f $shownScheme) -ForegroundColor DarkGray
-            } else {
+            } elseif ($canDelete) {
                 Write-Host ("  Do the same for {0}, then delete the '{1}' scheme from settings.json by hand." -f $shownOthers, $shownScheme) -ForegroundColor DarkGray
+            } elseif ($others.Count -gt 0) {
+                Write-Host ("  Do the same for {0}." -f $shownOthers) -ForegroundColor DarkGray
             }
+            if ($byHandLine) { Write-Host $byHandLine -ForegroundColor DarkGray }
         } else {
             Write-Host ("  '{0}' carries no TerminalStyles style that reset can recognise -- nothing was changed." -f $shownTarget) -ForegroundColor Yellow
             if ($schemeName) {
@@ -2154,9 +2187,18 @@ function Reset-StyleDirect {
                         }
                     }
                     $how = if ($inCase) { 'differs from it only in case' } else { 'looks like it, but is spelled differently' }
-                    $then = if ($others.Count -gt 0) { "do the same for $shownOthers, then" } else { 'then' }
-                    Write-Host ("  The style '{0}' {1}. If tstyles put it there, apply '{0}' with -Target '{2}', reset that profile, {3} delete the '{4}' scheme by hand." -f
-                                $shownListed, $how, $shownTarget, $then, $shownScheme) -ForegroundColor DarkGray
+                    if ($canDelete) {
+                        $then = if ($others.Count -gt 0) { "do the same for $shownOthers, then" } else { 'then' }
+                        Write-Host ("  The style '{0}' {1}. If tstyles put it there, apply '{0}' with -Target '{2}', reset that profile, {3} delete the '{4}' scheme by hand." -f
+                                    $shownListed, $how, $shownTarget, $then, $shownScheme) -ForegroundColor DarkGray
+                    } elseif ($others.Count -gt 0) {
+                        Write-Host ("  The style '{0}' {1}. If tstyles put it there, apply '{0}' with -Target '{2}', reset that profile, then do the same for {3}." -f
+                                    $shownListed, $how, $shownTarget, $shownOthers) -ForegroundColor DarkGray
+                    } else {
+                        Write-Host ("  The style '{0}' {1}. If tstyles put it there, apply '{0}' with -Target '{2}', then reset that profile." -f
+                                    $shownListed, $how, $shownTarget) -ForegroundColor DarkGray
+                    }
+                    if ($byHandLine) { Write-Host $byHandLine -ForegroundColor DarkGray }
                 }
             }
             Write-Host "  Reset only removes what an apply put there; your own profile settings are left alone." -ForegroundColor DarkGray

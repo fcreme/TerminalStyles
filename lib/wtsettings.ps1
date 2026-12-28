@@ -633,9 +633,10 @@ function Get-WTSchemeWearer {
     <#
     .SYNOPSIS
     Who wears these colour schemes: one label per wearer, in file order --
-    'profiles.defaults', the profile's name, or '(unnamed profile)'. Windows
-    Terminal keys schemes by exact name, so the names compare through
-    Test-WTSchemeNameEqual, not -contains, which ignores case, nor
+    'profiles.defaults', the profile's name, or '(unnamed profile)'. -Form
+    picks which wearers: 'Any' (the default), 'ColorScheme' or 'Other'.
+    Windows Terminal keys schemes by exact name, so the names compare
+    through Test-WTSchemeNameEqual, not -contains, which ignores case, nor
     -ccontains, which is culture-aware as -ceq is.
 
     .DESCRIPTION
@@ -648,6 +649,21 @@ function Get-WTSchemeWearer {
     colorScheme, so it deleted a scheme a profile still wore through a pair,
     or when unfocused.
 
+    -Form asks the same walk which of those ways counts, the defaults block
+    and a profile alike:
+    - 'Any', the default: every way. The sweep, the record check and Esc's
+      undo ask this, because a scheme worn any way is in use.
+    - 'ColorScheme': its own colorScheme, as a string naming one of -Scheme.
+      That is what an apply writes and what reset strips, so an apply and a
+      reset can take the scheme off it. The refusal's -Target advice names
+      these.
+    - 'Other': any other way -- its own colorScheme as a {light, dark} pair,
+      or unfocusedAppearance.colorScheme, a name or a pair. An apply never
+      writes those, and reset leaves them alone, so the refusal names these
+      as keeping the scheme in use.
+    A wearer can be in both answers: a profile on the scheme by name that
+    also wears it when unfocused. 'Any' is the two together.
+
     Get-WTProfileShape says what `profiles` is, for all four shapes it
     knows: the defaults block is walked when it is an object, then every
     profile of the list. Nothing for an empty -Scheme. A wearer is named
@@ -655,33 +671,51 @@ function Get-WTSchemeWearer {
     #>
     [CmdletBinding()]
     [OutputType([string[]])]
-    param([AllowNull()]$Settings, [AllowNull()][string[]]$Scheme)
+    param(
+        [AllowNull()]$Settings,
+        [AllowNull()][string[]]$Scheme,
+        [ValidateSet('Any', 'ColorScheme', 'Other')][string]$Form = 'Any'
+    )
 
     $names = @($Scheme | Where-Object { -not [string]::IsNullOrEmpty($_) })
     if ($names.Count -eq 0) { return }
 
-    # The names one object's colorScheme gives: a string is one; any other
-    # value gives its light and its dark, where they are strings.
-    $schemesOf = { param($Obj)
-        $p = @($Obj.PSObject.Properties.Match('colorScheme'))
-        if ($p.Count -eq 0 -or $null -eq $p[0].Value) { return }
-        $value = $p[0].Value
-        if ($value -is [string]) { return $value }
-        foreach ($k in 'light', 'dark') {
-            $m = @($value.PSObject.Properties.Match($k))
-            if ($m.Count -and $m[0].Value -is [string]) { $m[0].Value }
+    # Does one colorScheme value name one of them? A string is one name; any
+    # other value gives its light and its dark, where they are strings.
+    $valueWears = { param($Value)
+        if ($null -eq $Value) { return $false }
+        $given = @()
+        if ($Value -is [string]) {
+            $given = @($Value)
+        } else {
+            foreach ($k in 'light', 'dark') {
+                $m = @($Value.PSObject.Properties.Match($k))
+                if ($m.Count -and $m[0].Value -is [string]) { $given += $m[0].Value }
+            }
         }
-    }
-    $wears = { param($Entry)
-        $values = @(& $schemesOf $Entry)
-        $u = @($Entry.PSObject.Properties.Match('unfocusedAppearance'))
-        if ($u.Count -and $null -ne $u[0].Value -and $u[0].Value -isnot [string]) {
-            $values += @(& $schemesOf $u[0].Value)
-        }
-        foreach ($value in $values) {
-            foreach ($n in $names) { if (Test-WTSchemeNameEqual -A $value -B $n) { return $true } }
+        foreach ($g in $given) {
+            foreach ($n in $names) { if (Test-WTSchemeNameEqual -A $g -B $n) { return $true } }
         }
         return $false
+    }
+    $wears = { param($Entry)
+        # Assigned, not returned from a block: a pipeline would unroll a value
+        # that is an array, and a one-element array would pass for a name.
+        $own = $null
+        $p = @($Entry.PSObject.Properties.Match('colorScheme'))
+        if ($p.Count) { $own = $p[0].Value }
+        $byName = ($own -is [string]) -and (& $valueWears $own)
+        $byOther = ($null -ne $own) -and ($own -isnot [string]) -and (& $valueWears $own)
+        if (-not $byOther) {
+            $u = @($Entry.PSObject.Properties.Match('unfocusedAppearance'))
+            if ($u.Count -and $null -ne $u[0].Value -and $u[0].Value -isnot [string]) {
+                $q = @($u[0].Value.PSObject.Properties.Match('colorScheme'))
+                if ($q.Count) { $byOther = [bool](& $valueWears $q[0].Value) }
+            }
+        }
+        if ($Form -eq 'ColorScheme') { return $byName }
+        if ($Form -eq 'Other') { return $byOther }
+        return ($byName -or $byOther)
     }
 
     $shape = Get-WTProfileShape -Settings $Settings

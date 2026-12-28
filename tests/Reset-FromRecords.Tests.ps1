@@ -149,6 +149,49 @@ Describe 'reset answers from the tool''s own records' {
                 $script:out -ccontains "  Do the same for Ubuntu, then delete the 'One Dark' scheme from settings.json by hand." | Should -BeTrue -Because (script:Get-Out)
                 $script:out -ccontains "  The 'One Dark' scheme it leaves in settings.json is then unused: delete it by hand." | Should -BeFalse
             }
+            # Windows Terminal reads a colorScheme, a profile's own or its
+            # unfocusedAppearance's, as a name or a {light, dark} pair. An apply
+            # writes only the first, a name, and reset strips only that, so a
+            # profile on the scheme any other way is none to apply and reset: it
+            # keeps the scheme in use, and nothing may say to delete it.
+            It 'names <Who> as still using the scheme reset leaves, and says nothing of deleting it' -ForEach @(
+                @{ Who = 'Ubuntu, on it only when unfocused'; Defaults = $null; Unfocused = $false
+                   Extra = @(@{ name = 'Ubuntu'; guid = '{u}'; colorScheme = 'Campbell'; unfocusedAppearance = @{ colorScheme = 'One Dark' } })
+                   Line = "  Ubuntu also uses 'One Dark' through a light-and-dark pair or unfocusedAppearance, which reset leaves alone, so the scheme stays in use." }
+                @{ Who = 'Ubuntu, on it only through a light-and-dark pair'; Defaults = $null; Unfocused = $false
+                   Extra = @(@{ name = 'Ubuntu'; guid = '{u}'; colorScheme = @{ light = 'One Dark'; dark = 'Campbell' } })
+                   Line = "  Ubuntu also uses 'One Dark' through a light-and-dark pair or unfocusedAppearance, which reset leaves alone, so the scheme stays in use." }
+                @{ Who = 'the target itself, on it when unfocused too'; Defaults = $null; Unfocused = $true; Extra = @()
+                   Line = "  PowerShell also uses 'One Dark' through a light-and-dark pair or unfocusedAppearance, which reset leaves alone, so the scheme stays in use." }
+                # File order is defaults, the profile with no name, Ubuntu; the one with no name is said last.
+                @{ Who = 'profiles.defaults, Ubuntu and a profile with no name'; Unfocused = $false
+                   Defaults = @{ unfocusedAppearance = @{ colorScheme = 'One Dark' } }
+                   Extra = @(@{ guid = '{n}'; colorScheme = @{ light = 'Campbell'; dark = 'One Dark' } }
+                             @{ name = 'Ubuntu'; guid = '{u}'; unfocusedAppearance = @{ colorScheme = 'One Dark' } })
+                   Line = "  profiles.defaults, Ubuntu, a profile with no name also use 'One Dark' through a light-and-dark pair or unfocusedAppearance, which reset leaves alone, so the scheme stays in use." }
+            ) {
+                script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
+                script:New-RecordStyle 'plain' | Out-Null
+                $ps = [ordered]@{ name = 'PowerShell'; guid = '{p}'; colorScheme = 'One Dark'; opacity = 80 }
+                if ($Unfocused) { $ps.unfocusedAppearance = @{ colorScheme = 'One Dark' } }
+                script:Write-Settings (@([pscustomobject]$ps) + @($Extra | ForEach-Object { [pscustomobject]$_ })) $Defaults @('One Dark')
+                Set-CurrentStyleRecord -StyleName 'plain' -Kind 'WindowsTerminal'
+                $before = [System.IO.File]::ReadAllText($script:fakeSettings)
+                Reset-StyleDirect -Target 'PowerShell'
+                Should -Invoke Write-SettingsFile -Times 0 -Exactly
+                [System.IO.File]::ReadAllText($script:fakeSettings) | Should -BeExactly $before
+                $o = @($script:out | ForEach-Object { "$_" })
+                $i = [array]::IndexOf($o, "  apply it with -Target 'PowerShell'; then reset that profile.")
+                $i | Should -BeGreaterThan -1 -Because (script:Get-Out)
+                # The way out, then this line, with nothing between: no do-the-same and no delete.
+                $o[$i + 1] | Should -BeExactly $Line -Because (script:Get-Out)
+                $o -ccontains $Line | Should -BeTrue
+                $o -cnotcontains "  The 'One Dark' scheme it leaves in settings.json is then unused: delete it by hand." | Should -BeTrue
+                $o -cnotcontains "  Do the same for Ubuntu, then delete the 'One Dark' scheme from settings.json by hand." | Should -BeTrue
+                $o -cnotcontains "  Do the same for Ubuntu." | Should -BeTrue
+                @($o | Where-Object { $_.StartsWith('  Do the same for', [StringComparison]::Ordinal) }).Count | Should -Be 0
+                @($o | Where-Object { $_.Contains('by hand') }).Count | Should -Be 0
+            }
             It 'still refuses a scheme nothing vouches for, and names no style' {
                 script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
                 script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; colorScheme = 'Campbell'; opacity = 80 }) $null @()
@@ -174,6 +217,34 @@ Describe 'reset answers from the tool''s own records' {
                 $script:written | Should -BeNullOrEmpty
                 [System.IO.File]::ReadAllText($script:fakeSettings) | Should -BeExactly $before
                 script:Get-Out | Should -Match "Nothing was changed: 'PowerShell' has colorScheme 'One Half Dark'"
+            }
+            # The state of 'is sound but settings.json defines no such scheme':
+            # One Half Dark is built into Windows Terminal and settings.json does
+            # not define it, so the way out leaves no scheme there to delete.
+            It 'says nothing of deleting a scheme settings.json does not define<Note>' -ForEach @(
+                @{ Note = ''; Ubuntu = $false }
+                @{ Note = ', and asks the same for Ubuntu, on it too'; Ubuntu = $true }
+            ) {
+                script:New-RecordStyle 'mine' 'One Half Dark' | Out-Null
+                $list = @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'
+                    colorScheme = 'One Half Dark'; opacity = 80; padding = '4'; font = @{ face = 'Consolas' } })
+                if ($Ubuntu) { $list += [pscustomobject]@{ name = 'Ubuntu'; guid = '{u}'; colorScheme = 'One Half Dark' } }
+                script:Write-Settings $list $null @('Other')
+                script:Set-OldRecord 'mine' 'WindowsTerminal'
+                $before = [System.IO.File]::ReadAllText($script:fakeSettings)
+                Reset-StyleDirect -Target 'PowerShell'
+                Should -Invoke Write-SettingsFile -Times 0 -Exactly
+                [System.IO.File]::ReadAllText($script:fakeSettings) | Should -BeExactly $before
+                $o = @($script:out | ForEach-Object { "$_" })
+                $o -ccontains "  apply it with -Target 'PowerShell'; then reset that profile." | Should -BeTrue -Because (script:Get-Out)
+                $o -cnotcontains "  The 'One Half Dark' scheme it leaves in settings.json is then unused: delete it by hand." | Should -BeTrue -Because (script:Get-Out)
+                $o -cnotcontains "  Do the same for Ubuntu, then delete the 'One Half Dark' scheme from settings.json by hand." | Should -BeTrue -Because (script:Get-Out)
+                @($o | Where-Object { $_.Contains('by hand') }).Count | Should -Be 0
+                if ($Ubuntu) {
+                    $o -ccontains "  Do the same for Ubuntu." | Should -BeTrue
+                } else {
+                    @($o | Where-Object { $_.StartsWith('  Do the same for', [StringComparison]::Ordinal) }).Count | Should -Be 0
+                }
             }
             It 'takes a caller''s scheme name only when settings.json defines that scheme' {
                 $ps = [pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'; colorScheme = 'One Half Dark'; opacity = 80 }

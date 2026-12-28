@@ -51,19 +51,25 @@ Describe 'Get-WTSchemesWithout' {
 
 Describe 'Get-WTSchemeWearer' {
     InModuleScope TerminalStyles {
-        It 'Ubuntu wears forest when <Form>: "<Want>"' -ForEach @(
-            @{ Form = 'colorScheme is forest';           Entry = '"colorScheme":"forest"';                                  Want = 'Ubuntu' }
-            @{ Form = 'colorScheme is Forest';           Entry = '"colorScheme":"Forest"';                                  Want = '' }
-            @{ Form = 'its light scheme is forest';      Entry = '"colorScheme":{"light":"forest","dark":"Campbell"}';      Want = 'Ubuntu' }
-            @{ Form = 'its dark scheme is forest';       Entry = '"colorScheme":{"light":"Campbell","dark":"forest"}';      Want = 'Ubuntu' }
-            @{ Form = 'unfocused, it is forest';         Entry = '"unfocusedAppearance":{"colorScheme":"forest"}';          Want = 'Ubuntu' }
-            @{ Form = 'unfocused, its dark is forest';   Entry = '"unfocusedAppearance":{"colorScheme":{"dark":"forest"}}'; Want = 'Ubuntu' }
-            @{ Form = 'unfocusedAppearance is null';     Entry = '"unfocusedAppearance":null';                              Want = '' }
-            @{ Form = 'unfocusedAppearance is a string'; Entry = '"unfocusedAppearance":"forest"';                          Want = '' }
-            @{ Form = 'colorScheme is null';             Entry = '"colorScheme":null';                                      Want = '' }
+        # -Form ColorScheme is a wearer by its own colorScheme, as a name: what an
+        # apply writes and reset strips. -Form Other is one that wears it another
+        # way, a {light, dark} pair or unfocusedAppearance, which reset leaves alone.
+        It 'Ubuntu wears forest when <Form>: "<Want>"; by its colorScheme as a name: "<ByName>"; another way: "<ByOther>"' -ForEach @(
+            @{ Form = 'colorScheme is forest';           Entry = '"colorScheme":"forest"';                                  Want = 'Ubuntu'; ByName = 'Ubuntu'; ByOther = '' }
+            @{ Form = 'colorScheme is Forest';           Entry = '"colorScheme":"Forest"';                                  Want = '';       ByName = '';       ByOther = '' }
+            @{ Form = 'its light scheme is forest';      Entry = '"colorScheme":{"light":"forest","dark":"Campbell"}';      Want = 'Ubuntu'; ByName = '';       ByOther = 'Ubuntu' }
+            @{ Form = 'its dark scheme is forest';       Entry = '"colorScheme":{"light":"Campbell","dark":"forest"}';      Want = 'Ubuntu'; ByName = '';       ByOther = 'Ubuntu' }
+            @{ Form = 'unfocused, it is forest';         Entry = '"unfocusedAppearance":{"colorScheme":"forest"}';          Want = 'Ubuntu'; ByName = '';       ByOther = 'Ubuntu' }
+            @{ Form = 'unfocused, its dark is forest';   Entry = '"unfocusedAppearance":{"colorScheme":{"dark":"forest"}}'; Want = 'Ubuntu'; ByName = '';       ByOther = 'Ubuntu' }
+            @{ Form = 'unfocusedAppearance is null';     Entry = '"unfocusedAppearance":null';                              Want = '';       ByName = '';       ByOther = '' }
+            @{ Form = 'unfocusedAppearance is a string'; Entry = '"unfocusedAppearance":"forest"';                          Want = '';       ByName = '';       ByOther = '' }
+            @{ Form = 'colorScheme is null';             Entry = '"colorScheme":null';                                      Want = '';       ByName = '';       ByOther = '' }
         ) {
             $s = ConvertFrom-JsoncText -Json ('{"profiles":{"list":[{"name":"Ubuntu",' + $Entry + '}]}}')
             (@(Get-WTSchemeWearer -Settings $s -Scheme 'forest') -join '|') | Should -BeExactly $Want
+            (@(Get-WTSchemeWearer -Settings $s -Scheme 'forest' -Form Any) -join '|') | Should -BeExactly $Want
+            (@(Get-WTSchemeWearer -Settings $s -Scheme 'forest' -Form ColorScheme) -join '|') | Should -BeExactly $ByName
+            (@(Get-WTSchemeWearer -Settings $s -Scheme 'forest' -Form Other) -join '|') | Should -BeExactly $ByOther
         }
         It 'walks profiles.defaults and every profile when <Shape>' -ForEach @(
             @{ Shape = 'profiles holds defaults and list'; Want = 'profiles.defaults|PowerShell|(unnamed profile)'
@@ -73,7 +79,13 @@ Describe 'Get-WTSchemeWearer' {
             @{ Shape = 'profiles is the flat list'; Want = 'PowerShell'; Json = '{"profiles":[{"name":"PowerShell","colorScheme":"forest"}]}' }
             @{ Shape = 'there is no profiles key';  Want = '';           Json = '{"schemes":[{"name":"forest"}]}' }
             @{ Shape = 'profiles is null';          Want = '';           Json = '{"profiles":null}' }
-        ) { (@(Get-WTSchemeWearer -Settings (ConvertFrom-JsoncText -Json $Json) -Scheme 'forest') -join '|') | Should -BeExactly $Want }
+        ) {
+            $s = ConvertFrom-JsoncText -Json $Json
+            (@(Get-WTSchemeWearer -Settings $s -Scheme 'forest') -join '|') | Should -BeExactly $Want
+            # Every wearer here is on forest by its colorScheme as a name.
+            (@(Get-WTSchemeWearer -Settings $s -Scheme 'forest' -Form ColorScheme) -join '|') | Should -BeExactly $Want
+            (@(Get-WTSchemeWearer -Settings $s -Scheme 'forest' -Form Other) -join '|') | Should -BeExactly ''
+        }
         It 'answers nothing for null settings or an empty -Scheme, and names a wearer once' {
             $s = ConvertFrom-JsoncText -Json ('{"profiles":{"list":[{"name":"PowerShell","colorScheme":"forest","unfocusedAppearance":{"colorScheme":"forest"}},' +
                                               '{"name":"Blank","colorScheme":""},{"name":"Ubuntu","colorScheme":"Campbell"}]}}')
@@ -81,6 +93,9 @@ Describe 'Get-WTSchemeWearer' {
             (@(Get-WTSchemeWearer -Settings $s -Scheme @()) -join '|') | Should -BeExactly ''
             (@(Get-WTSchemeWearer -Settings $s -Scheme '') -join '|') | Should -BeExactly ''
             (@(Get-WTSchemeWearer -Settings $s -Scheme 'forest', 'Campbell') -join '|') | Should -BeExactly 'PowerShell|Ubuntu'
+            # On forest both ways, PowerShell is in both answers, once in each.
+            (@(Get-WTSchemeWearer -Settings $s -Scheme 'forest' -Form ColorScheme) -join '|') | Should -BeExactly 'PowerShell'
+            (@(Get-WTSchemeWearer -Settings $s -Scheme 'forest' -Form Other) -join '|') | Should -BeExactly 'PowerShell'
         }
     }
 }
