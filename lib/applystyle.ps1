@@ -1478,10 +1478,11 @@ function Apply-StyleDirect {
         # next throw inside the merge costs an error message instead of the
         # user's comments.
         $merged = $null
+        $bgReport = @{}
         try {
             $merged = Merge-StyleIntoSettings -Settings $settings -StyleDir $styleDir `
                 -TargetName $Target -BackgroundImage $BackgroundImage `
-                -BackgroundImageProvided $BackgroundImageProvided
+                -BackgroundImageProvided $BackgroundImageProvided -Report $bgReport
         } catch {
             $merged = $null
             Write-Error "Could not apply '$StyleName' to '$Target': $_"
@@ -1490,8 +1491,9 @@ function Apply-StyleDirect {
         $settings = $merged
         Write-SettingsFile -Path $settingsPath -Settings $settings
         # The keys of theme.json the merge did not write (Select-StyleThemeFields),
-        # named once; nothing when there were none.
-        Write-StyleSettingsNote -StyleName $StyleName -Payload $payload
+        # and an offered image it did not write (its report), named once;
+        # nothing when there were none.
+        Write-StyleSettingsNote -StyleName $StyleName -Payload $payload -BackgroundNotWritten $bgReport['BackgroundNotWritten']
     }
 
     # Detect pwsh target for profile.ps1 install + live reload

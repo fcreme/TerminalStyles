@@ -2523,8 +2523,9 @@ function Invoke-TerminalStyle {
                 return
             }
             # Asked after Enter, of the style the user confirmed rather than the
-            # last one previewed: Write-StyleSettingsNote says below what of it
-            # did not reach settings.json, in the words `tstyles <name>` uses.
+            # last one previewed: Write-PickerCommitSettingsNote says below what
+            # of it did not reach settings.json, in the words `tstyles <name>`
+            # uses, with the image the commit's merge reported it left out.
             $settingsPayload = Get-StyleSettingsPayload -StyleDir $pickedDir
             $isPwshTarget = $false
             if ($Target -eq 'defaults') {
@@ -2669,13 +2670,7 @@ function Invoke-TerminalStyle {
         Show-FilePreviewResult -Result (Get-FilePreviewStandingRecovery -Earlier $pickerRecovered -Commit $pickerState.SettingsCommit)
         Show-FilePreviewResult -Result $wezRecovered
         if ($settingsPayload) {
-            # Captured and replayed only to know whether to close it with a
-            # blank line; the printer is the same one `tstyles <name>` uses.
-            $settingsNote = @(Write-StyleSettingsNote -StyleName $selectedStyle.Name -Payload $settingsPayload 6>&1)
-            if ($settingsNote.Count -gt 0) {
-                Write-HostRecord -Record $settingsNote
-                Write-Host ""
-            }
+            Write-PickerCommitSettingsNote -StyleName $selectedStyle.Name -Payload $settingsPayload -Report $pickerState.SettingsCommit.Report
         }
 
         # The same notice `tstyles <name>` prints, from the same function, so the
@@ -2711,9 +2706,10 @@ function Invoke-TerminalStyle {
         }
 
         # The qualifier under "Style applied" -- what of the style settings.json
-        # did not get -- comes from the Write-StyleSettingsNote call earlier in
-        # this block, the printer `tstyles <name>` and apply.ps1 use. The Set-CurrentStyleRecord
-        # above is still right: off settings.json the style really is applied,
+        # did not get -- comes from the Write-PickerCommitSettingsNote call
+        # earlier in this block, through Write-StyleSettingsNote, the printer
+        # `tstyles <name>` and apply.ps1 use. The Set-CurrentStyleRecord above
+        # is still right: off settings.json the style really is applied,
         # as the prompt and the palette, and the record is what makes `tstyles
         # current` work at all.
         & $showPendingUpdate

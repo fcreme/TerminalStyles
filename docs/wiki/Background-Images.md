@@ -18,11 +18,15 @@ To override the bundled image with your own:
 tstyles -BackgroundImage "C:\Users\me\Pictures\moody.gif"
 ```
 
-To disable backgrounds for this style:
+To remove the background instead:
 
 ```powershell
 tstyles -BackgroundImage ""
 ```
+
+The empty string removes the profile's own image, and one TerminalStyles
+put on `profiles.defaults`; an image you set on `profiles.defaults` still
+shows. With `-Target defaults` it removes the image there, whoever set it.
 
 Switching to a style that has no bundled image clears the previous
 style's background rather than leaving it showing through. A background

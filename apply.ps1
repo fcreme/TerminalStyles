@@ -176,47 +176,6 @@ if (-not $resolvedTarget.Ok) {
 Write-AmbiguousTargetNote -ResolvedTarget $resolvedTarget -TargetName $Target -Verb 'Applied to'
 Write-Host "Target: $Target" -ForegroundColor Green
 
-# --- Background image ---
-# Precedence: explicit -BackgroundImage > interactive prompt > bundled style
-# background. $bgProvided is the module's contract: $true means "the caller
-# decided" (a path applies it, an empty string removes it), $false means "work
-# it out from the style", which is what leaves a background the USER set in
-# place rather than deleting it.
-$bgProvided = $PSBoundParameters.ContainsKey('BackgroundImage')
-
-# The ONE prompt here whose non-interactive answer is a sensible default rather
-# than an error: $bgProvided = $false already means "work it out from the
-# style", which is exactly what a blank answer below selects. So a
-# non-interactive run takes that path silently instead of asking.
-#
-# It used to ask regardless, and `(Read-Host ...).Trim()` throws on the
-# AutomationNull returned at EOF -- so the header's own documented
-# non-interactive invocation, `-Style X -Target Y` with no -BackgroundImage,
-# died with "You cannot call a method on a null-valued expression" before
-# writing anything or taking a backup.
-if (-not $bgProvided -and (Test-InteractiveConsole)) {
-    $bundledBg = Get-StyleBundledBackground -StyleDir $styleDir
-    Write-Host ""
-    $hint = if ($bundledBg) { "blank = use bundled '$([System.IO.Path]::GetFileName($bundledBg))', 'none' = no background" }
-            else            { "blank = no background" }
-    $answer = "$(Read-Host "Background image absolute path ($hint)")".Trim()
-    if ($answer -eq '') {
-        # Let the merge resolve the bundled image itself -- and, when the style
-        # ships none, decide by ownership whether an existing background is ours
-        # to clear or the user's to keep.
-        $BackgroundImage = ''
-    } elseif ($answer -eq 'none') {
-        $BackgroundImage = ''
-        $bgProvided = $true
-    } else {
-        $BackgroundImage = $answer
-        $bgProvided = $true
-    }
-}
-if ($BackgroundImage -and -not (Test-Path -LiteralPath $BackgroundImage)) {
-    Write-Warning "Background image path doesn't exist: $BackgroundImage (will still apply the setting)"
-}
-
 # --- Is there anything to write? ---
 # Merge-StyleIntoSettings returns the settings UNTOUCHED for a style with no
 # theme.json, and this script used to write them anyway -- which re-serializes
@@ -234,6 +193,52 @@ if ($payload.Unreadable) {
     throw $payload.Unreadable
 }
 
+# --- Background image ---
+# Precedence: explicit -BackgroundImage > interactive prompt > bundled style
+# background. $bgProvided is the module's contract: $true means "the caller
+# decided" (a path applies it, an empty string removes it), $false means "work
+# it out from the style", which is what leaves a background the USER set in
+# place rather than deleting it. The question, and the warning about a missing
+# path, are only for a style whose theme.json takes an image
+# ($payload.TakesImage, asked above): the merge writes an offered image only
+# there, so asking for one anywhere else asked for an image it would not write.
+$bgProvided = $PSBoundParameters.ContainsKey('BackgroundImage')
+
+# The ONE prompt here whose non-interactive answer is a sensible default rather
+# than an error: $bgProvided = $false already means "work it out from the
+# style", which is exactly what a blank answer below selects. So a
+# non-interactive run takes that path silently instead of asking.
+#
+# It used to ask regardless, and `(Read-Host ...).Trim()` throws on the
+# AutomationNull returned at EOF -- so the header's own documented
+# non-interactive invocation, `-Style X -Target Y` with no -BackgroundImage,
+# died with "You cannot call a method on a null-valued expression" before
+# writing anything or taking a backup.
+if ($payload.Ok -and $payload.TakesImage -and -not $bgProvided -and (Test-InteractiveConsole)) {
+    $bundledBg = Get-StyleBundledBackground -StyleDir $styleDir
+    Write-Host ""
+    $hint = Get-WTBackgroundPromptHint -BundledImage $bundledBg
+    $answer = "$(Read-Host "Background image absolute path ($hint)")".Trim()
+    if ($answer -eq '') {
+        # Let the merge resolve the bundled image itself -- and, when the style
+        # ships none, decide by ownership whether an existing background is ours
+        # to clear or the user's to keep.
+        $BackgroundImage = ''
+    } elseif ($answer -eq 'none') {
+        $BackgroundImage = ''
+        $bgProvided = $true
+    } else {
+        $BackgroundImage = $answer
+        $bgProvided = $true
+    }
+}
+if ($payload.Ok -and $payload.TakesImage -and $BackgroundImage -and -not (Test-Path -LiteralPath $BackgroundImage)) {
+    Write-Warning "Background image path doesn't exist: $BackgroundImage (will still apply the setting)"
+}
+
+# The merge fills it: BackgroundNotWritten names an offered image theme.json
+# did not take, for the note below.
+$bgReport = @{}
 if ($payload.Ok) {
     # --- Backup settings.json ---
     # Timestamped, unlike the module's rolling .bak: this script is the
@@ -249,15 +254,18 @@ if ($payload.Ok) {
     # --- Merge scheme + theme (the module's own merge, not a fork of it) ---
     $settings = Merge-StyleIntoSettings -Settings $settings -StyleDir $styleDir `
         -TargetName $Target -BackgroundImage $BackgroundImage `
-        -BackgroundImageProvided $bgProvided
+        -BackgroundImageProvided $bgProvided -Report $bgReport
 
     # --- Save settings.json (UTF-8, atomic, full depth; keeps any BOM) ---
     Write-SettingsFile -Path $SettingsPath -Settings $settings
     Write-Host "settings.json updated." -ForegroundColor Green
 }
 # What was not written, and why, worded once for every apply
-# (Write-StyleSettingsNote); silent when the whole theme.json was.
-Write-StyleSettingsNote -StyleName $Style -Payload $payload
+# (Write-StyleSettingsNote), naming an offered image theme.json did not take,
+# from the merge's report; silent when the whole theme.json was written and no
+# image was left out. Index syntax, because this script runs under whatever
+# strict mode a $PROFILE set.
+Write-StyleSettingsNote -StyleName $Style -Payload $payload -BackgroundNotWritten $bgReport['BackgroundNotWritten']
 
 # --- The prompt ---
 # Through Set-CurrentStylePrompt, the helper every apply path uses; this script

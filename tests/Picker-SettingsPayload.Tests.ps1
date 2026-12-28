@@ -323,7 +323,10 @@ Describe 'the picker says the same thing the direct path says' {
     InModuleScope TerminalStyles {
 
         It '<Name> says what it wrote to settings.json through the one printer, and words none of it itself' -ForEach @(
-            @{ Name = 'the picker' }, @{ Name = 'Apply-StyleDirect' }, @{ Name = 'apply.ps1' }
+            @{ Name = 'the picker'; Calls = @('Complete-PickerSettingsCommit', 'Write-PickerCommitSettingsNote') }
+            @{ Name = 'Write-PickerCommitSettingsNote'; Calls = @('Write-StyleSettingsNote') }
+            @{ Name = 'Apply-StyleDirect'; Calls = @('Write-StyleSettingsNote') }
+            @{ Name = 'apply.ps1'; Calls = @('Write-StyleSettingsNote') }
         ) {
             # One printer (Write-StyleSettingsNote) because three drifted: the
             # picker's own copy printed "'mine' ships no , so nothing was
@@ -331,6 +334,7 @@ Describe 'the picker says the same thing the direct path says' {
             # that wording left in a caller is a second copy waiting to drift.
             $ast = switch ($Name) {
                 'the picker'     { (Get-Command Invoke-TerminalStyle).ScriptBlock.Ast }
+                'Write-PickerCommitSettingsNote' { (Get-Command Write-PickerCommitSettingsNote).ScriptBlock.Ast }
                 'Apply-StyleDirect' { (Get-Command Apply-StyleDirect).ScriptBlock.Ast }
                 'apply.ps1'      {
                     [System.Management.Automation.Language.Parser]::ParseFile(
@@ -341,12 +345,12 @@ Describe 'the picker says the same thing the direct path says' {
             $called = @($ast.FindAll({ param($n)
                 $n -is [System.Management.Automation.Language.CommandAst] }, $true) |
                 ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
-            $called | Should -Contain 'Write-StyleSettingsNote'
+            foreach ($c in $Calls) { $called | Should -Contain $c }
 
             $wording = @($ast.FindAll({ param($n)
                 ($n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
                  $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) -and
-                $n.Value -match '(?i)ships no theme|ships no \{|nothing was written to settings|Not applied from theme' }, $true) |
+                $n.Value -match '(?i)ships no theme|ships no \{|nothing was written to settings|Not applied from theme|Background image not applied' }, $true) |
                 ForEach-Object { $_.Extent.Text })
             $wording | Should -BeNullOrEmpty -Because 'the wording lives in Write-StyleSettingsNote alone'
         }
@@ -362,6 +366,50 @@ Describe 'the picker says the same thing the direct path says' {
                 $n -is [System.Management.Automation.Language.CommandAst] }, $true) |
                 ForEach-Object { $_.GetCommandName() } | Where-Object { $_ })
             $called | Should -Contain 'Set-CurrentStyleRecord'
+        }
+    }
+}
+
+Describe 'the picker''s Enter names an offered image the theme.json does not take' {
+    # The picker body cannot be driven by a test, so this drives the two
+    # functions it calls at Enter: the commit, whose merge fills the report,
+    # and the printer that says what the report holds.
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:savedRoot = $script:TStylesDataRoot
+            $sand = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            $script:TStylesDataRoot = Join-Path $sand 'data'
+            [void][System.IO.Directory]::CreateDirectory($script:TStylesDataRoot)
+            $script:enc = [System.Text.UTF8Encoding]::new($false)
+            $script:p = Join-Path $sand 'settings.json'
+            [System.IO.File]::WriteAllText($script:p,
+                '{"profiles":{"list":[{"guid":"{a}","name":"PowerShell","backgroundImage":"C:\\Users\\someone\\Pictures\\me.png"}]},"schemes":[]}', $script:enc)
+
+            # Under the data root's styles/, where Get-AvailableStyles looks: the
+            # merge writes nothing unless the colorScheme names a listed style.
+            # Its own background.gif is found for real, so nothing is fetched.
+            $script:mine = Join-Path (Join-Path $script:TStylesDataRoot 'styles') 'mine'
+            [void][System.IO.Directory]::CreateDirectory($script:mine)
+            [System.IO.File]::WriteAllText((Join-Path $script:mine 'scheme.json'), '{"name":"mine","background":"#101010","foreground":"#f0f0f0"}', $script:enc)
+            [System.IO.File]::WriteAllText((Join-Path $script:mine 'theme.json'), '{"colorScheme":"mine","opacity":90}', $script:enc)
+            [System.IO.File]::WriteAllText((Join-Path $script:mine 'background.gif'), 'GIFDATA', $script:enc)
+        }
+        AfterEach { $script:TStylesDataRoot = $script:savedRoot }
+
+        It "commits the style, keeps the user's image, and prints the image it did not write, once" {
+            $gif = Join-Path $script:mine 'background.gif'
+            $s = New-FilePreviewSession -Kind WindowsTerminal -Path $script:p -By picker -TargetName 'PowerShell'
+            $r = Complete-PickerSettingsCommit -Session $s -BeforeChange { param($From, $Result) } -StyleDir $script:mine `
+                    -TargetName 'PowerShell' -BackgroundImage '' -BackgroundImageProvided $false
+            $r.Status | Should -BeExactly 'done'
+            $r.Report['BackgroundNotWritten'] | Should -BeExactly $gif
+            $e = @((ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:p, $script:enc))).profiles.list)[0]
+            $e.backgroundImage | Should -BeExactly 'C:\Users\someone\Pictures\me.png'
+            $e.opacity | Should -Be 90
+            $payload = Get-StyleSettingsPayload -StyleDir $script:mine
+            $said = @(Write-PickerCommitSettingsNote -StyleName 'mine' -Payload $payload -Report $r.Report 6>&1 | ForEach-Object { "$_" })
+            ($said -join '|') | Should -BeExactly ('  Background image not applied: ' + $gif + " -- the theme.json of 'mine' has no backgroundImage of {{BACKGROUND_IMAGE}} to carry it.|")
+            @(Write-PickerCommitSettingsNote -StyleName 'mine' -Payload $payload -Report @{} 6>&1).Count | Should -Be 0
         }
     }
 }

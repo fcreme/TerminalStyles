@@ -296,7 +296,11 @@ function Select-StyleThemeFields {
     name, so any other would leave the profile naming a scheme nothing
     defines, beside an orphan.
 
-    Returns @{ Fields = [ordered] name -> value; Skipped = @(@{ Name; Reason }) }.
+    Returns @{ Fields = [ordered] name -> value; Skipped = @(@{ Name; Reason });
+    TakesImage }. TakesImage is true when a backgroundImage survived all of
+    the above and is exactly {{BACKGROUND_IMAGE}}, the one value that takes an
+    offered image: a literal local path is kept, and written in the offered
+    image's place, but takes none.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][AllowNull()]$Theme, [AllowNull()][string]$SchemeName)
@@ -342,8 +346,10 @@ function Select-StyleThemeFields {
         }
     }
     # ToArray, not @(): on pwsh 7.7 @() over an EMPTY generic List throws
-    # "Argument types do not match" (measured on 7.7.0-preview.4).
-    [pscustomobject]@{ Fields = $fields; Skipped = $skipped.ToArray() }
+    # "Argument types do not match" (measured on 7.7.0-preview.4). TakesImage
+    # last, after every hold-back above.
+    [pscustomobject]@{ Fields = $fields; Skipped = $skipped.ToArray()
+                       TakesImage = ($fields.Contains('backgroundImage') -and ([string]$fields['backgroundImage'] -ceq '{{BACKGROUND_IMAGE}}')) }
 }
 
 function Write-StyleSettingsNote {
@@ -359,18 +365,22 @@ function Write-StyleSettingsNote {
     nothing to write, because it formatted Missing, which only a style with no
     theme.json sets; and a theme.json of {} applied in silence everywhere.
 
-    Silent when the whole theme.json was written. Otherwise one line per
-    reason a key was skipped, each a sentence true of the keys it names (a
-    background that is not a local file is not blamed on reset), and a last
-    line when nothing reached the file. The style's name and its key names
-    come from the style's files, so they are shown by ConvertTo-VisibleText's
+    Silent when the whole theme.json was written and no offered image was left
+    out. Otherwise one line per reason a key was skipped, each a sentence true
+    of the keys it names (a background that is not a local file is not blamed
+    on reset), and a last line when nothing reached the file.
+    -BackgroundNotWritten is the merge's report of an offered image it did not
+    write (Merge-StyleIntoSettings -Report, BackgroundNotWritten), named in one
+    line after the skipped keys. The style's name, its key names and that path
+    come from files and arguments, so they are shown by ConvertTo-VisibleText's
     rule: a key holding an escape sequence is printed, not obeyed. No -f
     format string is built from them, because a brace in one would throw.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$StyleName,
-        [Parameter(Mandatory)]$Payload
+        [Parameter(Mandatory)]$Payload,
+        [AllowNull()][string]$BackgroundNotWritten
     )
     $name = ConvertTo-VisibleText -Text $StyleName -SingleLine
     if ($Payload.Unreadable) {
@@ -409,6 +419,10 @@ function Write-StyleSettingsNote {
         $end = if ($tail.Contains($reason)) { $tail[$reason] } else { ' (' + $reason + ').' }
         Write-Host ('  Not applied from theme.json: ' + ($names -join ', ') + $end) -ForegroundColor Yellow
     }
+    if (-not [string]::IsNullOrEmpty($BackgroundNotWritten)) {
+        Write-Host ('  Background image not applied: ' + (ConvertTo-VisibleText -Text $BackgroundNotWritten -SingleLine) +
+                    " -- the theme.json of '" + $name + "' has no backgroundImage of {{BACKGROUND_IMAGE}} to carry it.") -ForegroundColor Yellow
+    }
     if ($Payload.NothingApplicable) {
         Write-Host '  Nothing was written to settings.json.' -ForegroundColor Yellow
     }
@@ -443,19 +457,24 @@ function Get-StyleSettingsPayload {
     Unreadable carries Read-StyleJson's message, naming the style and the file,
     for the caller to refuse with BEFORE it spends the backup -- the merge would
     only throw after it.
+
+    TakesImage is Select-StyleThemeFields' answer, and $false whenever Ok is
+    not: whether theme.json has a {{BACKGROUND_IMAGE}} to take an offered
+    image, which apply.ps1 asks before it asks for one. All four results carry
+    it, because apply.ps1 reads it under whatever strict mode a $PROFILE set.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$StyleDir)
 
     if (-not (Test-Path -LiteralPath (Join-Path $StyleDir 'scheme.json'))) {
-        return [pscustomobject]@{ Ok = $false; Missing = 'scheme.json'; Unreadable = $null; NothingApplicable = $false; Skipped = @() }
+        return [pscustomobject]@{ Ok = $false; Missing = 'scheme.json'; Unreadable = $null; NothingApplicable = $false; Skipped = @(); TakesImage = $false }
     }
     $bad = Get-StyleUnreadableFile -StyleDir $StyleDir
     if ($bad) {
-        return [pscustomobject]@{ Ok = $false; Missing = $null; Unreadable = $bad.Message; NothingApplicable = $false; Skipped = @() }
+        return [pscustomobject]@{ Ok = $false; Missing = $null; Unreadable = $bad.Message; NothingApplicable = $false; Skipped = @(); TakesImage = $false }
     }
     if (-not (Test-Path -LiteralPath (Join-Path $StyleDir 'theme.json'))) {
-        return [pscustomobject]@{ Ok = $false; Missing = 'theme.json'; Unreadable = $null; NothingApplicable = $false; Skipped = @() }
+        return [pscustomobject]@{ Ok = $false; Missing = 'theme.json'; Unreadable = $null; NothingApplicable = $false; Skipped = @(); TakesImage = $false }
     }
     # A theme.json with no key the merge writes (Select-StyleThemeFields) is
     # the no-theme.json case again: nothing would reference the scheme.
@@ -466,7 +485,33 @@ function Get-StyleSettingsPayload {
     $picked = Select-StyleThemeFields -Theme (Read-StyleJson -StyleDir $StyleDir -FileName 'theme.json') -SchemeName $schemeName
     $none = ($picked.Fields.Count -eq 0)
     return [pscustomobject]@{ Ok = (-not $none); Missing = $null; Unreadable = $null
-                              NothingApplicable = $none; Skipped = @($picked.Skipped) }
+                              NothingApplicable = $none; Skipped = @($picked.Skipped); TakesImage = [bool]$picked.TakesImage }
+}
+
+function Get-WTBackgroundPromptHint {
+    <#
+    .SYNOPSIS
+    What apply.ps1's background question says a blank answer and 'none' do.
+
+    .DESCRIPTION
+    Worded here, not in apply.ps1, because the prompt is asked only at an
+    interactive console, where no test reaches it. The hint said "blank = no
+    background" for a style with no image to give, while a blank answer kept
+    an image the user had set (gap1-3-6). A blank answer offers the bundled
+    image when one resolves; otherwise the merge writes no new image and
+    decides by ownership, keeping one the user set and clearing one tstyles
+    installed. 'none' is -BackgroundImage '': the profile's own image goes,
+    and one tstyles put on profiles.defaults.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()][string]$BundledImage)
+
+    $none = "'none' = remove this profile's own image, and one tstyles put on profiles.defaults"
+    if ($BundledImage) {
+        return ("blank = use bundled '" + [System.IO.Path]::GetFileName($BundledImage) + "'; " + $none)
+    }
+    return ('blank = no new image: keep one you set, clear one tstyles installed; ' + $none)
 }
 
 function Get-WTProfileShape {
@@ -1655,13 +1700,77 @@ function Undo-WTSettingsPreview {
     }
 }
 
+function Get-WTShownBackground {
+    <#
+    .SYNOPSIS
+    The background image a resolved target shows, and whose it is.
+
+    .DESCRIPTION
+    Returns @{ Path; From = 'entry'|'defaults'|'none'; Managed; Defaults;
+    DefaultsManaged }. Managed and DefaultsManaged are Test-ManagedBackgroundPath
+    of Path and of Defaults, the one proof that an image is tstyles'.
+
+    "Shows" means what the profile SHOWS, not what its own entry happens to
+    spell out: Windows Terminal resolves every named profile against
+    profiles.defaults, so an image written there by
+    `tstyles <style> -Target defaults` is live on the profile with nothing on
+    its entry to show for it. Read only the entry, as the merge once did, and
+    the ownership test is asked about nothing, the action falls to 'skip', and
+    the next bundle-less style applied to the profile the user is sitting in
+    is drawn behind the previous style's GIF.
+
+    The entry's own backgroundImage key, when present (even ''), shadows the
+    inherited one: Path and From are the entry's and 'entry'. Else they are
+    the inherited image and 'defaults', else $null and 'none'. Defaults is the
+    inherited image whether or not the entry shadows it, and $null when there
+    is none, which is always so for the defaults target: it inherits nothing.
+    A $null entry, or no defaults block, reads as no image.
+
+    The defaults block is asked of the shared resolver rather than reached for
+    directly, because `profiles` is not always an object: against the legacy
+    flat-array form or a missing key, `$Settings.profiles.defaults` is a method
+    call on null. The resolver already answers "what entry does this target
+    name resolve to", for all four shapes, and hands back $null when there is
+    none. -ResolvedTarget is that resolver's result, so it is untyped. Reads
+    only: no block is created.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowNull()]$Settings, [Parameter(Mandatory)]$ResolvedTarget)
+
+    # The entry's backgroundImage, '' included, or $null when it has no such key.
+    $keyOf = { param($Entry)
+        if ($null -eq $Entry -or $Entry.PSObject.Properties.Match('backgroundImage').Count -eq 0) { return $null }
+        return [string]$Entry.backgroundImage
+    }
+    $inherited = $null
+    if (-not $ResolvedTarget.IsDefaults) {
+        $inherited = & $keyOf (Resolve-WTProfileTarget -Settings $Settings -TargetName 'defaults').Entry
+    }
+    $own = & $keyOf $ResolvedTarget.Entry
+    $path = $null
+    $from = 'none'
+    if ($null -ne $own) {
+        $path = $own; $from = 'entry'
+    } elseif ($null -ne $inherited) {
+        $path = $inherited; $from = 'defaults'
+    }
+    return @{
+        Path            = $path
+        From            = $from
+        Managed         = (Test-ManagedBackgroundPath -Path $path)
+        Defaults        = $inherited
+        DefaultsManaged = (Test-ManagedBackgroundPath -Path $inherited)
+    }
+}
+
 function Merge-StyleIntoSettings {
     param(
         $Settings,
         [string]$StyleDir,
         [string]$TargetName,
         [string]$BackgroundImage,
-        [bool]$BackgroundImageProvided
+        [bool]$BackgroundImageProvided,
+        [hashtable]$Report
     )
 
     # Read-StyleJson, the reader every caller's gate asked first: a file that
@@ -1727,11 +1836,12 @@ function Merge-StyleIntoSettings {
     # drops a null entry: a null `schemes` once wrote [null, {...}].
     $Settings.schemes = @(Get-WTSchemesWithout -Schemes $Settings.schemes -Name ([string]$scheme.name)) + $scheme
 
-    # Resolve effective background:
-    #   1. User passed -BackgroundImage <path>  -> use that
-    #   2. User passed -BackgroundImage ""      -> strip (remove fields entirely)
-    #   3. Style ships a bundled background.*   -> use that
-    #   4. Otherwise                            -> leave user's existing bg alone
+    # The image this apply offers:
+    #   1. User passed -BackgroundImage <path>  -> that path
+    #   2. User passed -BackgroundImage ""      -> none; the caller asks for removal
+    #   3. Style ships a bundled background.*   -> that file
+    #   4. Otherwise                            -> none
+    # Offered is not written: theme.json decides that, below.
     $effectiveBg = $BackgroundImage
     $applyBg = $BackgroundImageProvided
     if (-not $applyBg) {
@@ -1741,51 +1851,7 @@ function Merge-StyleIntoSettings {
             $applyBg = $true
         }
     }
-
-    # Three actions for bg fields:
-    #   skip   : don't touch them
-    #   remove : strip them from the profile (explicit empty path => disable)
-    #   apply  : substitute the placeholder and write all bg fields
-    #
-    # When the new style ships no background, what happens depends on WHOSE
-    # background is currently on the profile. One we wrote for the previously
-    # applied style gets cleared -- otherwise it bleeds through and the new
-    # style is shown behind the old style's GIF. A background the user set
-    # themselves is left alone, which is what the skip is for.
-    #
-    # "On the profile" has to mean what the profile SHOWS, not what its own
-    # entry happens to spell out: Windows Terminal resolves every named profile
-    # against profiles.defaults, so an image written there by
-    # `tstyles <style> -Target defaults` is live on this profile with nothing on
-    # its entry to show for it. Read only the entry -- as this did -- and
-    # $existingBg is $null, the ownership test is asked about nothing, the
-    # action falls to 'skip', and the next bundle-less style applied to the
-    # profile the user is sitting in is drawn behind the previous style's GIF.
-    # Asked through the shared resolver rather than reached for directly,
-    # because `profiles` is not always an object: against the legacy flat-array
-    # form or a missing key, `$Settings.profiles.defaults` is a method call on
-    # null. The resolver already answers "what entry does this target name
-    # resolve to", for all four shapes, and hands back $null when there is none.
-    $inheritedEntry = $null
-    if ($TargetName -ne 'defaults') {
-        $inheritedEntry = (Resolve-WTProfileTarget -Settings $Settings -TargetName 'defaults').Entry
-    }
-    $inheritedBg = if ($inheritedEntry -and
-                       $inheritedEntry.PSObject.Properties.Match('backgroundImage').Count -gt 0) {
-        [string]$inheritedEntry.backgroundImage
-    } else { $null }
-
-    # The profile's own key shadows the inherited one, so it is the one that
-    # answers "whose background is on screen".
-    $existingBg = if ($entry.PSObject.Properties.Match('backgroundImage').Count -gt 0) {
-        [string]$entry.backgroundImage
-    } else { $inheritedBg }
-
-    $bgAction = if ($applyBg) {
-                    if ([string]::IsNullOrEmpty($effectiveBg)) { 'remove' } else { 'apply' }
-                }
-                elseif (Test-ManagedBackgroundPath -Path $existingBg) { 'remove' }
-                else { 'skip' }
+    $offered = $applyBg -and -not [string]::IsNullOrEmpty($effectiveBg)
 
     $bgFields = $script:TStylesBgFields
 
@@ -1794,10 +1860,45 @@ function Merge-StyleIntoSettings {
     # file that way and Get-AvailableStyles admits a folder without one -- so
     # this is a question about the style in front of us, never a constant.
     $themeBgNames = @($picked.Fields.Keys | Where-Object { $_ -in $bgFields })
+
+    # Three actions for bg fields, decided in this order:
+    #   apply  : an image is offered and theme.json has a backgroundImage to
+    #            put it in -- {{BACKGROUND_IMAGE}}, which takes it, or a literal
+    #            local path, written in its place. Strip all four, then write
+    #            what theme.json declares.
+    #   remove : -BackgroundImage "" asked for it, or the image the profile
+    #            shows is one tstyles installed. Strip all four.
+    #   skip   : otherwise. Don't touch them.
+    #
+    # Stripping and writing are decided by one fact, what theme.json will
+    # write. 'apply' used to follow from an offered image alone, so a
+    # theme.json with no backgroundImage had the user's own image stripped,
+    # with its opacity, stretch mode and alignment, while the loop below had
+    # no key to write the new one into.
+    #
+    # When no image will be written, what happens depends on WHOSE background
+    # the profile shows (Get-WTShownBackground: its own, else the one it
+    # inherits from profiles.defaults). One we wrote for the previously applied
+    # style gets cleared -- otherwise it bleeds through and the new style is
+    # shown behind the old style's GIF. A background the user set themselves
+    # is left alone, which is what the skip is for. $resolved is read only for
+    # a named target, the one case that set it above; the defaults target is
+    # asked now, after Initialize-WTDefaultsEntry made its block.
+    $shownFor = if ($TargetName -eq 'defaults') { Resolve-WTProfileTarget -Settings $Settings -TargetName 'defaults' } else { $resolved }
+    $shown = Get-WTShownBackground -Settings $Settings -ResolvedTarget $shownFor
+    $bgAction = if ($offered -and ($themeBgNames -contains 'backgroundImage')) { 'apply' }
+                elseif ($BackgroundImageProvided -and [string]::IsNullOrEmpty($BackgroundImage)) { 'remove' }
+                elseif ($shown.Managed) { 'remove' }
+                else { 'skip' }
     # An image of ours ends up on the entry -- shadowing profiles.defaults --
-    # only when the merge is applying one AND this theme.json names the key
-    # that carries it.
-    $entryWillShadow = ($bgAction -eq 'apply') -and ($themeBgNames -contains 'backgroundImage')
+    # exactly when the merge applies one: 'apply' needs the key that carries it.
+    $entryWillShadow = ($bgAction -eq 'apply')
+    # An offered image theme.json did not take -- it has no backgroundImage,
+    # or a literal path that is written instead -- goes on the caller's report
+    # for its note (Write-StyleSettingsNote -BackgroundNotWritten). On a
+    # hashtable the caller owns, not on $Settings: Write-SettingsFile
+    # serialises that whole, so a marker would land in the user's file.
+    if ($null -ne $Report -and $offered -and -not $picked.TakesImage) { $Report.BackgroundNotWritten = $effectiveBg }
 
     # The clear is driven by what is already ON the profile, not by what the new
     # style's theme.json happens to mention -- for BOTH non-skip actions.
@@ -1807,10 +1908,11 @@ function Merge-StyleIntoSettings {
     # was hoisted out for that reason; 'apply' was left inside, which is the
     # same asymmetry on the other half of the same switch: a hand-authored
     # theme.json naming only colorScheme and backgroundImage inherited the last
-    # style's opacity, stretch mode and alignment, and one naming no background
-    # key at all kept the last style's IMAGE outright while its own
-    # background.gif was never written. Cleared here, rewritten below by
-    # whatever the incoming theme declares.
+    # style's opacity, stretch mode and alignment. Cleared here, rewritten below
+    # by whatever the incoming theme declares. (A theme.json naming no
+    # backgroundImage is never an 'apply': it writes no image, so the image the
+    # profile shows goes, by the 'remove', when tstyles installed it, and stays
+    # when the user set it.)
     if ($bgAction -ne 'skip') {
         foreach ($bgField in $bgFields) {
             if ($entry.PSObject.Properties.Match($bgField).Count -gt 0) {
@@ -1827,10 +1929,13 @@ function Merge-StyleIntoSettings {
         # entry: where an apply writes the new style's image there it shadows
         # defaults, so no old image is visible on this profile and clearing
         # defaults would silently restyle every OTHER profile too. Where it
-        # does not -- an apply whose theme.json never names backgroundImage --
+        # does not -- a 'remove', which a style whose theme.json never names
+        # backgroundImage now is when the profile shows an image of ours --
         # the inherited copy is exactly what the user keeps looking at, which
-        # is the bleed this block exists to stop.
-        if ($inheritedEntry -and (Test-ManagedBackgroundPath -Path $inheritedBg) -and (-not $entryWillShadow)) {
+        # is the bleed this block exists to stop. The defaults block is looked
+        # up again here for the object to strip.
+        if ($shown.DefaultsManaged -and (-not $entryWillShadow)) {
+            $inheritedEntry = (Resolve-WTProfileTarget -Settings $Settings -TargetName 'defaults').Entry
             foreach ($bgField in $bgFields) {
                 if ($inheritedEntry.PSObject.Properties.Match($bgField).Count -gt 0) {
                     $inheritedEntry.PSObject.Properties.Remove($bgField)
@@ -1850,7 +1955,9 @@ function Merge-StyleIntoSettings {
             #        writes is exactly what THIS style declares -- no field of
             #        the previously applied style survives underneath it.
             if ($bgAction -ne 'apply') { continue }
-            if ($name -eq 'backgroundImage' -and $value -eq '{{BACKGROUND_IMAGE}}') {
+            # The test TakesImage makes (Select-StyleThemeFields), so the
+            # report and the write cannot disagree on what took the image.
+            if ($name -ceq 'backgroundImage' -and $value -ceq '{{BACKGROUND_IMAGE}}') {
                 $value = $effectiveBg
             }
         }

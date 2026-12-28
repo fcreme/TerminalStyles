@@ -365,3 +365,28 @@ Describe 'apply.ps1 takes a style under the name it is listed by' {
         (@($r.Settings.schemes | Where-Object { [string]$_.name -ceq 'MINE' } | ForEach-Object { [string]$_.background }) -join ',') | Should -BeExactly '#202020'
     }
 }
+
+Describe 'apply.ps1 writes an offered image only where theme.json takes one' {
+    It '<label>' -ForEach @(
+        @{ label = "keeps the user's image for a theme.json that takes none, and says so"; case = 'bg-not-taken'; theme = '{"colorScheme":"mine","opacity":90}'; want = 'C:\Users\someone\Pictures\me.png'; counts = '1/0' }
+        @{ label = 'control: writes the image, and warns it is missing, where theme.json takes one'; case = 'bg-taken'; theme = '{"colorScheme":"mine","opacity":90,"backgroundImage":"{{BACKGROUND_IMAGE}}"}'; want = 'C:\pics\wanted.png'; counts = '0/1' }
+    ) {
+        $seed = { param($DataRoot)
+            $d = Join-Path (Join-Path $DataRoot 'styles') 'mine'
+            [void][System.IO.Directory]::CreateDirectory($d)
+            [System.IO.File]::WriteAllText((Join-Path $d 'scheme.json'), '{"name":"mine","background":"#101010","foreground":"#f0f0f0"}', $script:utf8)
+            [System.IO.File]::WriteAllText((Join-Path $d 'theme.json'), $theme, $script:utf8)
+            [System.IO.File]::WriteAllText((Join-Path (Join-Path $TestDrive $case) 'settings.json'), ('{"profiles":{"defaults":{},"list":[{"guid":"{a}","name":"PowerShell",' +
+                '"source":"Windows.Terminal.PowershellCore","backgroundImage":"C:\\Users\\someone\\Pictures\\me.png","backgroundImageOpacity":0.6}]},"schemes":[]}'), $script:utf8) }
+        $r = & $script:runApply -Case $case -ApplyArgs @{ Style = 'mine'; Target = 'PowerShell'; BackgroundImage = 'C:\pics\wanted.png' } -ProfileText $script:handProfile -Seed $seed
+        $r.Code | Should -Be 0 -Because "the run must have reached its end: $($r.Out)"
+        $lines = @($r.Out -split '\r?\n' | ForEach-Object { ($_ -replace "$([char]27)\[[0-9;]*m", '').TrimEnd() })
+        $said = @($lines | Where-Object { $_ -ceq "  Background image not applied: C:\pics\wanted.png -- the theme.json of 'mine' has no backgroundImage of {{BACKGROUND_IMAGE}} to carry it." }).Count
+        # By its end: the engine puts its own "WARNING: " in front.
+        $warned = @($lines | Where-Object { $_.EndsWith("Background image path doesn't exist: C:\pics\wanted.png (will still apply the setting)", [StringComparison]::Ordinal) }).Count
+        "$said/$warned" | Should -BeExactly $counts -Because $r.Out
+        $ps = @($r.Settings.profiles.list | Where-Object { "$($_.name)" -ceq 'PowerShell' })[0]
+        $ps.backgroundImage | Should -BeExactly $want
+        $ps.opacity | Should -Be 90
+    }
+}

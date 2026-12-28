@@ -73,8 +73,11 @@ on the `gifs` branch, and the maintainer curates what gets bundled.
   folder's name for both, which `tstyles submit` checks.
 - **theme.json** uses the literal string `"{{BACKGROUND_IMAGE}}"` for
   the background image field; `tstyles` substitutes the bundled
-  `background.*` (or the user's `-BackgroundImage` flag if passed) and
-  strips the field if neither is available. Only the keys `tstyles reset`
+  `background.*` (or the user's `-BackgroundImage` flag if passed). On
+  Windows Terminal only that placeholder takes either: a theme.json
+  without it gets neither written, and the apply names the one it left
+  out. With neither available no image is written: one tstyles installed
+  is cleared, and one the user set stays. Only the keys `tstyles reset`
   takes back off a Windows Terminal profile are applied: `colorScheme`,
   `tabTitle`, `tabColor`, `cursorShape`, `useAcrylic`, `opacity`,
   `experimental.retroTerminalEffect`, `font`, `padding`, `backgroundImage`,
@@ -87,9 +90,12 @@ on the `gifs` branch, and the maintainer curates what gets bundled.
   naming the file.
 - **profile.ps1** is copied to `current-style.ps1` on apply and
   dot-sourced from `$PROFILE` on shell startup.
-- **background.gif / .png / .jpg / .jpeg** is auto-applied when the style
-  is selected. Priority order if multiple exist: `.gif > .png > .jpg >
-  .jpeg`. Only contribute images you have the right to redistribute.
+- **background.gif / .png / .jpg / .jpeg** is applied when the style is
+  selected. On Windows Terminal that needs theme.json's `backgroundImage`
+  to be `"{{BACKGROUND_IMAGE}}"`; without it the image is not written
+  there, and the apply says so. Priority order if multiple exist: `.gif >
+  .png > .jpg > .jpeg`. Only contribute images you have the right to
+  redistribute.
 
 After adding a new style, regenerate the screenshot gallery so your
 theme shows up on the [Styles](Styles.md) page:

@@ -298,14 +298,12 @@ Describe 'Background carryover between styles' {
             }
 
             It "does not keep the previous style's image for a style that names no background key" {
-                # Worse than a stale opacity: $applyBg is true (the style ships a
-                # GIF), so $bgAction is 'apply' and the hoisted 'remove' clear is
-                # bypassed -- while the property loop writes nothing at all,
-                # because this theme.json mentions no background field. The new
-                # style's own background.gif was never written and the old
-                # style's image stayed on screen behind the new palette: the
-                # exact failure CHANGELOG 0.8.26 records as fixed, alive on the
-                # other branch.
+                # Worse than a stale opacity. The style ships a GIF that its
+                # theme.json has no backgroundImage to take, so nothing of it is
+                # written; the old image must still go, and does ('remove'),
+                # because it is tstyles' and the profile shows it. Kept, it
+                # stayed on screen behind the new palette: the exact failure
+                # CHANGELOG 0.8.26 records as fixed.
                 $quiet = script:New-PartialStyle -Name 'quiet' `
                     -ThemeJson '{"colorScheme":"quiet","tabTitle":"QUIET"}'
 
@@ -462,6 +460,132 @@ Describe 'Background carryover between styles' {
                 $out.profiles.PSObject.Properties.Match('defaults').Count | Should -Be 0 `
                     -Because 'reading defaults must not create it'
             }
+        }
+
+        Context 'an image offered to a theme.json that does not take one' {
+            BeforeEach {
+                $script:usersBg = 'C:\Users\someone\Pictures\me.png'
+                $script:own = script:New-PartialStyle -Name 'own' -ThemeJson '{"colorScheme":"own","backgroundImageOpacity":0.3,"backgroundImageStretchMode":"fill"}'
+                $script:ownGif = Join-Path $script:own 'background.gif'
+                $script:users = @{ backgroundImage = $script:usersBg; backgroundImageOpacity = 0.6; backgroundImageStretchMode = 'none'; backgroundImageAlignment = 'topLeft' }
+                $script:r = @{}
+                $script:run = { param($S, [string]$Dir, [string]$Target = 'PowerShell', [string]$Image = '', [bool]$Provided = $false)
+                    Merge-StyleIntoSettings -Settings $S -StyleDir $Dir -TargetName $Target -BackgroundImage $Image -BackgroundImageProvided $Provided -Report $script:r }
+            }
+            It "keeps the user's image and its settings, writes the scheme, and reports the bundled GIF" {
+                Test-ManagedBackgroundPath -Path $script:usersBg | Should -BeFalse -Because "premise: the image is the user's"
+                Get-StyleBundledBackground -StyleDir $script:own | Should -BeExactly $script:ownGif -Because 'premise: an image is offered'
+                $p = script:GetProfile (& $script:run (script:New-Settings -ProfileProps $script:users) $script:own)
+                $p.backgroundImage | Should -BeExactly $script:usersBg
+                $p.backgroundImageOpacity | Should -Be 0.6
+                $p.backgroundImageStretchMode | Should -BeExactly 'none'
+                $p.backgroundImageAlignment | Should -BeExactly 'topLeft'
+                $p.colorScheme | Should -BeExactly 'own'
+                $script:r['BackgroundNotWritten'] | Should -BeExactly $script:ownGif
+            }
+            It 'keeps both images when the entry shows its own over one of ours on defaults (C3)' {
+                $ours = Join-Path $script:withBgDir 'background.gif'
+                $out = & $script:run (script:New-Settings -ProfileProps @{ backgroundImage = $script:usersBg } -Defaults @{ backgroundImage = $ours }) $script:own
+                (script:GetProfile $out).backgroundImage | Should -BeExactly $script:usersBg
+                (script:GetDefaults $out).backgroundImage | Should -BeExactly $ours
+                (@($script:r.Keys) -join ',') | Should -BeExactly 'BackgroundNotWritten' -Because 'defaults was left alone, so no note may say otherwise'
+            }
+            It "keeps the user's image against a -BackgroundImage path, and reports the path" {
+                $x = & $script:run (script:New-Settings -ProfileProps $script:users) $script:own -Image 'C:\pics\wanted.png' -Provided $true
+                $p = script:GetProfile $x
+                $p.backgroundImage | Should -BeExactly $script:usersBg
+                $script:r['BackgroundNotWritten'] | Should -BeExactly 'C:\pics\wanted.png'
+            }
+            It "still removes it for -BackgroundImage '', and reports nothing" {
+                $x = & $script:run (script:New-Settings -ProfileProps $script:users) $script:own -Provided $true
+                $p = script:GetProfile $x
+                script:BgFieldCount $p | Should -Be 0
+                $script:r.Count | Should -Be 0
+            }
+            It "keeps a user's image on profiles.defaults when defaults is the target" {
+                $x = & $script:run (script:New-Settings -Defaults $script:users) $script:own -Target 'defaults'
+                $p = script:GetProfile $x
+                (script:GetDefaults $x).backgroundImage | Should -BeExactly $script:usersBg
+                (script:GetDefaults $x).colorScheme | Should -BeExactly 'own'
+                $script:r['BackgroundNotWritten'] | Should -BeExactly $script:ownGif
+            }
+            It 'reports nothing when {{BACKGROUND_IMAGE}} took the image' {
+                $x = & $script:run (script:New-Settings -ProfileProps $script:users) $script:withBgDir
+                $p = script:GetProfile $x
+                $p.backgroundImage | Should -BeExactly (Join-Path $script:withBgDir 'background.gif')
+                $script:r.Count | Should -Be 0
+            }
+            It "writes a literal local backgroundImage over the user's, as before, and reports the GIF it displaced" {
+                $lit = script:New-PartialStyle -Name 'literal' -ThemeJson '{"colorScheme":"literal","backgroundImage":"C:\\pics\\literal.png"}'
+                $x = & $script:run (script:New-Settings -ProfileProps $script:users) $lit
+                $p = script:GetProfile $x
+                $p.backgroundImage | Should -BeExactly 'C:\pics\literal.png' -Because "premise: today's behaviour"
+                $script:r['BackgroundNotWritten'] | Should -BeExactly (Join-Path $lit 'background.gif')
+            }
+            It "Get-WTShownBackground reads the entry's own key, then the inherited one; defaults inherits nothing" {
+                $ours = Join-Path $script:withBgDir 'background.gif'
+                $inh = script:New-Settings -Defaults @{ backgroundImage = $ours }
+                $say = { param($S, [string]$T) $x = Get-WTShownBackground -Settings $S -ResolvedTarget (Resolve-WTProfileTarget -Settings $S -TargetName $T)
+                         @($x.From, $x.Path, $x.Managed, $x.Defaults, $x.DefaultsManaged) -join '|' }
+                & $say (script:New-Settings -ProfileProps @{ backgroundImage = $script:usersBg } -Defaults @{ backgroundImage = $ours }) 'PowerShell' |
+                    Should -BeExactly ('entry|' + $script:usersBg + '|False|' + $ours + '|True')
+                & $say $inh 'PowerShell' | Should -BeExactly ('defaults|' + $ours + '|True|' + $ours + '|True')
+                & $say $inh 'defaults' | Should -BeExactly ('entry|' + $ours + '|True||False')
+                & $say (script:New-Settings) 'PowerShell' | Should -BeExactly 'none||False||False'
+            }
+            It "apply.ps1's prompt says what blank and 'none' do" {
+                $none = "'none' = remove this profile's own image, and one tstyles put on profiles.defaults"
+                Get-WTBackgroundPromptHint -BundledImage $script:ownGif | Should -BeExactly ("blank = use bundled 'background.gif'; " + $none)
+                Get-WTBackgroundPromptHint -BundledImage $null | Should -BeExactly ('blank = no new image: keep one you set, clear one tstyles installed; ' + $none)
+            }
+        }
+    }
+}
+
+Describe 'Apply-StyleDirect with a style whose theme.json takes no image' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:enc = [System.Text.UTF8Encoding]::new($false)
+            $script:TStylesModuleRoot = Join-Path $TestDrive ('mod-'  + [guid]::NewGuid().ToString('n'))
+            $script:TStylesDataRoot   = Join-Path $TestDrive ('data-' + [guid]::NewGuid().ToString('n'))
+            New-Item -ItemType Directory -Path $script:TStylesDataRoot -Force | Out-Null
+            $script:TStylesCurrent    = Join-Path $script:TStylesDataRoot 'current-style.ps1'
+
+            # Its own background.gif, found for real (tier 1 of
+            # Get-StyleBundledBackground), so nothing is fetched; and a
+            # theme.json with no backgroundImage to put it in.
+            $script:styleDir = Join-Path (Join-Path $script:TStylesModuleRoot 'styles') 'mine'
+            New-Item -ItemType Directory -Path $script:styleDir -Force | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $script:styleDir 'scheme.json'),
+                '{"name":"mine","background":"#000000","foreground":"#ffffff"}', $script:enc)
+            [System.IO.File]::WriteAllText((Join-Path $script:styleDir 'theme.json'), '{"colorScheme":"mine","opacity":90}', $script:enc)
+            [System.IO.File]::WriteAllText((Join-Path $script:styleDir 'background.gif'), 'GIFDATA', $script:enc)
+
+            # No commandline, so the prompt step is not reached.
+            $script:fakeSettings = Join-Path $script:TStylesDataRoot 'fake-settings.json'
+            [System.IO.File]::WriteAllText($script:fakeSettings,
+                '{"profiles":{"list":[{"name":"PowerShell","guid":"{x}","backgroundImage":"C:\\Users\\someone\\Pictures\\me.png","backgroundImageOpacity":0.6}]}}', $script:enc)
+
+            Mock Find-WTSettingsPath          { $script:fakeSettings }
+            Mock Get-TerminalKind             { 'WindowsTerminal' }
+            Mock Show-UpdateNoticeIfAvailable {}
+            Mock Confirm-Action               { $false }
+        }
+
+        It "keeps the user's image, writes the rest, and names <label>" -ForEach @(
+            @{ label = 'the bundled GIF'; image = ''; provided = $false }
+            @{ label = 'the -BackgroundImage path'; image = 'C:\pics\wanted.png'; provided = $true }
+        ) {
+            $want = if ($provided) { $image } else { Join-Path $script:styleDir 'background.gif' }
+            $said = @(Apply-StyleDirect -StyleName 'mine' -Target 'PowerShell' -BackgroundImage $image -BackgroundImageProvided $provided 6>&1 | ForEach-Object { "$_" })
+            @($said | Where-Object { $_ -ceq ('  Background image not applied: ' + $want + " -- the theme.json of 'mine' has no backgroundImage of {{BACKGROUND_IMAGE}} to carry it.") }).Count | Should -Be 1
+            $e = @((ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:fakeSettings, $script:enc))).profiles.list)[0]
+            $e.backgroundImage | Should -BeExactly 'C:\Users\someone\Pictures\me.png'
+            $e.opacity | Should -Be 90
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+            Should -Invoke Get-TerminalKind -Times 1 -Exactly
+            Should -Invoke Show-UpdateNoticeIfAvailable -Times 1 -Exactly
+            Should -Invoke Confirm-Action -Times 0 -Exactly
         }
     }
 }

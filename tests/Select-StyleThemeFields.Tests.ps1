@@ -223,6 +223,21 @@ Describe 'Write-StyleSettingsNote' {
         It 'is silent when everything was written' {
             & $script:say (& $script:payload $true $null $false @()) | Should -BeNullOrEmpty
         }
+
+        It 'names an offered image theme.json did not take, in one yellow line after the skipped keys, shown not sent' {
+            $note = { param([object[]]$Skipped, $Image)
+                @(Write-StyleSettingsNote -StyleName 'mine' -Payload (& $script:payload $true $null $false $Skipped) -BackgroundNotWritten $Image 6>&1) }
+            $tail = " -- the theme.json of 'mine' has no backgroundImage of {{BACKGROUND_IMAGE}} to carry it."
+            $rec = & $note @() 'C:\pics\wanted.png'
+            (@($rec | ForEach-Object { "$_" }) -join '|') | Should -BeExactly ('  Background image not applied: C:\pics\wanted.png' + $tail)
+            [string]$rec[0].MessageData.ForegroundColor | Should -BeExactly 'Yellow'
+            $two = @(& $note @(& $script:skip 'commandline' $script:resetReason) 'C:\pics\wanted.png' | ForEach-Object { "$_" })
+            $two.Count | Should -Be 2
+            $two[1] | Should -BeExactly ('  Background image not applied: C:\pics\wanted.png' + $tail)
+            $evil = 'C:\pics\x' + [char]27 + ']0;PWNED' + [char]7 + '.png'
+            (@(& $note @() $evil | ForEach-Object { "$_" }) -join '|') | Should -BeExactly ('  Background image not applied: C:\pics\x\x1b]0;PWNED\x07.png' + $tail)
+            (@(& $note @() $null) + @(& $note @() '')).Count | Should -Be 0
+        }
     }
 }
 
