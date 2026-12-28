@@ -370,11 +370,13 @@ function Complete-PickerSettingsCommit {
     # one) and hands the merge the name that profile has now, once the
     # merge's resolver, asked that name, picks the same profile. That resolver
     # stays the only lookup that decides where the style goes; this one only
-    # refuses, with a reason for each case: the profile is gone, has no name
-    # left, or shares its guid with another profile now (A); or a style
-    # applied by its name would land on another profile, one that shares the
-    # name, ignoring case, and wins the tie-break: after a rename (B), or
-    # under the name it had (C). 'defaults' is merged as it is.
+    # refuses, with a reason for each case: the profile is not found again
+    # -- it was removed, renamed where it is found by its name, or its guid
+    # was changed, deleted or given to another profile too -- or is found
+    # with no name left (A); or a style applied by its name would land on
+    # another profile, one that shares the name, ignoring case, and wins the
+    # tie-break: after a rename (B), or under the name it had (C).
+    # 'defaults' is merged as it is.
     #
     # A throw becomes Complete-FilePreview's 'failed', with the message as its
     # Reason, which the picker prints after "Could not write '<style>' into
@@ -408,7 +410,7 @@ function Complete-PickerSettingsCommit {
             $name = [string]$again.Entry.name
             # A profile found by its guid whose name is gone answers to no name.
             if (-not $again.Ok -or -not $name) {
-                throw "the profile '$was' was renamed or removed while the picker was open, or another profile now has its guid"
+                throw "the profile '$was' was removed, renamed or unnamed, or its guid was changed or given to another profile, while the picker was open"
             }
             $guid = [string]$again.Entry.guid
             if ($guid -and [string](Resolve-WTProfileTarget -Settings $asNow -TargetName $name).Entry.guid -ne $guid) {

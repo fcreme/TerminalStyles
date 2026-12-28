@@ -927,7 +927,8 @@ function Find-WTProfileAgain {
     <#
     .SYNOPSIS
     The profile a session's -TargetName named in -Original, found again in
-    -Current: Resolve-WTProfileTarget's result, for the profile in -Current.
+    -Current: Resolve-WTProfileTarget's result, for the profile in -Current,
+    and Shared.
 
     .DESCRIPTION
     The one lookup the undo (Undo-WTSettingsPreview) and the picker's Enter
@@ -946,6 +947,13 @@ function Find-WTProfileAgain {
     carries it, or more than one does. Ambiguous stays $false, and TieBreak
     $null, because they say how a tie between names was broken.
 
+    Shared names the profiles in -Current that carry that guid when two or
+    more do, in file order, labelled as Get-WTSchemeWearer labels them: the
+    name, or '(unnamed profile)'. Nothing tells which of them the preview
+    was written to, so the undo leaves the file as it is and names them
+    (Undo-WTSettingsPreview's Lost). Every other answer has an empty Shared,
+    never $null, and this is the only place that counts the carriers.
+
     A target with no guid is resolved in -Current by name, as before, the
     tie-break included. So is one whose guid -Original already gives to two
     profiles: the guid cannot tell them apart, and Enter on a file that did
@@ -960,22 +968,35 @@ function Find-WTProfileAgain {
         [Parameter(Mandatory)][AllowEmptyString()][string]$TargetName
     )
 
-    if ($TargetName -eq 'defaults') { return Resolve-WTProfileTarget -Settings $Current -TargetName 'defaults' }
+    if ($TargetName -eq 'defaults') {
+        return (Resolve-WTProfileTarget -Settings $Current -TargetName 'defaults' |
+                Add-Member -NotePropertyName Shared -NotePropertyValue ([string[]]@()) -PassThru)
+    }
 
     $guid = [string](Resolve-WTProfileTarget -Settings $Original -TargetName $TargetName).Entry.guid
     $inOriginal = @((Get-WTProfileShape -Settings $Original).List | Where-Object { [string]$_.guid -eq $guid })
     if (-not $guid -or $inOriginal.Count -gt 1) {
-        return Resolve-WTProfileTarget -Settings $Current -TargetName $TargetName
+        return (Resolve-WTProfileTarget -Settings $Current -TargetName $TargetName |
+                Add-Member -NotePropertyName Shared -NotePropertyValue ([string[]]@()) -PassThru)
     }
 
     $shape = Get-WTProfileShape -Settings $Current
     $inCurrent = @($shape.List | Where-Object { [string]$_.guid -eq $guid })
     $entry = $null
-    if ($inCurrent.Count -eq 1) { $entry = $inCurrent[0] }
+    $shared = [string[]]@()
+    if ($inCurrent.Count -eq 1) {
+        $entry = $inCurrent[0]
+    } elseif ($inCurrent.Count -gt 1) {
+        $shared = [string[]]@($inCurrent | ForEach-Object {
+            $label = [string]$_.name
+            if ($label) { $label } else { '(unnamed profile)' }
+        })
+    }
     return [pscustomobject]@{
         Ok = ($inCurrent.Count -eq 1); Entry = $entry; IsDefaults = $false; Available = $shape.Available
         DefaultsNotObject = $shape.DefaultsNotObject
         Ambiguous = $false; TieBreak = $null
+        Shared = $shared
     }
 }
 
@@ -1465,7 +1486,7 @@ function Undo-WTSettingsPreview {
     <#
     .SYNOPSIS
     Take a preview back out of settings.json as it is NOW, keeping every other
-    change. Pure. Returns @{ Text; Undone; Kept; Worn }.
+    change. Pure. Returns @{ Text; Undone; Kept; Worn; Lost }.
 
     .DESCRIPTION
     The inverse of Merge-StyleIntoSettings, for a file that changed after the
@@ -1491,6 +1512,14 @@ function Undo-WTSettingsPreview {
     @{ Scheme; By }. Deleting it left a profile set to it meanwhile naming a
     scheme that was gone, which Windows Terminal showed in its default
     colours.
+
+    Lost names a target that is not found again, @{ Name; Shared }: Name is
+    its name in the original (-TargetName when the original has none of
+    that name), and Shared is Find-WTProfileAgain's, the profiles that carry
+    its guid now when two or more do. Lost is $null for 'defaults' and for a
+    target that is found. When Shared names any, the undo changes nothing at
+    all: Undone, Kept and Worn are empty and Text is the file as it is now.
+    Otherwise the rest of the preview comes out as above.
 
     Values compare through ConvertTo-CanonicalJson. A defaults block or schemes
     key the preview created and the undo leaves empty goes too. Throws on a
@@ -1548,6 +1577,29 @@ function Undo-WTSettingsPreview {
     $ro = Resolve-WTProfileTarget -Settings $o -TargetName $target
     $rp = Find-WTProfileAgain -Original $o -Current $p -TargetName $target
     $rc = Find-WTProfileAgain -Original $o -Current $c -TargetName $target
+    # A target not found again in the file as it is now keeps every value
+    # the preview set on it, so the result names it: its name in the
+    # original, which found it by that name.
+    $lost = $null
+    if ($target -ne 'defaults' -and -not $rc.Ok) {
+        $lostName = $TargetName
+        if ($null -ne $ro.Entry) { $lostName = [string]$ro.Entry.name }
+        $lost = @{ Name = $lostName; Shared = $rc.Shared }
+    }
+    if ($null -ne $lost -and @($lost.Shared).Count -gt 0) {
+        # Two or more profiles carry its guid now, and nothing tells which of
+        # them the preview was written to. Putting back the rest -- a scheme
+        # it wrote over, an image it cleared from profiles.defaults -- would
+        # make Esc say the preview was taken back out while every value it set
+        # stays on that profile. So nothing is put back.
+        return @{
+            Text   = ($c | ConvertTo-Json -Depth 100)
+            Undone = $undone.ToArray()
+            Kept   = $kept.ToArray()
+            Worn   = $worn.ToArray()
+            Lost   = $lost
+        }
+    }
     & $undoObject $ro.Entry $rp.Entry $rc.Entry ''
 
     if ($target -ne 'defaults') {
@@ -1599,6 +1651,7 @@ function Undo-WTSettingsPreview {
         Undone = $undone.ToArray()
         Kept   = $kept.ToArray()
         Worn   = $worn.ToArray()
+        Lost   = $lost
     }
 }
 

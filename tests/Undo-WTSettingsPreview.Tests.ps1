@@ -188,6 +188,9 @@ Describe 'Undo-WTSettingsPreview' {
             ($u.Undone -ccontains 'colorScheme') | Should -BeTrue
             (@($t.schemes | ForEach-Object { [string]$_.name }) -join ',') | Should -BeExactly 'Campbell'
             @($u.Worn).Count | Should -Be 0
+            # Found again, so nothing is said to be lost.
+            $u.ContainsKey('Lost') | Should -BeTrue
+            ($null -eq $u.Lost) | Should -BeTrue
             Should -Invoke Get-StyleBundledBackground -Scope It -Times 1 -Exactly   # the BeforeEach's $script:P
         }
 
@@ -206,6 +209,69 @@ Describe 'Undo-WTSettingsPreview' {
             @((ConvertFrom-JsoncText -Json $u2.Text).profiles.list)[0].colorScheme | Should -BeExactly 'probe'
             (@($u2.Worn | ForEach-Object { @($_.By) -join '+' }) -join ',') | Should -BeExactly 'PS7'
             Should -Invoke Get-StyleBundledBackground -Scope It -Times 2 -Exactly
+        }
+
+        It 'changes nothing when two profiles carry the guid now, and names them in file order' {
+            # The user's own 'probe', which the preview writes over, and a tstyles
+            # image on profiles.defaults, which it clears: both would go back.
+            $img = Join-Path (Join-Path $script:TStylesDataRoot 'cache') 'probe.gif'
+            Test-ManagedBackgroundPath -Path $img | Should -BeTrue -Because "premise: the image is tstyles'"
+            $O2 = '{"profiles":{"defaults":{"backgroundImage":' + (ConvertTo-Json -InputObject $img) + '},' +
+                  '"list":[{"guid":"{a}","name":"PowerShell","colorScheme":"Campbell"}]},' +
+                  '"schemes":[{"name":"Campbell","background":"#0C0C0C"},{"name":"probe","background":"#999999"}]}'
+            $P2 = Get-StylePreviewJson -OriginalJson $O2 -StyleDir $script:probe -TargetName 'PowerShell' -BackgroundImage '' -BackgroundImageProvided $false
+            $c = ConvertFrom-JsoncText -Json $P2
+            @($c.profiles.defaults.PSObject.Properties.Match('backgroundImage')).Count | Should -Be 0 -Because 'premise: the preview cleared the image'
+            @($c.schemes | Where-Object { [string]$_.name -ceq 'probe' })[0].background | Should -BeExactly '#101010' -Because 'premise: the preview wrote over the user''s probe'
+            # Meanwhile, by hand: a copy of the profile, guid and all, after it.
+            $c.profiles.list = @(@($c.profiles.list)[0], [pscustomobject]@{ guid = '{a}'; name = 'Copy'; colorScheme = 'Campbell' })
+            $cj = $c | ConvertTo-Json -Depth 100
+
+            $u = Undo-WTSettingsPreview -OriginalJson $O2 -PreviewJson $P2 -CurrentJson $cj -TargetName 'PowerShell'
+
+            @($u.Undone).Count | Should -Be 0
+            @($u.Kept).Count | Should -Be 0
+            @($u.Worn).Count | Should -Be 0
+            ConvertTo-CanonicalJson (ConvertFrom-JsoncText -Json $u.Text) | Should -BeExactly (ConvertTo-CanonicalJson (ConvertFrom-JsoncText -Json $cj))
+            $u.Lost.Name | Should -BeExactly 'PowerShell'
+            (@($u.Lost.Shared | ForEach-Object { [string]$_ }) -join ',') | Should -BeExactly 'PowerShell,Copy'
+            Should -Invoke Get-StyleBundledBackground -Scope It -Times 2 -Exactly   # the BeforeEach's $script:P, and P2
+        }
+
+        It 'puts back the rest of the preview when its profile is gone, and names the profile' {
+            $O2 = '{"profiles":{"list":[{"guid":"{a}","name":"PowerShell","colorScheme":"Campbell"}]},' +
+                  '"schemes":[{"name":"Campbell","background":"#0C0C0C"},{"name":"probe","background":"#999999"}]}'
+            $P2 = Get-StylePreviewJson -OriginalJson $O2 -StyleDir $script:probe -TargetName 'PowerShell' -BackgroundImage '' -BackgroundImageProvided $false
+            $c = ConvertFrom-JsoncText -Json $P2
+            $c.profiles.list = @()
+
+            $u = Undo-WTSettingsPreview -OriginalJson $O2 -PreviewJson $P2 -CurrentJson ($c | ConvertTo-Json -Depth 100) -TargetName 'PowerShell'
+
+            ($u.Undone -ccontains 'schemes/probe') | Should -BeTrue
+            $mine = @((ConvertFrom-JsoncText -Json $u.Text).schemes | Where-Object { [string]$_.name -ceq 'probe' })
+            $mine.Count | Should -Be 1
+            $mine[0].background | Should -BeExactly '#999999'
+            $u.Lost.Name | Should -BeExactly 'PowerShell'
+            ($null -eq $u.Lost.Shared) | Should -BeFalse -Because 'Shared is an array, never $null'
+            @($u.Lost.Shared).Count | Should -Be 0
+            Should -Invoke Get-StyleBundledBackground -Scope It -Times 2 -Exactly   # the BeforeEach's $script:P, and P2
+        }
+
+        It 'has no Lost for a defaults target, even where the file has no defaults block now' {
+            $P2 = Get-StylePreviewJson -OriginalJson $script:O -StyleDir $script:probe -TargetName 'defaults' -BackgroundImage '' -BackgroundImageProvided $false
+            $p = ConvertFrom-JsoncText -Json $P2
+            $p.profiles.defaults.colorScheme | Should -BeExactly 'probe' -Because 'premise: the preview is on profiles.defaults'
+            # Meanwhile, the file is rewritten in the legacy flat form, which has no defaults block.
+            $c = [pscustomobject]@{ profiles = @($p.profiles.list); schemes = @($p.schemes) }
+            (Find-WTProfileAgain -Original (ConvertFrom-JsoncText -Json $script:O) -Current $c -TargetName 'defaults').Ok |
+                Should -BeFalse -Because 'premise: the lookup finds no defaults block'
+
+            $u = Undo-WTSettingsPreview -OriginalJson $script:O -PreviewJson $P2 -CurrentJson ($c | ConvertTo-Json -Depth 100) -TargetName 'defaults'
+
+            ($u.Undone -ccontains 'schemes/probe') | Should -BeTrue -Because 'control: the undo ran'
+            $u.ContainsKey('Lost') | Should -BeTrue
+            ($null -eq $u.Lost) | Should -BeTrue
+            Should -Invoke Get-StyleBundledBackground -Scope It -Times 2 -Exactly   # the BeforeEach's $script:P, and P2
         }
 
         Context "the picker's Enter after its profile changed (Complete-PickerSettingsCommit)" {
@@ -262,17 +328,17 @@ Describe 'Undo-WTSettingsPreview' {
                    Reason = "the profile 'PowerShell' is named 'PWSH' now, and a style applied by that name would land on another profile" }
                 @{ Case = 'it was removed and a new profile took its name'; List = $ps
                    Edit = { param($d) $d.profiles.list = @([pscustomobject]@{ guid = '{c}'; name = 'PowerShell'; colorScheme = 'Campbell' }) }
-                   Reason = "the profile 'PowerShell' was renamed or removed while the picker was open, or another profile now has its guid" }
+                   Reason = "the profile 'PowerShell' was removed, renamed or unnamed, or its guid was changed or given to another profile, while the picker was open" }
                 @{ Case = 'another profile was given its guid'; List = $ps
                    Edit = { param($d) $d.profiles.list = @(@($d.profiles.list)[0], [pscustomobject]@{ guid = '{a}'; name = 'Copy'; colorScheme = 'Campbell' }) }
-                   Reason = "the profile 'PowerShell' was renamed or removed while the picker was open, or another profile now has its guid" }
+                   Reason = "the profile 'PowerShell' was removed, renamed or unnamed, or its guid was changed or given to another profile, while the picker was open" }
                 @{ Case = 'a profile of the same name moved ahead of it'; List = $ps + ',' + $ps.Replace('{a}', '{b}')
                    Edit = { param($d) $d.profiles.list = @(@($d.profiles.list)[1], @($d.profiles.list)[0]) }
                    Reason = "a style applied by the name 'PowerShell' would land on another profile now" }
                 # Found by its guid, it answers to no name: a style applied by name would land on no profile.
                 @{ Case = 'its name was deleted'; List = $ps
                    Edit = { param($d) [void]@($d.profiles.list)[0].PSObject.Properties.Remove('name') }
-                   Reason = "the profile 'PowerShell' was renamed or removed while the picker was open, or another profile now has its guid" }
+                   Reason = "the profile 'PowerShell' was removed, renamed or unnamed, or its guid was changed or given to another profile, while the picker was open" }
             ) {
                 $s = & $script:openAndEdit $List $Edit
                 $edited = [System.IO.File]::ReadAllText($script:f)
@@ -281,7 +347,8 @@ Describe 'Undo-WTSettingsPreview' {
                 $r.Reason | Should -BeExactly $Reason
                 [System.IO.File]::ReadAllText($script:f) | Should -BeExactly $edited
                 $script:handed.Count | Should -Be 0
-                # The picker's failed branch (tstyles.ps1:2484-2497) prints this, then "Nothing was applied."
+                # The picker's failed branch (tstyles.ps1) prints this first, then the put-back's lines, then
+                # "Nothing was applied."
                 Mock Write-Host {}
                 $r.Style = 'probe2'
                 Show-FilePreviewResult -Result $r
@@ -289,13 +356,17 @@ Describe 'Undo-WTSettingsPreview' {
                     [string]$Object -ceq ("  Could not write 'probe2' into " + $script:f + ': ' + $Reason) -and $ForegroundColor -eq 'Yellow' }
                 Should -Invoke Write-Host -Scope It -Times 1 -Exactly
                 # That branch's put-back uses the same lookup to find the profile the preview was written to.
-                # Where another profile now carries its guid, that lookup finds neither: the put-back leaves
-                # PowerShell as the preview wrote it, Task 3 keeps probe because PowerShell wears it, and
-                # nothing is undone, so the restore says 'left'.
-                $dup = [int]($Case -ceq 'another profile was given its guid')
-                (Restore-FilePreview -Session $s -End).Status | Should -BeExactly (@('merged', 'left')[$dup])
-                $t = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:f))
-                ((@($t.profiles.list | ForEach-Object { [string]$_.colorScheme }) | Sort-Object -Unique) -join ',') | Should -BeExactly (@('Campbell', 'Campbell,probe')[$dup])
+                # Where another profile now carries its guid, that lookup finds neither, and nothing tells
+                # which of the two the preview was written to: the put-back changes nothing and says 'left'.
+                $back = Restore-FilePreview -Session $s -End
+                if ($Case -ceq 'another profile was given its guid') {
+                    $back.Status | Should -BeExactly 'left'
+                    [System.IO.File]::ReadAllText($script:f) | Should -BeExactly $edited
+                } else {
+                    $back.Status | Should -BeExactly 'merged'
+                    $t = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:f))
+                    ((@($t.profiles.list | ForEach-Object { [string]$_.colorScheme }) | Sort-Object -Unique) -join ',') | Should -BeExactly 'Campbell'
+                }
                 Should -Invoke Get-StyleBundledBackground -Scope It -Times 2 -Exactly   # Enter's block threw before any merge
             }
         }
@@ -307,17 +378,18 @@ Describe 'Find-WTProfileAgain' {
         BeforeEach { $script:savedWtId = $env:WT_PROFILE_ID }
         AfterEach  { $env:WT_PROFILE_ID = $script:savedWtId }
 
+        # Shared names the profiles that carry the guid now, when more than one does; '' is the empty array.
         It '<Case>' -ForEach @(
-            @{ Case = 'follows a rename by guid'; Session = ''; Was = '{"guid":"{a}","name":"PowerShell"}'; Now = '{"guid":"{a}","name":"PS7"}'; Found = '{"guid":"{a}","name":"PS7"}' }
-            @{ Case = 'compares guids ignoring case'; Session = ''; Was = '{"guid":"{a}","name":"PowerShell"}'; Now = '{"guid":"{A}","name":"PS7"}'; Found = '{"guid":"{A}","name":"PS7"}' }
-            @{ Case = 'never takes a profile that only shares the name'; Session = ''; Was = '{"guid":"{a}","name":"PowerShell"}'; Now = '{"guid":"{c}","name":"PowerShell"}'; Found = 'null' }
-            @{ Case = 'refuses a guid two profiles carry now'; Session = ''; Was = '{"guid":"{a}","name":"PowerShell"}'; Now = '{"guid":"{a}","name":"PowerShell"},{"guid":"{a}","name":"PS7"}'; Found = 'null' }
-            @{ Case = 'finds a profile with no guid by its name, ignoring case as today'; Session = ''; Was = '{"name":"PowerShell"}'; Now = '{"name":"POWERSHELL","x":1}'; Found = '{"name":"POWERSHELL","x":1}' }
-            @{ Case = 'loses a profile with no guid once it is renamed'; Session = ''; Was = '{"name":"PowerShell"}'; Now = '{"name":"PS7"}'; Found = 'null' }
+            @{ Case = 'follows a rename by guid'; Session = ''; Was = '{"guid":"{a}","name":"PowerShell"}'; Now = '{"guid":"{a}","name":"PS7"}'; Found = '{"guid":"{a}","name":"PS7"}'; Shared = '' }
+            @{ Case = 'compares guids ignoring case'; Session = ''; Was = '{"guid":"{a}","name":"PowerShell"}'; Now = '{"guid":"{A}","name":"PS7"}'; Found = '{"guid":"{A}","name":"PS7"}'; Shared = '' }
+            @{ Case = 'never takes a profile that only shares the name'; Session = ''; Was = '{"guid":"{a}","name":"PowerShell"}'; Now = '{"guid":"{c}","name":"PowerShell"}'; Found = 'null'; Shared = '' }
+            @{ Case = 'refuses a guid two profiles carry now'; Session = ''; Was = '{"guid":"{a}","name":"PowerShell"}'; Now = '{"guid":"{a}","name":"PowerShell"},{"guid":"{a}","name":"PS7"}'; Found = 'null'; Shared = 'PowerShell,PS7' }
+            @{ Case = 'finds a profile with no guid by its name, ignoring case as today'; Session = ''; Was = '{"name":"PowerShell"}'; Now = '{"name":"POWERSHELL","x":1}'; Found = '{"name":"POWERSHELL","x":1}'; Shared = '' }
+            @{ Case = 'loses a profile with no guid once it is renamed'; Session = ''; Was = '{"name":"PowerShell"}'; Now = '{"name":"PS7"}'; Found = 'null'; Shared = '' }
             @{ Case = 'follows the profile the session tie-break chose in -Original'; Session = '{b}'
-               Was = '{"guid":"{a}","name":"PowerShell"},{"guid":"{b}","name":"PowerShell"}'; Now = '{"guid":"{a}","name":"PowerShell"},{"guid":"{b}","name":"Mine"}'; Found = '{"guid":"{b}","name":"Mine"}' }
+               Was = '{"guid":"{a}","name":"PowerShell"},{"guid":"{b}","name":"PowerShell"}'; Now = '{"guid":"{a}","name":"PowerShell"},{"guid":"{b}","name":"Mine"}'; Found = '{"guid":"{b}","name":"Mine"}'; Shared = '' }
             @{ Case = 'goes by name for a guid -Original already gave to two profiles'; Session = ''
-               Was = '{"guid":"{a}","name":"PowerShell"},{"guid":"{a}","name":"Copy"}'; Now = '{"guid":"{a}","name":"PowerShell","x":1},{"guid":"{a}","name":"Copy"}'; Found = '{"guid":"{a}","name":"PowerShell","x":1}' }
+               Was = '{"guid":"{a}","name":"PowerShell"},{"guid":"{a}","name":"Copy"}'; Now = '{"guid":"{a}","name":"PowerShell","x":1},{"guid":"{a}","name":"Copy"}'; Found = '{"guid":"{a}","name":"PowerShell","x":1}'; Shared = '' }
         ) {
             $env:WT_PROFILE_ID = $Session
             $doc = { param([string]$List) ConvertFrom-JsoncText -Json ('{"profiles":{"list":[' + $List + ']}}') }
@@ -325,6 +397,9 @@ Describe 'Find-WTProfileAgain' {
             ConvertTo-CanonicalJson $r.Entry | Should -BeExactly $Found
             $r.Ok | Should -Be ($Found -cne 'null')
             $r.IsDefaults | Should -BeFalse
+            ($null -eq $r.Shared) | Should -BeFalse -Because 'Shared is an array, never $null'
+            ($r.Shared -is [string[]]) | Should -BeTrue
+            (@($r.Shared | ForEach-Object { [string]$_ }) -join ',') | Should -BeExactly $Shared
         }
 
         It 'follows a rename in the legacy flat profiles array' {
@@ -338,6 +413,8 @@ Describe 'Find-WTProfileAgain' {
                 -Current (ConvertFrom-JsoncText -Json '{"profiles":{"defaults":{"x":2},"list":[]}}') -TargetName 'defaults'
             ($r.Ok -and $r.IsDefaults) | Should -BeTrue
             ConvertTo-CanonicalJson $r.Entry | Should -BeExactly '{"x":2}'
+            ($null -eq $r.Shared) | Should -BeFalse -Because 'Shared is an array, never $null'
+            @($r.Shared).Count | Should -Be 0
         }
     }
 }

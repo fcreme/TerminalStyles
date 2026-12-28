@@ -141,13 +141,21 @@ its preview out before it applies. The change stays, except where the style
 you chose sets the same key; a value the preview set that was changed again
 is left as it is, and named. A colour scheme the preview added stays if a
 profile uses it by then, such as one you set to it by hand meanwhile, so
-that profile keeps its colours; Esc names the profiles that use it. A profile
-renamed meanwhile is still found by its guid: Esc takes the preview off it
-under its new name, and Enter styles it under that name. One with no guid is
-found by its name only. If Enter cannot find the profile, or a style applied
-by its name would now land on another profile, it applies nothing and says
-why. If you want a full history of changes rather than just "undo the most
-recent write", use `apply.ps1` — it keeps a timestamped backup per run.
+that profile keeps its colours; Esc names the profiles that use it. A
+profile renamed meanwhile is still found by its guid: Esc takes the preview
+off it under its new name, and Enter styles it under that name. One with no
+guid, or with a guid that another profile also had in the file as the picker
+or the tuner found it, is found by its name only. If Enter cannot find the
+profile, or a style applied by its name would now land on another profile,
+it applies nothing and says why. When two or more profiles carry the guid it
+is looked up by, nothing tells which of them the preview was written to, so
+none of it is taken out: Esc and the put-back after such an Enter leave
+`settings.json` as it is, the tuner's and the creator's saves apply the
+saved style to it as it is, and each names those profiles. When the profile
+is not found at all, the rest of the preview is taken out, and the output
+says that nothing was taken off that profile. If you want a full history of
+changes rather than just "undo the most recent write", use `apply.ps1` — it
+keeps a timestamped backup per run.
 
 **VS Code** keeps its own copy. The first write of a style into a VS
 Code-family `settings.json` that already has content copies the file beside
