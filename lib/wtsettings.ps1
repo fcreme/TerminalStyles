@@ -287,7 +287,9 @@ function Select-StyleThemeFields {
     used to be copied, a commandline included, and reset left it). Matched
     case-sensitively, because Windows Terminal's keys are: `TabTitle` is not
     `tabTitle`. A backgroundImage is kept only as the {{BACKGROUND_IMAGE}}
-    placeholder or a local file (Test-LocalImagePath). And none is kept
+    placeholder, spelled exactly, or a local file (Test-LocalImagePath). Any
+    other {{...}} is a placeholder tstyles does not fill, skipped before that
+    test, which would keep it as a relative file name. And none is kept
     unless the colorScheme among them is reset's marker: a theme.json with no
     colorScheme, or one naming no style tstyles lists, spelled exactly, case
     included, wrote keys reset refused. -SchemeName, scheme.json's name, must
@@ -316,6 +318,15 @@ function Select-StyleThemeFields {
             }
             if ($name -ceq 'backgroundImage') {
                 $v = $prop.Value
+                # Any other {{...}}, {{background_image}} or {{BACKGROUND_IMG}},
+                # reads as the placeholder and is not it, so nothing fills it in.
+                # Asked before Test-LocalImagePath, which would keep it as a
+                # relative file name, written over the profile's own image.
+                if (($v -is [string]) -and $v.StartsWith('{{', [StringComparison]::Ordinal) -and
+                    $v.EndsWith('}}', [StringComparison]::Ordinal) -and ($v -cne '{{BACKGROUND_IMAGE}}')) {
+                    $skipped.Add([pscustomobject]@{ Name = $name; Reason = 'a placeholder tstyles does not fill' })
+                    continue
+                }
                 $local = ($v -is [string]) -and (($v -ceq '{{BACKGROUND_IMAGE}}') -or (Test-LocalImagePath -Value $v))
                 if (-not $local) {
                     $skipped.Add([pscustomobject]@{ Name = $name; Reason = 'not a file on this computer' })
@@ -403,6 +414,8 @@ function Write-StyleSettingsNote {
             '. A style sets only what tstyles reset can take back off a profile.'
         'not a file on this computer' =
             ', which is not a file on this computer.'
+        'a placeholder tstyles does not fill' =
+            ', which is not {{BACKGROUND_IMAGE}}, the only placeholder tstyles fills in theme.json.'
         'tstyles reset could not tell the profile was styled' =
             (". Its colorScheme must name a style tstyles lists, spelled exactly, case included, which is" +
              " how tstyles reset knows a profile is styled: set it, and the name in scheme.json, to '" + $name + "'.")

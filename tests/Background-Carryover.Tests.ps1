@@ -522,6 +522,16 @@ Describe 'Background carryover between styles' {
                 $p.backgroundImage | Should -BeExactly 'C:\pics\literal.png' -Because "premise: today's behaviour"
                 $script:r['BackgroundNotWritten'] | Should -BeExactly (Join-Path $lit 'background.gif')
             }
+            It "keeps the user's image against a backgroundImage that only looks like the placeholder, and reports the GIF" {
+                # {{background_image}} is not {{BACKGROUND_IMAGE}}, and would pass
+                # as a relative file name: kept, it was written over the user's
+                # image, with theme.json's opacity over theirs.
+                $look = script:New-PartialStyle -Name 'lookalike' -ThemeJson '{"colorScheme":"lookalike","backgroundImage":"{{background_image}}","backgroundImageOpacity":0.3}'
+                $p = script:GetProfile (& $script:run (script:New-Settings -ProfileProps $script:users) $look)
+                $p.backgroundImage | Should -BeExactly $script:usersBg
+                $p.backgroundImageOpacity | Should -Be 0.6
+                $script:r['BackgroundNotWritten'] | Should -BeExactly (Join-Path $look 'background.gif')
+            }
             It "Get-WTShownBackground reads the entry's own key, then the inherited one; defaults inherits nothing" {
                 $ours = Join-Path $script:withBgDir 'background.gif'
                 $inh = script:New-Settings -Defaults @{ backgroundImage = $ours }

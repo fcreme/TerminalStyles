@@ -68,6 +68,24 @@ Describe 'Select-StyleThemeFields' {
             if (-not $Kept) { $r.Skipped[0].Reason | Should -Be 'not a file on this computer' }
         }
 
+        # Only {{BACKGROUND_IMAGE}}, spelled exactly, takes an offered image. Any
+        # other {{...}} reads as the placeholder and is not it, and the path rule
+        # alone keeps it as a relative file name: it was written as the profile's
+        # image, over the user's, while the offered image went unwritten.
+        It 'keeps backgroundImage <Value>: <Kept>; it takes an offered image: <Takes>' -ForEach @(
+            @{ Value = '{{BACKGROUND_IMAGE}}'; Kept = $true;  Takes = $true }
+            @{ Value = 'C:\pics\a.png';        Kept = $true;  Takes = $false }
+            @{ Value = '{{background_image}}'; Kept = $false; Takes = $false }
+            @{ Value = '{{BACKGROUND_IMG}}';   Kept = $false; Takes = $false }
+        ) {
+            Test-LocalImagePath -Value $Value | Should -BeTrue -Because 'premise: the path rule alone keeps every one of these'
+            $r = Select-StyleThemeFields -Theme ([pscustomobject]@{ colorScheme = 'eva'; backgroundImage = $Value }) -SchemeName 'eva'
+            $r.Fields.Contains('backgroundImage') | Should -Be $Kept
+            $held = if ($Kept) { '' } else { 'backgroundImage=a placeholder tstyles does not fill' }
+            (@($r.Skipped | ForEach-Object { [string]$_.Name + '=' + [string]$_.Reason }) -join ',') | Should -BeExactly $held
+            $r.TakesImage | Should -Be $Takes
+        }
+
         # Reset recognises a profile it may clear by one thing: a colorScheme
         # naming a style this tool wrote (Test-TerminalStylesSchemeName). An
         # apply without one put keys on the profile that reset then refused to
@@ -165,6 +183,7 @@ Describe 'Write-StyleSettingsNote' {
             }
             $script:resetReason  = 'tstyles reset could not take it back'
             $script:localReason  = 'not a file on this computer'
+            $script:placeholderReason = 'a placeholder tstyles does not fill'
             $script:markerReason = 'tstyles reset could not tell the profile was styled'
             $script:schemeReason = 'scheme.json does not name the colorScheme'
         }
@@ -189,6 +208,12 @@ Describe 'Write-StyleSettingsNote' {
             $s = @(& $script:skip 'backgroundImage' $script:localReason)
             & $script:say (& $script:payload $true $null $false $s) | Should -Be @(
                 '  Not applied from theme.json: backgroundImage, which is not a file on this computer.')
+        }
+
+        It 'says a placeholder it does not fill is not {{BACKGROUND_IMAGE}}, in one line' {
+            $s = @(& $script:skip 'backgroundImage' $script:placeholderReason)
+            ((& $script:say (& $script:payload $true $null $false $s)) -join '|') | Should -BeExactly (
+                '  Not applied from theme.json: backgroundImage, which is not {{BACKGROUND_IMAGE}}, the only placeholder tstyles fills in theme.json.')
         }
 
         It 'says nothing was written when nothing was' {
