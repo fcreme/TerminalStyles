@@ -1,6 +1,6 @@
 @{
     RootModule        = 'TerminalStyles.psm1'
-    ModuleVersion     = '0.12.1'
+    ModuleVersion     = '0.13.0'
     GUID              = '50bee3d1-bbcc-479d-852a-df363b207ef5'
     Author            = 'Felipe Cremerius'
     CompanyName       = 'fcreme'
@@ -18,7 +18,7 @@
             Tags         = @('WindowsTerminal', 'Terminal', 'Theme', 'ColorScheme', 'Prompt', 'Cursor', 'Background', 'Font', 'Customization', 'Console', 'Dotfiles', 'pwsh', 'iTerm2', 'zsh', 'bash', 'ANSI', 'PSEdition_Core', 'PSEdition_Desktop', 'Windows', 'MacOS', 'Linux')
             LicenseUri   = 'https://github.com/fcreme/TerminalStyles/blob/main/LICENSE'
             ProjectUri   = 'https://github.com/fcreme/TerminalStyles'
-            ReleaseNotes = 'v0.12.1: tstyles eva Ubuntu and tstyles random Ubuntu now style the Windows Terminal profile named second, and show puts a tab back in its own profile''s colours. Auto-detect reads older flat settings.json files, gitbash''s keywords are blue instead of a faint khaki, and eva''s picture fills the window instead of leaving plain bars either side.'
+            ReleaseNotes = 'v0.13.0: Export a palette card with tstyles share or tstyles share eva -OutputPath eva.svg. Windows Terminal keeps a timestamped settings backup, and cancelling a preview preserves the previous undo copy.'
         }
     }
 }
