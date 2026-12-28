@@ -97,6 +97,58 @@ Describe 'Undo-WTSettingsPreview' {
             $u.Undone | Should -Contain 'schemes/eva'
         }
 
+        It "puts back the base scheme the tuner's scratch preview wrote over, while another profile wears it" {
+            $O2 = '{"profiles":{"list":[{"guid":"{a}","name":"PowerShell","colorScheme":"eva"},{"guid":"{b}","name":"Ubuntu","colorScheme":"eva"}]},"schemes":[{"name":"eva","background":"#000000"}]}'
+            $scratch = Join-Path $script:TStylesDataRoot 'scratch/eva'
+            [void][System.IO.Directory]::CreateDirectory($scratch)
+            [System.IO.File]::WriteAllText((Join-Path $scratch 'scheme.json'), '{"name":"eva","background":"#222222"}')
+            [System.IO.File]::WriteAllText((Join-Path $scratch 'theme.json'), '{"colorScheme":"eva","opacity":70}')
+            $P2 = Get-StylePreviewJson -OriginalJson $O2 -StyleDir $scratch -TargetName 'PowerShell' -BackgroundImage '' -BackgroundImageProvided $false
+            $o = $P2 | ConvertFrom-Json; $o | Add-Member -NotePropertyName copyOnSelect -NotePropertyValue $true
+            $u = Undo-WTSettingsPreview -OriginalJson $O2 -PreviewJson $P2 -CurrentJson ($o | ConvertTo-Json -Depth 100) -TargetName 'PowerShell'
+            $eva = @(($u.Text | ConvertFrom-Json).schemes | Where-Object { [string]$_.name -ceq 'eva' })
+            $eva.Count | Should -Be 1
+            ConvertTo-CanonicalJson $eva[0] | Should -BeExactly (ConvertTo-CanonicalJson @(($O2 | ConvertFrom-Json).schemes)[0])
+            ($u.Undone -ccontains 'schemes/eva') | Should -BeTrue
+            (@($u.Worn | ForEach-Object { [string]$_.Scheme }) -join ',') | Should -BeExactly ''
+        }
+
+        It 'keeps a scheme the preview added that another profile wears now, and names the wearer' {
+            $O2 = '{"profiles":{"list":[{"guid":"{a}","name":"PowerShell","colorScheme":"Campbell","font":{"face":"Consolas","size":11}},{"guid":"{b}","name":"Ubuntu","colorScheme":"Campbell"}]},"schemes":[{"name":"Campbell","background":"#0C0C0C"}]}'
+            $P2 = Get-StylePreviewJson -OriginalJson $O2 -StyleDir $script:probe -TargetName 'PowerShell' -BackgroundImage '' -BackgroundImageProvided $false
+            $named = { param($doc, [string]$Name) @($doc.profiles.list | Where-Object { "$($_.name)" -ceq $Name })[0] }
+            $probeIn = { param($doc) @($doc.schemes | Where-Object { $null -ne $_ -and "$($_.name)" -ceq 'probe' }) }
+            $c = ConvertFrom-JsoncText -Json $P2
+            (& $named $c 'Ubuntu').colorScheme = 'probe'
+            (& $named $c 'PowerShell').colorScheme | Should -BeExactly 'probe' -Because 'control: the preview is on the target'
+
+            $u = Undo-WTSettingsPreview -OriginalJson $O2 -PreviewJson $P2 -CurrentJson ($c | ConvertTo-Json -Depth 100) -TargetName 'PowerShell'
+
+            $t = ConvertFrom-JsoncText -Json $u.Text
+            $left = @(& $probeIn $t)
+            $left.Count | Should -Be 1
+            $fromP = @(& $probeIn (ConvertFrom-JsoncText -Json $P2))[0]
+            ConvertTo-CanonicalJson $left[0] | Should -BeExactly (ConvertTo-CanonicalJson $fromP)
+            (& $named $t 'PowerShell').colorScheme | Should -BeExactly 'Campbell'
+            (& $named $t 'Ubuntu').colorScheme | Should -BeExactly 'probe'
+            ($u.Undone -ccontains 'colorScheme') | Should -BeTrue
+            ($u.Undone -ccontains 'schemes/probe') | Should -BeFalse
+            ($u.Kept -ccontains 'schemes/probe') | Should -BeFalse
+            (@($u.Worn | ForEach-Object { [string]$_.Scheme }) -join ',') | Should -BeExactly 'probe'
+            (@($u.Worn | ForEach-Object { @($_.By) -join '+' }) -join ',') | Should -BeExactly 'Ubuntu'
+
+            # Control, C0: P plus copyOnSelect. Nothing else wears probe, so it goes.
+            $c0 = ConvertFrom-JsoncText -Json $P2
+            $c0 | Add-Member -NotePropertyName copyOnSelect -NotePropertyValue $true
+            $u0 = Undo-WTSettingsPreview -OriginalJson $O2 -PreviewJson $P2 -CurrentJson ($c0 | ConvertTo-Json -Depth 100) -TargetName 'PowerShell'
+            @(& $probeIn (ConvertFrom-JsoncText -Json $u0.Text)).Count | Should -Be 0
+            ($u0.Undone -ccontains 'schemes/probe') | Should -BeTrue
+            (@($u0.Worn | ForEach-Object { [string]$_.Scheme }) -join ',') | Should -BeExactly ''
+            # Two calls: the BeforeEach's $script:P (:33), which Pester counts in the It's scope (its Mock plugin
+            # sets up the test's mock table at EachTestSetupStart, before BeforeEach runs), and P2.
+            Should -Invoke Get-StyleBundledBackground -Scope It -Times 2 -Exactly
+        }
+
         It 'takes the style''s zed out and leaves the user''s Zed' {
             $zed = Join-Path (Join-Path $script:TStylesDataRoot 'styles') 'zed'; [void][System.IO.Directory]::CreateDirectory($zed)
             [System.IO.File]::WriteAllText((Join-Path $zed 'scheme.json'), '{"name":"zed","background":"#202020"}')

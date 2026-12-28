@@ -111,6 +111,7 @@ Describe 'Show-FilePreviewResult for the creator' {
             @{ label = 'a recovered settings.json'; r = @{ Event = 'recover'; Status = 'restored'; Kind = 'WindowsTerminal'; By = 'creator' }; text = 'a tstyles creator that was closed' }
             @{ label = 'a kept copy';               r = @{ Event = 'recover'; Status = 'kept'; Kind = 'WindowsTerminal'; By = 'creator'; Backup = '/x/s.preview-1' }; text = 'as that creator found it' }
             @{ label = 'a merge on Esc';            r = @{ Event = 'restore'; Status = 'merged'; Kind = 'WindowsTerminal'; By = 'creator' }; text = 'while the creator was open' }
+            @{ label = 'a scheme kept on Esc';      r = @{ Event = 'restore'; Status = 'merged'; Kind = 'WindowsTerminal'; By = 'creator'; Worn = @(@{ Scheme = 'tstyles create'; By = @('Ubuntu') }) }; text = "  Kept the colour scheme 'tstyles create' the preview added: Ubuntu uses it now." }
             @{ label = 'a file left on Esc';        r = @{ Event = 'restore'; Status = 'left'; Kind = 'WindowsTerminal'; By = 'creator' }; text = 'while the creator was open' }
             @{ label = 'a failed restore';          r = @{ Event = 'restore'; Status = 'failed'; Kind = 'WindowsTerminal'; By = 'creator'; Path = '/x'; Reason = 'locked'; Arm = 'restore' }; text = 'the file the creator found' }
             @{ label = 'a merge on Enter';          r = @{ Event = 'commit'; Status = 'merged'; Kind = 'WindowsTerminal'; By = 'creator'; Style = 'mine' }; text = 'while the creator was open' }

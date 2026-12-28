@@ -129,6 +129,7 @@ Describe 'a Windows Terminal preview session' {
 
         It 'a missing session is nothing to do, not an error' {
             (Restore-FilePreview -Session $null -End).Status | Should -Be 'none'
+            (Restore-FilePreview -Session $null -End).ContainsKey('Worn') | Should -BeTrue
             (Complete-FilePreview -Session $null).Status | Should -Be 'done'
         }
 
@@ -140,6 +141,8 @@ Describe 'a Windows Terminal preview session' {
             $r = Restore-FilePreview -Session $s -End
             $r.Status | Should -Be 'merged'
             @($r.Kept).Count | Should -Be 0
+            $r.ContainsKey('Worn') | Should -BeTrue
+            $r.Worn.Count | Should -Be 0
             $o = & $script:read
             $o.copyOnSelect | Should -BeTrue
             @($o.profiles.list | Where-Object { $_.name -eq 'Added-By-WT-Settings-UI' }).Count | Should -Be 1
@@ -149,6 +152,46 @@ Describe 'a Windows Terminal preview session' {
             @($ps.PSObject.Properties.Match('opacity')).Count | Should -Be 0
             (@($o.schemes | ForEach-Object { $_.name }) -join ',') | Should -Be 'Campbell'
             [System.IO.File]::Exists($script:paths.Record) | Should -BeFalse
+        }
+
+        It 'Esc keeps a scheme the preview added that another profile wears now, and says who' {
+            Mock Write-Host {}
+            $s = New-FilePreviewSession -Kind WindowsTerminal -Path $script:p -By picker -TargetName 'PowerShell'
+            Write-FilePreview -Session $s -Text (& $script:previewOf $s.OriginalText $script:probe) | Should -Be 'written'
+            # Meanwhile, by hand: a profile set to the previewed scheme.
+            $o = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:p))
+            $o.profiles.list = @($o.profiles.list) + [pscustomobject]@{ guid = '{u}'; name = 'Ubuntu'; colorScheme = 'probe' }
+            [System.IO.File]::WriteAllText($script:p, ($o | ConvertTo-Json -Depth 100), $script:enc)
+            $r = Restore-FilePreview -Session $s -End
+            $r.Status | Should -BeExactly 'merged'
+            (@($r.Worn | ForEach-Object { [string]$_.Scheme }) -join ',') | Should -BeExactly 'probe'
+            (@($r.Worn | ForEach-Object { @($_.By) -join '+' }) -join ',') | Should -BeExactly 'Ubuntu'
+            $f = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:p))
+            @($f.schemes | Where-Object { "$($_.name)" -ceq 'probe' }).Count | Should -Be 1
+            (& $script:ps $f).colorScheme | Should -BeExactly 'Campbell'
+            [System.IO.File]::Exists($script:paths.Record) | Should -BeFalse
+            Show-FilePreviewResult -Result $r
+            Should -Invoke Write-Host -Scope It -Times 1 -Exactly -ParameterFilter {
+                [string]$Object -ceq "  Kept the colour scheme 'probe' the preview added: Ubuntu uses it now." -and $ForegroundColor -eq 'DarkGray' }
+            Should -Invoke Get-StyleBundledBackground -Scope It -Times 1 -Exactly
+        }
+
+        It 'Enter on another style keeps the scheme the preview added that another profile wears now' {
+            $s = New-FilePreviewSession -Kind WindowsTerminal -Path $script:p -By picker -TargetName 'PowerShell'
+            Write-FilePreview -Session $s -Text (& $script:previewOf $s.OriginalText $script:probe) | Should -Be 'written'
+            # Meanwhile, by hand: a profile set to the previewed scheme.
+            $o = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:p))
+            $o.profiles.list = @($o.profiles.list) + [pscustomobject]@{ guid = '{u}'; name = 'Ubuntu'; colorScheme = 'probe' }
+            [System.IO.File]::WriteAllText($script:p, ($o | ConvertTo-Json -Depth 100), $script:enc)
+            $p2 = $script:probe2
+            $r = Complete-FilePreview -Session $s -Merge {
+                param($b) Get-StylePreviewJson -OriginalJson $b -StyleDir $p2 -TargetName 'PowerShell' -BackgroundImage '' -BackgroundImageProvided $false }
+            $r.Status | Should -BeExactly 'merged'
+            $f = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:p))
+            ((@($f.schemes | ForEach-Object { [string]$_.name }) | Sort-Object) -join ',') | Should -BeExactly 'Campbell,probe,probe2'
+            @($f.profiles.list | Where-Object { "$($_.name)" -ceq 'Ubuntu' })[0].colorScheme | Should -BeExactly 'probe'
+            (& $script:ps $f).colorScheme | Should -BeExactly 'probe2'
+            Should -Invoke Get-StyleBundledBackground -Scope It -Times 2 -Exactly
         }
 
         It 'Esc leaves the file alone when another tstyles command took the session over' {
@@ -377,6 +420,36 @@ Describe 'Show-FilePreviewResult' {
         ) {
             Show-FilePreviewResult -Result $r
             Should -Invoke Write-Host -Scope It -ParameterFilter { ([string]$Object).Contains($text) }
+        }
+
+        It 'names each scheme Esc kept, and who wears it: <label>' -ForEach @(
+            @{ label = 'one wearer'; worn = @(@{ Scheme = 'probe'; By = @('Ubuntu') })
+               line = "  Kept the colour scheme 'probe' the preview added: Ubuntu uses it now." }
+            @{ label = 'two wearers'; worn = @(@{ Scheme = 'probe'; By = @('profiles.defaults', 'Ubuntu') })
+               line = "  Kept the colour scheme 'probe' the preview added: profiles.defaults, Ubuntu use it now." }
+            @{ label = 'a name holding an escape'; worn = @(@{ Scheme = 'probe'; By = @('Ub' + [char]27 + '[31mu') })
+               line = "  Kept the colour scheme 'probe' the preview added: Ub\x1b[31mu uses it now." }
+            @{ label = 'a scheme name holding an escape'; worn = @(@{ Scheme = ('pr' + [char]27 + '[31mobe'); By = @('Ubuntu') })
+               line = "  Kept the colour scheme 'pr\x1b[31mobe' the preview added: Ubuntu uses it now." }
+        ) {
+            Show-FilePreviewResult -Result @{ Event = 'restore'; Status = 'merged'; Kind = 'WindowsTerminal'; By = 'picker'; Kept = @(); Worn = $worn }
+            Should -Invoke Write-Host -Scope It -Times 1 -Exactly -ParameterFilter { [string]$Object -ceq $line -and $ForegroundColor -eq 'DarkGray' }
+            Should -Invoke Write-Host -Scope It -Times 3 -Exactly   # the two Yellow lines, and this one
+        }
+
+        It 'prints no kept-scheme line when Esc kept none: <label>' -ForEach @(
+            @{ label = 'no Worn key';   r = @{ Event = 'restore'; Status = 'merged'; Kind = 'WindowsTerminal'; By = 'picker'; Kept = @('opacity') } }
+            @{ label = 'an empty Worn'; r = @{ Event = 'restore'; Status = 'merged'; Kind = 'WindowsTerminal'; By = 'picker'; Kept = @('opacity'); Worn = @() } }
+        ) {
+            Show-FilePreviewResult -Result $r
+            Should -Invoke Write-Host -Scope It -Times 3 -Exactly   # the two Yellow lines and the Kept line
+            Should -Invoke Write-Host -Scope It -Times 0 -Exactly -ParameterFilter { ([string]$Object).Contains('Kept the colour scheme') }
+        }
+
+        It 'names the scheme Esc kept when the restore left the file as it is' {
+            Show-FilePreviewResult -Result @{ Event = 'restore'; Status = 'left'; Kind = 'WindowsTerminal'; By = 'picker'; Kept = @(); Worn = @(@{ Scheme = 'probe'; By = @('Ubuntu') }) }
+            Should -Invoke Write-Host -Scope It -Times 1 -Exactly -ParameterFilter { [string]$Object -ceq "  Kept the colour scheme 'probe' the preview added: Ubuntu uses it now." -and $ForegroundColor -eq 'DarkGray' }
+            Should -Invoke Write-Host -Scope It -Times 2 -Exactly   # the 'left' line, and this one
         }
 
         It 'is quiet for <label>' -ForEach @(

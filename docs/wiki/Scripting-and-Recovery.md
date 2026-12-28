@@ -139,9 +139,11 @@ the file as it is now instead of putting the old file back, and Enter merges
 the chosen style into it as `tstyles <name>` would; the tuner's save takes
 its preview out before it applies. The change stays, except where the style
 you chose sets the same key; a value the preview set that was changed again
-is left as it is, and named. If you want a full history of changes rather than just "undo
-the most recent write", use `apply.ps1` — it keeps a timestamped backup
-per run.
+is left as it is, and named. A colour scheme the preview added stays if a
+profile uses it by then, such as one you set to it by hand meanwhile, so
+that profile keeps its colours; Esc names the profiles that use it. If you
+want a full history of changes rather than just "undo the most recent
+write", use `apply.ps1` — it keeps a timestamped backup per run.
 
 **VS Code** keeps its own copy. The first write of a style into a VS
 Code-family `settings.json` that already has content copies the file beside

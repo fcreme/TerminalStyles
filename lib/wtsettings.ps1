@@ -1409,7 +1409,7 @@ function Undo-WTSettingsPreview {
     <#
     .SYNOPSIS
     Take a preview back out of settings.json as it is NOW, keeping every other
-    change. Pure. Returns @{ Text; Undone; Kept }.
+    change. Pure. Returns @{ Text; Undone; Kept; Worn }.
 
     .DESCRIPTION
     The inverse of Merge-StyleIntoSettings, for a file that changed after the
@@ -1423,6 +1423,15 @@ function Undo-WTSettingsPreview {
                                the original had none (Undone)
       back at the original  -> nothing to do
       anything else         -> left as it is, and named (Kept)
+
+    Schemes come last, so the file they are judged in already has the target
+    and profiles.defaults put back. A scheme the preview added, which the file
+    still holds as the preview wrote it, goes only when Get-WTSchemeWearer
+    finds nothing there wearing it. Otherwise it stays as the preview wrote
+    it, in neither Undone nor Kept, and Worn names it and its wearers,
+    @{ Scheme; By }. Deleting it left a profile set to it meanwhile naming a
+    scheme that was gone, which Windows Terminal showed in its default
+    colours.
 
     Values compare through ConvertTo-CanonicalJson. A defaults block or schemes
     key the preview created and the undo leaves empty goes too. Throws on a
@@ -1441,6 +1450,7 @@ function Undo-WTSettingsPreview {
     if ($null -eq $c) { throw 'settings.json does not parse as a JSON object' }
     $undone = [System.Collections.Generic.List[string]]::new()
     $kept   = [System.Collections.Generic.List[string]]::new()
+    $worn   = [System.Collections.Generic.List[object]]::new()
 
     $has   = { param($obj, $k) $null -ne $obj -and @($obj.PSObject.Properties.Match($k)).Count -gt 0 }
     $canon = { param($obj, $k) if (& $has $obj $k) { ConvertTo-CanonicalJson $obj.$k } else { '<absent>' } }
@@ -1507,6 +1517,12 @@ function Undo-WTSettingsPreview {
         $cv = if ($sc.ContainsKey($n)) { ConvertTo-CanonicalJson $sc[$n] } else { '<absent>' }
         if ($cv -ceq $ov) { continue }
         if ($cv -ceq $pv) {
+            # A scheme the preview added stays while anything wears it, asked
+            # of the file with the target and defaults already put back.
+            if (-not $so.ContainsKey($n)) {
+                $by = @(Get-WTSchemeWearer -Settings $c -Scheme $n)
+                if ($by.Count -gt 0) { $worn.Add(@{ Scheme = $n; By = [string[]]$by }); continue }
+            }
             $list = @(Get-WTSchemesWithout -Schemes @($c.schemes) -Name $n -KeepNull)
             if ($so.ContainsKey($n)) { $list += $so[$n] }
             $c.schemes = $list
@@ -1523,6 +1539,7 @@ function Undo-WTSettingsPreview {
         Text   = ($c | ConvertTo-Json -Depth 100)
         Undone = $undone.ToArray()
         Kept   = $kept.ToArray()
+        Worn   = $worn.ToArray()
     }
 }
 

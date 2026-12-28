@@ -250,7 +250,10 @@ function Restore-FilePreview {
       none      nothing of the session's is in the file; nothing written
       restored  the file still held the preview, so the bytes it found went back
       merged    the file changed (Windows Terminal): the preview's keys were
-                taken out of it as it is now, and Kept names a key changed again
+                taken out of it as it is now; Kept names a key changed again,
+                and Worn a scheme the preview added that a profile wears now,
+                which stayed. Worn is on every result, @() unless the undo
+                kept a scheme.
       left      another tstyles command took the session over, or (WezTerm)
                 another writer rewrote the module, which wins
       failed    nothing could be put back; the record and copy stay for the
@@ -263,7 +266,7 @@ function Restore-FilePreview {
         [AllowNull()][hashtable]$Session,
         [switch]$End
     )
-    $out = @{ Event = 'restore'; Status = 'none'; Kind = $null; By = $null; Path = $null; Kept = @(); Reason = $null; Arm = $null }
+    $out = @{ Event = 'restore'; Status = 'none'; Kind = $null; By = $null; Path = $null; Kept = @(); Worn = @(); Reason = $null; Arm = $null }
     if (-not $Session) { return $out }
     $out.Kind = $Session.Kind; $out.By = $Session.By; $out.Path = $Session.Path
 
@@ -303,6 +306,7 @@ function Restore-FilePreview {
                 $out.Status = 'left'
             }
             $out.Kept = @($u.Kept)
+            $out.Worn = @($u.Worn)
         } else {
             $out.Status = 'left'
         }
@@ -553,6 +557,17 @@ function Show-FilePreviewResult {
     if ($Result.Event -eq 'commit' -and $Result.Recovered) { Show-FilePreviewResult -Result $Result.Recovered }
     $by = if ($Result.By) { $Result.By } else { 'picker' }
     $wez = ($Result.Kind -eq 'WezTerm')
+    # One line per scheme the undo kept because a profile wears it. The
+    # scheme's name and its wearers' come from the user's file, so both are
+    # printed visible. A result without Worn gives @($null): filtered.
+    $sayWorn = {
+        foreach ($w in @($Result.Worn | Where-Object { $null -ne $_ })) {
+            $wearers = @($w.By | ForEach-Object { ConvertTo-VisibleText -Text ([string]$_) -SingleLine })
+            $verb = if ($wearers.Count -eq 1) { 'uses' } else { 'use' }
+            Write-Host ("  Kept the colour scheme '" + (ConvertTo-VisibleText -Text ([string]$w.Scheme) -SingleLine) +
+                        "' the preview added: " + ($wearers -join ', ') + ' ' + $verb + ' it now.') -ForegroundColor DarkGray
+        }
+    }
     switch ("$($Result.Event)/$($Result.Status)") {
         'recover/restored' {
             if ($wez) {
@@ -580,12 +595,14 @@ function Show-FilePreviewResult {
             if (@($Result.Kept).Count -gt 0) {
                 Write-Host ("  Left {0} as the file has them now: they changed after the preview wrote them." -f (@($Result.Kept) -join ', ')) -ForegroundColor DarkGray
             }
+            & $sayWorn
         }
         'restore/left' {
             if ($wez) {
                 Write-Host "  WezTerm's module changed while the picker was open, so it was left as it is now." -ForegroundColor Yellow
             } else {
                 Write-Host ("  settings.json changed while the {0} was open, so it was left as it is now." -f $by) -ForegroundColor Yellow
+                & $sayWorn
             }
         }
         'restore/failed' {
