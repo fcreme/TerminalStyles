@@ -887,10 +887,10 @@ Describe 'deleting the active style performs the reset the prompt itemised' {
         }
 
         It 'does not call the style it just deleted one this tool never wrote' {
-            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String -Width 500
 
             $out | Should -Match 'Deleted mine\.'
-            $out | Should -Not -Match 'not a style this tool wrote'
+            $out.Contains('names no style tstyles lists') | Should -BeFalse
             $out | Should -Not -Match 'nothing was changed'
         }
 
@@ -971,6 +971,30 @@ Describe 'deleting the active style that lives on profiles.defaults resets profi
     }
 }
 
+Describe 'delete asks which profile holds the style by the exact scheme name' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:savedData = $script:TStylesDataRoot; $script:savedModule = $script:TStylesModuleRoot; $script:savedCurrent = $script:TStylesCurrent
+            $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n')); New-Item -ItemType Directory -Path $script:root -Force | Out-Null
+            $script:TStylesDataRoot = $script:root; $script:TStylesModuleRoot = $script:root
+            $script:TStylesCurrent = Join-Path $script:root 'current-style.ps1'
+            $script:fakeSettings = Join-Path $script:root 'settings.json'
+            [System.IO.File]::WriteAllText($script:fakeSettings, '{"profiles":{"list":[{"name":"PowerShell","guid":"{p}","colorScheme":"Mine"}]},"schemes":[{"name":"Mine"}]}')
+            Mock Find-WTSettingsPath { $script:fakeSettings }
+        }
+        AfterEach { script:Restore-ActiveStyleFixture }
+        It '-StyleName <StyleName> over a profile on Mine is <Want><Note>' -ForEach @(
+            @{ StyleName = 'mine'; Folder = '';     Want = 'neither'; Note = '' }
+            @{ StyleName = 'Mine'; Folder = '';     Want = 'entry';   Note = ' (control)' }
+            @{ StyleName = 'mine'; Folder = 'Mine'; Want = 'neither'; Note = ' though a folder Mine makes the scheme ours (:410)' }
+        ) {
+            if ($Folder) { script:New-Style $script:root $Folder | Out-Null }
+            (Get-StyleDeleteHolder -StyleName $StyleName -ThemeScheme 'mine' -Target 'PowerShell').Holder | Should -BeExactly $Want
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+        }
+    }
+}
+
 # The plan asks the REAL finder, which reports through Write-Error: a mock that
 # returns $null silently cannot show that the plan stays quiet.
 Describe 'planning a delete says nothing when settings.json cannot be found' {
@@ -1027,7 +1051,7 @@ Describe 'a delete that leaves a style on profiles.defaults points only at a com
             $p | Should -Not -BeNullOrEmpty
             $p.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
             $after.profiles.defaults.colorScheme | Should -Be 'Mine Scheme'
-            $out | Should -Match 'remove colorScheme, and anything else the style set, from'
+            $out.Contains('No style tstyles lists has that name, spelled exactly, case included, so remove colorScheme, and anything else the style set, from profiles.defaults in settings.json by hand.') | Should -BeTrue -Because $out
             $out | Should -Not -Match 'tstyles reset -Target defaults'
         }
         It 'gives the command when the record outlives the delete and vouches for the name' {

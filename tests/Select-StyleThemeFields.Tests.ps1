@@ -18,6 +18,9 @@ BeforeAll {
 
 Describe 'Select-StyleThemeFields' {
     InModuleScope TerminalStyles {
+        BeforeEach { $script:savedRoot = $script:TStylesDataRoot; $script:TStylesDataRoot = Join-Path $TestDrive 'no-user-styles' }
+        AfterEach { $script:TStylesDataRoot = $script:savedRoot }
+
         It 'keeps every key reset takes back, with its value' {
             $theme = [pscustomobject][ordered]@{
                 colorScheme = 'eva'; tabTitle = 'EVA'; tabColor = '#ff3d5a'; cursorShape = 'filledBox'
@@ -26,7 +29,7 @@ Describe 'Select-StyleThemeFields' {
                 backgroundImage = '{{BACKGROUND_IMAGE}}'; backgroundImageOpacity = 0.4
                 backgroundImageStretchMode = 'uniformToFill'; backgroundImageAlignment = 'center'
             }
-            $r = Select-StyleThemeFields -Theme $theme
+            $r = Select-StyleThemeFields -Theme $theme -SchemeName 'eva'
             @($r.Fields.Keys) | Should -Be @($theme.PSObject.Properties.Name)
             $r.Fields['opacity'] | Should -Be 90
             $r.Fields['font'].face | Should -Be 'Cascadia Code'
@@ -41,7 +44,7 @@ Describe 'Select-StyleThemeFields' {
         ) {
             $theme = [pscustomobject]@{ colorScheme = 'eva' }
             $theme | Add-Member -NotePropertyName $Key -NotePropertyValue 'x'
-            $r = Select-StyleThemeFields -Theme $theme
+            $r = Select-StyleThemeFields -Theme $theme -SchemeName 'eva'
             @($r.Fields.Keys) | Should -Be @('colorScheme')
             $r.Skipped[0].Name   | Should -BeExactly $Key
             $r.Skipped[0].Reason | Should -Be 'tstyles reset could not take it back'
@@ -60,7 +63,7 @@ Describe 'Select-StyleThemeFields' {
         ) {
             # colorScheme 'eva' so the rule under test is the path, not the
             # marker reset needs (tested below).
-            $r = Select-StyleThemeFields -Theme ([pscustomobject]@{ colorScheme = 'eva'; backgroundImage = $Value })
+            $r = Select-StyleThemeFields -Theme ([pscustomobject]@{ colorScheme = 'eva'; backgroundImage = $Value }) -SchemeName 'eva'
             $r.Fields.Contains('backgroundImage') | Should -Be $Kept
             if (-not $Kept) { $r.Skipped[0].Reason | Should -Be 'not a file on this computer' }
         }
@@ -70,18 +73,20 @@ Describe 'Select-StyleThemeFields' {
         # apply without one put keys on the profile that reset then refused to
         # touch, so every key is held back instead.
         It 'holds every key back when <Name>' -ForEach @(
-            @{ Name = 'no colorScheme is set';                  Json = '{"tabTitle":"T","opacity":90}';              Held = @('tabTitle', 'opacity') }
-            @{ Name = 'colorScheme names no installed style';   Json = '{"colorScheme":"My Scheme","tabTitle":"T"}'; Held = @('colorScheme', 'tabTitle') }
-            @{ Name = 'colorScheme is spelled in another case'; Json = '{"ColorScheme":"eva","tabTitle":"T"}';       Held = @('tabTitle') }
+            @{ Name = 'no colorScheme is set';                  Json = '{"tabTitle":"T","opacity":90}';              SchemeName = 'eva';       Held = 'tabTitle,opacity';     Reason = 'tstyles reset could not tell the profile was styled' }
+            @{ Name = 'colorScheme names no installed style';   Json = '{"colorScheme":"My Scheme","tabTitle":"T"}'; SchemeName = 'My Scheme'; Held = 'colorScheme,tabTitle'; Reason = 'tstyles reset could not tell the profile was styled' }
+            @{ Name = 'colorScheme is spelled in another case'; Json = '{"ColorScheme":"eva","tabTitle":"T"}';       SchemeName = 'eva';       Held = 'tabTitle';             Reason = 'tstyles reset could not tell the profile was styled' }
+            @{ Name = 'colorScheme differs from the folder name only in case'; Json = '{"colorScheme":"Eva","tabTitle":"T"}'; SchemeName = 'Eva'; Held = 'colorScheme,tabTitle'; Reason = 'tstyles reset could not tell the profile was styled' }
+            @{ Name = 'scheme.json names another scheme'; Json = '{"colorScheme":"eva","tabTitle":"T"}'; SchemeName = 'Eva'; Held = 'colorScheme,tabTitle'; Reason = 'scheme.json does not name the colorScheme' }
+            @{ Name = 'scheme.json has no name'; Json = '{"colorScheme":"eva","tabTitle":"T"}'; SchemeName = $null; Held = 'colorScheme,tabTitle'; Reason = 'scheme.json does not name the colorScheme' }
         ) {
-            $r = Select-StyleThemeFields -Theme ($Json | ConvertFrom-Json)
+            $r = Select-StyleThemeFields -Theme ($Json | ConvertFrom-Json) -SchemeName $SchemeName
             $r.Fields.Count | Should -Be 0
-            @($r.Skipped | Where-Object { $_.Reason -eq 'tstyles reset could not tell the profile was styled' } |
-                ForEach-Object { $_.Name }) | Should -Be $Held
+            (@($r.Skipped | Where-Object { [string]$_.Reason -ceq $Reason } | ForEach-Object { $_.Name }) -join ',') | Should -BeExactly $Held
         }
 
         It "keeps the keys of the creator's live preview, whose scheme this tool also writes" {
-            $r = Select-StyleThemeFields -Theme ([pscustomobject][ordered]@{ colorScheme = 'tstyles create'; tabTitle = 'T' })
+            $r = Select-StyleThemeFields -Theme ([pscustomobject][ordered]@{ colorScheme = 'tstyles create'; tabTitle = 'T' }) -SchemeName 'tstyles create'
             @($r.Fields.Keys) | Should -Be @('colorScheme', 'tabTitle')
             Test-TerminalStylesSchemeName -Name 'tstyles create' | Should -BeTrue -Because 'reset must clear what that preview left'
         }
@@ -90,7 +95,7 @@ Describe 'Select-StyleThemeFields' {
             $saved = $env:TS_TEST_NET
             try {
                 $env:TS_TEST_NET = '\\server\share'
-                $r = Select-StyleThemeFields -Theme ([pscustomobject]@{ colorScheme = 'eva'; backgroundImage = '%TS_TEST_NET%\a.png' })
+                $r = Select-StyleThemeFields -Theme ([pscustomobject]@{ colorScheme = 'eva'; backgroundImage = '%TS_TEST_NET%\a.png' }) -SchemeName 'eva'
                 $r.Fields.Contains('backgroundImage') | Should -BeFalse
             } finally { $env:TS_TEST_NET = $saved }
         }
@@ -161,6 +166,7 @@ Describe 'Write-StyleSettingsNote' {
             $script:resetReason  = 'tstyles reset could not take it back'
             $script:localReason  = 'not a file on this computer'
             $script:markerReason = 'tstyles reset could not tell the profile was styled'
+            $script:schemeReason = 'scheme.json does not name the colorScheme'
         }
 
         It 'says a style with no theme.json wrote nothing' {
@@ -194,8 +200,15 @@ Describe 'Write-StyleSettingsNote' {
 
         It 'says how to give reset the colorScheme it needs' {
             $s = @((& $script:skip 'tabTitle' $script:markerReason), (& $script:skip 'opacity' $script:markerReason))
-            & $script:say (& $script:payload $false $null $true $s) | Should -Be @(
-                "  Not applied from theme.json: tabTitle, opacity. Its colorScheme must name an installed style, which is how tstyles reset knows a profile is styled: set it, and the name in scheme.json, to 'mine'."
+            & $script:say (& $script:payload $false $null $true $s) | Should -BeExactly @(
+                "  Not applied from theme.json: tabTitle, opacity. Its colorScheme must name a style tstyles lists, spelled exactly, case included, which is how tstyles reset knows a profile is styled: set it, and the name in scheme.json, to 'mine'."
+                '  Nothing was written to settings.json.')
+        }
+
+        It 'says to make the colorScheme and the scheme.json name match' {
+            $s = @((& $script:skip 'colorScheme' $script:schemeReason), (& $script:skip 'tabTitle' $script:schemeReason))
+            & $script:say (& $script:payload $false $null $true $s) | Should -BeExactly @(
+                "  Not applied from theme.json: colorScheme, tabTitle. Its colorScheme and the name in scheme.json must match, spelled exactly, case included: set both to 'mine'."
                 '  Nothing was written to settings.json.')
         }
 
@@ -279,6 +292,29 @@ Describe 'applying and resetting a style with keys reset cannot take back' {
             Reset-StyleDirect -Target 'PowerShell' 6>&1 | Out-Null
 
             ((script:Get-Entry) | ConvertTo-Json -Depth 10 -Compress) | Should -Be $before
+        }
+
+        It 'writes nothing when scheme.json names another scheme than colorScheme, and says so' {
+            [System.IO.File]::WriteAllText((Join-Path $script:styleDir 'scheme.json'), '{"name":"Eva","background":"#000000","foreground":"#ffffff"}', $script:enc)
+            script:Set-Theme '{"colorScheme":"eva","tabTitle":"EVA"}'
+            $before = [System.IO.File]::ReadAllBytes($script:fakeSettings)
+            $out = @(Apply-StyleDirect -StyleName 'eva' -Target 'PowerShell' 6>&1 | ForEach-Object { "$_" })
+            [System.IO.File]::ReadAllBytes($script:fakeSettings) | Should -Be $before
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+            $out -ccontains "  Not applied from theme.json: colorScheme, tabTitle. Its colorScheme and the name in scheme.json must match, spelled exactly, case included: set both to 'eva'." | Should -BeTrue -Because ($out -join "`n")
+        }
+
+        It 'writes neither the theme nor a nameless scheme from a scheme.json with no name, and says to name it' {
+            [System.IO.File]::WriteAllText((Join-Path $script:styleDir 'scheme.json'), '{"background":"#000000","foreground":"#ffffff"}', $script:enc)
+            script:Set-Theme '{"colorScheme":"eva","tabTitle":"EVA"}'
+            $out = @(Apply-StyleDirect -StyleName 'eva' -Target 'PowerShell' 6>&1 | ForEach-Object { "$_" })
+            $s = [System.IO.File]::ReadAllText($script:fakeSettings, $script:enc) | ConvertFrom-Json
+            $e = @($s.profiles.list | Where-Object { [string]$_.name -ceq 'PowerShell' })[0]
+            @($e.PSObject.Properties.Match('colorScheme')).Count | Should -Be 0
+            @($e.PSObject.Properties.Match('tabTitle')).Count | Should -Be 0
+            @($s.schemes | Where-Object { $null -ne $_ -and -not [string]$_.name }).Count | Should -Be 0 -Because 'today the merge writes a scheme with no name'
+            $out -ccontains "  Not applied from theme.json: colorScheme, tabTitle. Its colorScheme and the name in scheme.json must match, spelled exactly, case included: set both to 'eva'." | Should -BeTrue -Because ($out -join "`n")
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
         }
 
         It 'reset leaves the profile as it was when theme.json <Name>' -ForEach @(

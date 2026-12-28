@@ -97,6 +97,23 @@ Describe 'Undo-WTSettingsPreview' {
             $u.Undone | Should -Contain 'schemes/eva'
         }
 
+        It 'takes the style''s zed out and leaves the user''s Zed' {
+            $zed = Join-Path (Join-Path $script:TStylesDataRoot 'styles') 'zed'; [void][System.IO.Directory]::CreateDirectory($zed)
+            [System.IO.File]::WriteAllText((Join-Path $zed 'scheme.json'), '{"name":"zed","background":"#202020"}')
+            [System.IO.File]::WriteAllText((Join-Path $zed 'theme.json'), '{"colorScheme":"zed","opacity":75}')
+            $O2 = '{"profiles":{"list":[{"guid":"{a}","name":"PowerShell","colorScheme":"Campbell"}]},"schemes":[{"name":"Campbell","background":"#0C0C0C"},{"name":"Zed","background":"#123456"}]}'
+            $P2 = Get-StylePreviewJson -OriginalJson $O2 -StyleDir $zed -TargetName 'PowerShell' -BackgroundImage '' -BackgroundImageProvided $false
+            $c = $P2 | ConvertFrom-Json; $c | Add-Member -NotePropertyName copyOnSelect -NotePropertyValue $true
+            $u = Undo-WTSettingsPreview -OriginalJson $O2 -PreviewJson $P2 -CurrentJson ($c | ConvertTo-Json -Depth 100) -TargetName 'PowerShell'
+            $t = ConvertFrom-JsoncText -Json $u.Text
+            $user = @($t.schemes | Where-Object { [string]$_.name -ceq 'Zed' })
+            $user.Count | Should -Be 1
+            ConvertTo-CanonicalJson $user[0] | Should -BeExactly (ConvertTo-CanonicalJson @(($O2 | ConvertFrom-Json).schemes)[1])
+            @($t.schemes | Where-Object { [string]$_.name -ceq 'zed' }).Count | Should -Be 0
+            (@($u.Undone) -ccontains 'schemes/zed') | Should -BeTrue
+            (@($u.Undone) -ccontains 'schemes/Zed') | Should -BeFalse
+        }
+
         It 'a value already back at the original is neither undone nor kept' {
             $o = $script:O | ConvertFrom-Json; $o | Add-Member -NotePropertyName copyOnSelect -NotePropertyValue $true
             $u = Undo-WTSettingsPreview -OriginalJson $script:O -PreviewJson $script:P -CurrentJson ($o | ConvertTo-Json -Depth 100) -TargetName 'PowerShell'

@@ -102,6 +102,19 @@ Describe 'submission' {
                 $p | Where-Object { $_ -like 'red (*) is 1.00:1 on background*more than 3:1.' } | Should -Not -BeNullOrEmpty
             }
 
+            It 'refuses a scheme.json name and a colorScheme that only look like the style''s name' {
+                $dir = New-TestCreatedStyle
+                $shy = 'sun' + [char]0x00AD + 'set'
+                ($shy -ceq 'sunset') | Should -BeTrue -Because 'premise: -ceq ignores a soft hyphen'
+                $s = Get-Content -Raw -LiteralPath (Join-Path $dir 'scheme.json') | ConvertFrom-Json; $s.name = $shy
+                [System.IO.File]::WriteAllText((Join-Path $dir 'scheme.json'), ($s | ConvertTo-Json), $script:utf8)
+                $t = Get-Content -Raw -LiteralPath (Join-Path $dir 'theme.json') | ConvertFrom-Json; $t.colorScheme = $shy
+                [System.IO.File]::WriteAllText((Join-Path $dir 'theme.json'), ($t | ConvertTo-Json -Depth 4), $script:utf8)
+                $p = @(Get-StyleSubmissionProblems -StyleDir $dir)
+                $p -ccontains "scheme.json's name must be 'sunset', the style's name." | Should -BeTrue
+                $p -ccontains "theme.json's 'colorScheme' is not a value Windows Terminal takes there (it must be 'sunset')." | Should -BeTrue
+            }
+
             It 'needs prompt.sh, with or without profile.ps1' {
                 $dir = New-TestCreatedStyle
                 Remove-Item -LiteralPath (Join-Path $dir 'prompt.sh')

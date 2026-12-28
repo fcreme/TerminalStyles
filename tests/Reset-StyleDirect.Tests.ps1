@@ -512,3 +512,84 @@ Describe 'Reset-StyleDirect and what the profile INHERITS' {
         }
     }
 }
+
+Describe 'Reset-StyleDirect compares scheme names exactly' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:case = Join-Path $TestDrive ([guid]::NewGuid().ToString('n')); $script:wtDir = Join-Path $script:case 'wt'
+            [void][System.IO.Directory]::CreateDirectory($script:wtDir)
+            $script:TStylesDataRoot = $script:case; $script:TStylesCurrent = Join-Path $script:case 'current-style.ps1'
+            $script:caseSettings = Join-Path $script:wtDir 'settings.json'
+            $script:written = $null; $script:out = [System.Collections.ArrayList]::new()
+            Mock Find-WTSettingsPath { $script:caseSettings }; Mock Get-TerminalKind { 'WindowsTerminal' }
+            Mock Show-UpdateNoticeIfAvailable {}; Mock Confirm-Action { $false }
+            Mock Write-SettingsFile { param($Path, $Settings) $script:written = $Settings }
+            Mock Write-Host { [void]$script:out.Add("$Object") }
+            function script:Write-CaseSettings($PsScheme, $Ubuntu, [string[]]$Schemes = @('Forest', 'Campbell')) {
+                $list = @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; colorScheme = $PsScheme; opacity = 70; padding = '8'
+                                             font = [pscustomobject]@{ face = 'Consolas' } })
+                if ($Ubuntu) { $list += $Ubuntu }
+                $obj = [pscustomobject]@{ schemes = @($Schemes | ForEach-Object { [pscustomobject]@{ name = $_; background = '#123456' } })
+                                          profiles = [pscustomobject]@{ list = $list } }
+                [System.IO.File]::WriteAllText($script:caseSettings, ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+            }
+        }
+        It 'refuses a profile on a scheme a listed style matches only <How>, and writes nothing' -ForEach @(
+            @{ How = 'in case'; Scheme = 'Forest'; Shown = 'Forest'; Ubuntu = ''
+               Line = "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'PowerShell', reset that profile, then delete the 'Forest' scheme by hand." }
+            @{ How = 'in case, worn by Ubuntu too'; Scheme = 'Forest'; Shown = 'Forest'; Ubuntu = 'Forest'
+               Line = "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'PowerShell', reset that profile, do the same for Ubuntu, then delete the 'Forest' scheme by hand." }
+            # Shown is the module's own rendering: Windows PowerShell 5.1's \p{Cf} does not match U+00AD
+            # (.NET Framework files it under DashPunctuation), so it stays raw there; pwsh 7 shows \xad.
+            @{ How = 'through a soft hyphen'; Scheme = ('for' + [char]0x00AD + 'est'); Ubuntu = ''
+               Shown = (ConvertTo-VisibleText -Text ('for' + [char]0x00AD + 'est') -SingleLine)
+               Line = "  The style 'forest' looks like it, but is spelled differently. If tstyles put it there, apply 'forest' with -Target 'PowerShell', reset that profile, then delete the '" + (ConvertTo-VisibleText -Text ('for' + [char]0x00AD + 'est') -SingleLine) + "' scheme by hand." }
+        ) {
+            $u = $null; if ($Ubuntu) { $u = [pscustomobject]@{ name = 'Ubuntu'; guid = '{u}'; colorScheme = $Ubuntu } }
+            script:Write-CaseSettings -PsScheme $Scheme -Ubuntu $u
+            $before = [System.IO.File]::ReadAllText($script:caseSettings)
+            Get-ListedStyleName -Name $Scheme | Should -BeExactly 'forest' -Because 'premise: the listing matches this name to the bundled forest'
+            Reset-StyleDirect -Target 'PowerShell'
+            Should -Invoke Write-SettingsFile -Times 0 -Exactly
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+            [System.IO.File]::ReadAllText($script:caseSettings) | Should -BeExactly $before
+            (@([System.IO.Directory]::GetFiles($script:wtDir) | ForEach-Object { [System.IO.Path]::GetFileName($_) }) -join '|') | Should -BeExactly 'settings.json'
+            $script:out -ccontains "  'PowerShell' carries no TerminalStyles style that reset can recognise -- nothing was changed." | Should -BeTrue
+            $script:out -ccontains "  Its colorScheme is '$Shown', which names no style tstyles lists, spelled exactly, case included." | Should -BeTrue
+            $script:out -ccontains $Line | Should -BeTrue -Because ($script:out -join "`n")
+            @($script:out | Where-Object { "$_".StartsWith("  The style 'forest' sets that colorScheme", [StringComparison]::Ordinal) }).Count | Should -Be 0
+        }
+        It 'leaves a profile with no name out of the -Target advice, and says to name it first' {
+            # -Target reaches a profile by its name, or 'defaults'; a profile with no name has neither.
+            script:Write-CaseSettings -PsScheme 'Forest' -Ubuntu ([pscustomobject]@{ guid = '{n}'; colorScheme = 'Forest' })
+            $before = [System.IO.File]::ReadAllText($script:caseSettings)
+            Reset-StyleDirect -Target 'PowerShell'
+            Should -Invoke Write-SettingsFile -Times 0 -Exactly
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+            [System.IO.File]::ReadAllText($script:caseSettings) | Should -BeExactly $before
+            $script:out -ccontains "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'PowerShell', reset that profile, do the same for any profile with no name (name it in settings.json first), then delete the 'Forest' scheme by hand." | Should -BeTrue -Because ($script:out -join "`n")
+            @($script:out | Where-Object { "$_".Contains('(unnamed profile)') }).Count | Should -Be 0
+        }
+        It 'strips the same profile on forest, the bundled style''s exact name (control)' {
+            script:Write-CaseSettings -PsScheme 'forest'
+            Reset-StyleDirect -Target 'PowerShell'
+            Should -Invoke Write-SettingsFile -Times 1 -Exactly
+            $p = @($script:written.profiles.list | Where-Object { $_.name -ceq 'PowerShell' })[0]
+            foreach ($f in 'colorScheme', 'opacity', 'padding', 'font') { $p.PSObject.Properties.Match($f).Count | Should -Be 0 }
+        }
+        It 'resetting a profile on forest leaves <UserCount> Forest and <StyleCount> forest when Ubuntu <Ubuntu>' -ForEach @(
+            @{ Ubuntu = 'sets no colorScheme';         Part = @{};                                                                     UserCount = 1; StyleCount = 0 }
+            @{ Ubuntu = 'wears Forest';                Part = @{ colorScheme = 'Forest' };                                             UserCount = 1; StyleCount = 0 }
+            @{ Ubuntu = 'wears forest as its light';   Part = @{ colorScheme = [pscustomobject]@{ light = 'forest'; dark = 'Campbell' } }; UserCount = 1; StyleCount = 1 }
+            @{ Ubuntu = 'wears forest when unfocused'; Part = @{ unfocusedAppearance = [pscustomobject]@{ colorScheme = 'forest' } };   UserCount = 1; StyleCount = 1 }
+        ) {
+            $u = [pscustomobject]@{ name = 'Ubuntu'; guid = '{u}' }
+            foreach ($k in @($Part.Keys)) { $u | Add-Member -NotePropertyName $k -NotePropertyValue $Part[$k] }
+            script:Write-CaseSettings -PsScheme 'forest' -Ubuntu $u -Schemes @('forest', 'Forest')
+            Reset-StyleDirect -Target 'PowerShell'
+            Should -Invoke Write-SettingsFile -Times 1 -Exactly
+            @($script:written.schemes | Where-Object { [string]$_.name -ceq 'Forest' }).Count | Should -Be $UserCount
+            @($script:written.schemes | Where-Object { [string]$_.name -ceq 'forest' }).Count | Should -Be $StyleCount
+        }
+    }
+}

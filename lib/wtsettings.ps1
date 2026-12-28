@@ -289,12 +289,17 @@ function Select-StyleThemeFields {
     `tabTitle`. A backgroundImage is kept only as the {{BACKGROUND_IMAGE}}
     placeholder or a local file (Test-LocalImagePath). And none is kept
     unless the colorScheme among them is reset's marker: a theme.json with no
-    colorScheme, or one naming no installed style, wrote keys reset refused.
+    colorScheme, or one naming no style tstyles lists, spelled exactly, case
+    included, wrote keys reset refused. -SchemeName, scheme.json's name, must
+    be that colorScheme exactly too (Test-WTSchemeNameEqual), and an omitted
+    one holds every key back as well: the merge adds the scheme under that
+    name, so any other would leave the profile naming a scheme nothing
+    defines, beside an orphan.
 
     Returns @{ Fields = [ordered] name -> value; Skipped = @(@{ Name; Reason }) }.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][AllowNull()]$Theme)
+    param([Parameter(Mandatory)][AllowNull()]$Theme, [AllowNull()][string]$SchemeName)
 
     $fields  = [ordered]@{}
     $skipped = New-Object System.Collections.Generic.List[object]
@@ -320,11 +325,18 @@ function Select-StyleThemeFields {
     # tool wrote (Test-TerminalStylesSchemeName), and refuses it otherwise. So
     # the same question is asked here, before anything is written: without that
     # colorScheme every other key would land on a profile reset then refuses.
+    # And Windows Terminal finds the scheme by that exact name, so scheme.json
+    # must carry it, or the profile is left on a scheme nothing defines.
     if ($fields.Count -gt 0) {
         $scheme = if ($fields.Contains('colorScheme')) { [string]$fields['colorScheme'] } else { $null }
         if (-not (Test-TerminalStylesSchemeName -Name $scheme)) {
             foreach ($name in @($fields.Keys)) {
                 $skipped.Add([pscustomobject]@{ Name = $name; Reason = 'tstyles reset could not tell the profile was styled' })
+            }
+            $fields = [ordered]@{}
+        } elseif (-not (Test-WTSchemeNameEqual -A $SchemeName -B $scheme)) {
+            foreach ($name in @($fields.Keys)) {
+                $skipped.Add([pscustomobject]@{ Name = $name; Reason = 'scheme.json does not name the colorScheme' })
             }
             $fields = [ordered]@{}
         }
@@ -382,8 +394,11 @@ function Write-StyleSettingsNote {
         'not a file on this computer' =
             ', which is not a file on this computer.'
         'tstyles reset could not tell the profile was styled' =
-            (". Its colorScheme must name an installed style, which is how tstyles reset knows a profile" +
-             " is styled: set it, and the name in scheme.json, to '" + $name + "'.")
+            (". Its colorScheme must name a style tstyles lists, spelled exactly, case included, which is" +
+             " how tstyles reset knows a profile is styled: set it, and the name in scheme.json, to '" + $name + "'.")
+        'scheme.json does not name the colorScheme' =
+            (". Its colorScheme and the name in scheme.json must match, spelled exactly, case included:" +
+             " set both to '" + $name + "'.")
     }
     $reasons = @($tail.Keys) + @($skipped | ForEach-Object { [string]$_.Reason } |
                                  Where-Object { -not $tail.Contains($_) } | Select-Object -Unique)
@@ -444,8 +459,11 @@ function Get-StyleSettingsPayload {
     }
     # A theme.json with no key the merge writes (Select-StyleThemeFields) is
     # the no-theme.json case again: nothing would reference the scheme.
-    # Skipped is what the caller names, once, after the apply.
-    $picked = Select-StyleThemeFields -Theme (Read-StyleJson -StyleDir $StyleDir -FileName 'theme.json')
+    # Skipped is what the caller names, once, after the apply. scheme.json's
+    # name goes in too, as the merge passes it: Get-StyleUnreadableFile above
+    # has already refused a file that does not parse.
+    $schemeName = [string](Read-StyleJson -StyleDir $StyleDir -FileName 'scheme.json').name
+    $picked = Select-StyleThemeFields -Theme (Read-StyleJson -StyleDir $StyleDir -FileName 'theme.json') -SchemeName $schemeName
     $none = ($picked.Fields.Count -eq 0)
     return [pscustomobject]@{ Ok = (-not $none); Missing = $null; Unreadable = $null
                               NothingApplicable = $none; Skipped = @($picked.Skipped) }
@@ -486,8 +504,8 @@ function Get-WTProfileShape {
 
     One question, three readers -- Resolve-WTProfileTarget decides Ok, Entry
     and Available from it, Initialize-WTDefaultsEntry makes the lazy creation
-    for Merge-StyleIntoSettings and Set-ProfileFont, and Reset-StyleDirect's
-    sweep enumerates Defaults and List.
+    for Merge-StyleIntoSettings and Set-ProfileFont, and Get-WTSchemeWearer,
+    which reset's sweep asks, enumerates Defaults and List.
     Sharing it is the point: the resolver answering "yes, addressable" while the
     merge assumed a shape the file did not have is what spent the user's rolling
     backup and then wrote a comment-stripped settings.json back over their own
@@ -553,6 +571,126 @@ function Get-WTProfileShape {
         DefaultsNotObject = $defaultsNotObject
         List              = $list
         Available         = $available
+    }
+}
+
+function Test-WTSchemeNameEqual {
+    <#
+    .SYNOPSIS
+    Do two colour scheme names name the same scheme? Windows Terminal keys
+    its schemes by exact name, so this compares ordinally: 'Forest' is not
+    'forest'. -ceq will not do: it is culture-aware, so it ignores a soft
+    hyphen and takes a precomposed and a decomposed accent for one letter.
+
+    .DESCRIPTION
+    The one comparison of scheme names: every place that decides by one
+    asks here, among them ownership (Test-TerminalStylesSchemeName, which
+    the apply's gate asks too), the apply's scheme update, reset's sweep and
+    its record check, Esc's undo, delete's holder test and submit's lint.
+    They compared with -eq, -ne, -contains and a @{} table, all of which
+    ignore case, and so took the user's 'Forest' for the style's 'forest'.
+
+    $false when either name is null or empty: an empty name names no scheme.
+    #>
+    [CmdletBinding()] [OutputType([bool])]
+    param([AllowNull()][string]$A, [AllowNull()][string]$B)
+    if ([string]::IsNullOrEmpty($A) -or [string]::IsNullOrEmpty($B)) { return $false }
+    return [string]::Equals($A, $B, [System.StringComparison]::Ordinal)
+}
+
+function Get-WTSchemesWithout {
+    <#
+    .SYNOPSIS
+    A schemes list without the scheme named exactly -Name. Windows Terminal
+    keys schemes by exact name, so the names compare through
+    Test-WTSchemeNameEqual, not -ne, which ignores case, nor -cne, which is
+    culture-aware as -ceq is: the user's 'Forest' stays when the style's
+    'forest' goes.
+
+    .DESCRIPTION
+    Emits every entry except one whose name equals -Name and, unless
+    -KeepNull is given, a null. A scheme with no name is kept, and a null
+    -Schemes is an empty list. Callers wrap the call in @().
+
+    The upsert and reset's sweep drop a null, as they always have: a null
+    `schemes` once wrote [null, {...}]. Esc's undo passes -KeepNull, because
+    it changes nothing in the user's current file beyond the preview.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([AllowNull()][object[]]$Schemes, [AllowNull()][string]$Name, [switch]$KeepNull)
+    foreach ($s in $Schemes) {
+        if ($null -eq $s) {
+            if ($KeepNull) { $s }
+            continue
+        }
+        if (Test-WTSchemeNameEqual -A ([string]$s.name) -B $Name) { continue }
+        $s
+    }
+}
+
+function Get-WTSchemeWearer {
+    <#
+    .SYNOPSIS
+    Who wears these colour schemes: one label per wearer, in file order --
+    'profiles.defaults', the profile's name, or '(unnamed profile)'. Windows
+    Terminal keys schemes by exact name, so the names compare through
+    Test-WTSchemeNameEqual, not -contains, which ignores case, nor
+    -ccontains, which is culture-aware as -ceq is.
+
+    .DESCRIPTION
+    The one walk over wearers. Reset asks it before its sweep removes the
+    scheme a reset leaves unused, before it clears the record of a style
+    nothing wears any more, and in its refusal, to name the other profiles
+    on the scheme. A profile wears a scheme through its colorScheme or its
+    unfocusedAppearance.colorScheme, each either a name or Windows
+    Terminal's {light, dark} pair. The sweep used to read only a string
+    colorScheme, so it deleted a scheme a profile still wore through a pair,
+    or when unfocused.
+
+    Get-WTProfileShape says what `profiles` is, for all four shapes it
+    knows: the defaults block is walked when it is an object, then every
+    profile of the list. Nothing for an empty -Scheme. A wearer is named
+    once, however many of its values match.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param([AllowNull()]$Settings, [AllowNull()][string[]]$Scheme)
+
+    $names = @($Scheme | Where-Object { -not [string]::IsNullOrEmpty($_) })
+    if ($names.Count -eq 0) { return }
+
+    # The names one object's colorScheme gives: a string is one; any other
+    # value gives its light and its dark, where they are strings.
+    $schemesOf = { param($Obj)
+        $p = @($Obj.PSObject.Properties.Match('colorScheme'))
+        if ($p.Count -eq 0 -or $null -eq $p[0].Value) { return }
+        $value = $p[0].Value
+        if ($value -is [string]) { return $value }
+        foreach ($k in 'light', 'dark') {
+            $m = @($value.PSObject.Properties.Match($k))
+            if ($m.Count -and $m[0].Value -is [string]) { $m[0].Value }
+        }
+    }
+    $wears = { param($Entry)
+        $values = @(& $schemesOf $Entry)
+        $u = @($Entry.PSObject.Properties.Match('unfocusedAppearance'))
+        if ($u.Count -and $null -ne $u[0].Value -and $u[0].Value -isnot [string]) {
+            $values += @(& $schemesOf $u[0].Value)
+        }
+        foreach ($value in $values) {
+            foreach ($n in $names) { if (Test-WTSchemeNameEqual -A $value -B $n) { return $true } }
+        }
+        return $false
+    }
+
+    $shape = Get-WTProfileShape -Settings $Settings
+    if ($null -ne $shape.Defaults -and (& $wears $shape.Defaults)) { 'profiles.defaults' }
+    foreach ($entry in @($shape.List)) {
+        if (& $wears $entry) {
+            $label = [string]$entry.name
+            if ($label) { $label } else { '(unnamed profile)' }
+        }
     }
 }
 
@@ -1322,8 +1460,9 @@ function Undo-WTSettingsPreview {
         [void]$c.profiles.PSObject.Properties.Remove('defaults')
     }
 
-    # Schemes, by name.
-    $byName = { param($doc) $h = @{}; if (& $has $doc 'schemes') { foreach ($sx in @($doc.schemes)) { if ($null -ne $sx -and $sx.name) { $h["$($sx.name)"] = $sx } } }; $h }
+    # Schemes, by exact name, as Windows Terminal keys them: a @{} table
+    # ignores case, and took the user's 'Zed' for the preview's 'zed'.
+    $byName = { param($doc) $h = [hashtable]::new([StringComparer]::Ordinal); if (& $has $doc 'schemes') { foreach ($sx in @($doc.schemes)) { if ($null -ne $sx -and $sx.name) { $h["$($sx.name)"] = $sx } } }; $h }
     $so = & $byName $o; $sp = & $byName $p; $sc = & $byName $c
     $schemeNames = [System.Collections.Generic.List[string]]::new()
     foreach ($h in $so, $sp) { foreach ($k in $h.Keys) { if (-not $schemeNames.Contains($k)) { $schemeNames.Add($k) } } }
@@ -1334,7 +1473,7 @@ function Undo-WTSettingsPreview {
         $cv = if ($sc.ContainsKey($n)) { ConvertTo-CanonicalJson $sc[$n] } else { '<absent>' }
         if ($cv -ceq $ov) { continue }
         if ($cv -ceq $pv) {
-            $list = @(@($c.schemes) | Where-Object { -not ($null -ne $_ -and "$($_.name)" -ceq $n) })
+            $list = @(Get-WTSchemesWithout -Schemes @($c.schemes) -Name $n -KeepNull)
             if ($so.ContainsKey($n)) { $list += $so[$n] }
             $c.schemes = $list
             $undone.Add("schemes/$n")
@@ -1399,7 +1538,7 @@ function Merge-StyleIntoSettings {
     $theme = Read-StyleJson -StyleDir $StyleDir -FileName 'theme.json'
     # Only what reset takes back (audit #44). Nothing left to write is the
     # no-theme.json case above: the scheme would be referenced by nothing.
-    $picked = Select-StyleThemeFields -Theme $theme
+    $picked = Select-StyleThemeFields -Theme $theme -SchemeName ([string]$scheme.name)
     if ($picked.Fields.Count -eq 0) { return $Settings }
 
     # The lazy creation, guarded rather than assumed (Initialize-WTDefaultsEntry,
@@ -1419,9 +1558,11 @@ function Merge-StyleIntoSettings {
     if (-not $Settings.PSObject.Properties.Match('schemes').Count) {
         $Settings | Add-Member -NotePropertyName schemes -NotePropertyValue @()
     }
-    # $null -ne $_ first: a null `schemes` pipes one $null down, `$_.name -ne`
-    # lets it through, and that wrote [null, {...}].
-    $Settings.schemes = @($Settings.schemes | Where-Object { $null -ne $_ -and $_.name -ne $scheme.name }) + $scheme
+    # Replaces only the scheme spelled exactly like this one: Windows Terminal
+    # keys schemes by exact name, so the user's 'Forest' stays beside the
+    # style's 'forest' (`-ne` ignored case and replaced it). The helper also
+    # drops a null entry: a null `schemes` once wrote [null, {...}].
+    $Settings.schemes = @(Get-WTSchemesWithout -Schemes $Settings.schemes -Name ([string]$scheme.name)) + $scheme
 
     # Resolve effective background:
     #   1. User passed -BackgroundImage <path>  -> use that

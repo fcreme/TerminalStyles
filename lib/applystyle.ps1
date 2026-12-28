@@ -1746,7 +1746,12 @@ function Test-TerminalStylesSchemeName {
     # that is a folder's. An older release's may not; -KnownName is how reset
     # recognises those.
     #
-    # -KnownName is the names a CALLER vouches for beyond the installed folders.
+    # Names compare exactly (Test-WTSchemeNameEqual), because Windows Terminal
+    # keys schemes by exact name: the user's own 'Forest' is not the style
+    # 'forest', and a name holding an invisible soft hyphen is not 'forest'
+    # either, though -eq says both are.
+    #
+    # -KnownName is the names a CALLER vouches for beyond the listed folders.
     # Reset passes what the record and `tstyles delete` can prove, because a
     # profile an older release styled can carry a colorScheme that is no folder's
     # name, and `tstyles delete` has moved its style out of styles/ before the
@@ -1765,10 +1770,10 @@ function Test-TerminalStylesSchemeName {
     )
     if ([string]::IsNullOrEmpty($Name)) { return $false }
     foreach ($known in @($KnownName)) {
-        if (-not [string]::IsNullOrEmpty($known) -and $Name -eq $known) { return $true }
+        if (Test-WTSchemeNameEqual -A $Name -B $known) { return $true }
     }
-    if ($Name -eq $script:CreatorPreviewName) { return $true }
-    return (@(Get-AvailableStyles | Where-Object { $_.Name -eq $Name }).Count -gt 0)
+    if (Test-WTSchemeNameEqual -A $Name -B $script:CreatorPreviewName) { return $true }
+    return (@(Get-AvailableStyles | Where-Object { Test-WTSchemeNameEqual -A $_.Name -B $Name }).Count -gt 0)
 }
 
 function Remove-CurrentStylePrompt {
@@ -1818,7 +1823,7 @@ function Get-WTStyledPromptProfile {
         if (-not $Entry.PSObject.Properties.Match('colorScheme').Count) { return $false }
         $scheme = [string]$Entry.colorScheme
         if (-not (Test-TerminalStylesSchemeName -Name $scheme -KnownName $KnownName)) { return $false }
-        if (-not $PromptOf -or $scheme -eq $PromptOf) { return $true }
+        if (-not $PromptOf -or (Test-WTSchemeNameEqual -A $scheme -B $PromptOf)) { return $true }
         $dir = Get-StyleDir -StyleName $scheme
         return ($dir -and (Test-CurrentStylePromptMatch -StyleDir $dir))
     }
@@ -1854,7 +1859,7 @@ function Test-WTSchemeDefined {
     # the scheme with it, and a built-in one the user picked is not in there.
     param([AllowNull()]$Settings, [AllowNull()][AllowEmptyString()][string]$Name)
     if (-not $Name -or $null -eq $Settings) { return $false }
-    return (@($Settings.schemes | Where-Object { $null -ne $_ -and [string]$_.name -eq $Name }).Count -gt 0)
+    return (@($Settings.schemes | Where-Object { $null -ne $_ -and (Test-WTSchemeNameEqual -A ([string]$_.name) -B $Name) }).Count -gt 0)
 }
 
 function Get-RecordedStyleSchemeName {
@@ -1879,11 +1884,11 @@ function Get-RecordedStyleSchemeName {
 }
 
 function Find-StyleBySchemeName {
-    # The first installed style whose theme.json sets this colorScheme, or $null.
+    # The first listed style whose theme.json sets exactly this colorScheme, or $null.
     # Used only to say which style a refused profile belongs to.
     param([Parameter(Mandatory)][string]$SchemeName)
     foreach ($style in @(Get-AvailableStyles)) {
-        if ((Get-ThemeSchemeName -StyleDir $style.FullName) -eq $SchemeName) { return $style.Name }
+        if (Test-WTSchemeNameEqual -A (Get-ThemeSchemeName -StyleDir $style.FullName) -B $SchemeName) { return $style.Name }
     }
     return $null
 }
@@ -1927,7 +1932,7 @@ function Get-WTStyleHolder {
 
 function Write-WTDefaultsClearHint {
     # The last words of a note about a colorScheme left on profiles.defaults:
-    # the command that clears it, or -- when no installed style would vouch for
+    # the command that clears it, or -- when no listed style would vouch for
     # that name on the next command -- the by-hand route. Asked of what outlives
     # THIS command (the record), not of the names a delete carried: those are
     # gone by the next call, and `tstyles reset -Target defaults` would refuse.
@@ -1937,7 +1942,7 @@ function Write-WTDefaultsClearHint {
         Write-Host "  $text" -ForegroundColor Yellow
         Write-Host "    tstyles reset -Target defaults" -ForegroundColor Cyan
     } else {
-        $by = 'No installed style has that name, so remove colorScheme, and anything else the style set, from profiles.defaults in settings.json by hand.'
+        $by = 'No style tstyles lists has that name, spelled exactly, case included, so remove colorScheme, and anything else the style set, from profiles.defaults in settings.json by hand.'
         $text = if ($LeadByHand) { "$LeadByHand $by" } else { $by }
         Write-Host "  $text" -ForegroundColor Yellow
     }
@@ -2089,16 +2094,70 @@ function Reset-StyleDirect {
             return
         }
         $owner = if ($schemeName) { Find-StyleBySchemeName -SchemeName $schemeName } else { $null }
+        # The other profiles on this scheme, which the way out below names:
+        # the scheme is unused, and safe to delete by hand, only once none of
+        # them wears it (Get-WTSchemeWearer). Each is named as -Target takes it,
+        # profiles.defaults as 'defaults'; a profile with no name has no
+        # -Target, so it is asked once, last, to be named first.
+        $wearers = [System.Collections.Generic.List[string]]::new()
+        foreach ($w in @(Get-WTSchemeWearer -Settings $settings -Scheme ([string]$schemeName))) { $wearers.Add($w) }
+        $ownLabel = if ($resolvedTarget.IsDefaults) { 'profiles.defaults' }
+                    elseif ([string]$entry.name) { [string]$entry.name }
+                    else { '(unnamed profile)' }
+        [void]$wearers.Remove($ownLabel)
+        # ToArray, not @(), as Select-StyleThemeFields does: pwsh 7.7 threw on
+        # @() over an empty generic List there.
+        $others = $wearers.ToArray()
+        $shownList = [System.Collections.Generic.List[string]]::new()
+        $unnamed = $false
+        foreach ($w in $others) {
+            if ([string]::Equals($w, '(unnamed profile)', [StringComparison]::Ordinal)) { $unnamed = $true }
+            elseif ([string]::Equals($w, 'profiles.defaults', [StringComparison]::Ordinal)) { $shownList.Add('defaults') }
+            else { $shownList.Add((ConvertTo-VisibleText -Text $w -SingleLine)) }
+        }
+        if ($unnamed) { $shownList.Add('any profile with no name (name it in settings.json first)') }
+        $shownOthers = $shownList -join ', '
         if ($owner) {
             $shownOwner = ConvertTo-VisibleText -Text $owner -SingleLine
-            Write-Host ("  Nothing was changed: '{0}' has colorScheme '{1}', which is not the name of a style folder." -f $shownTarget, $shownScheme) -ForegroundColor Yellow
-            Write-Host ("  The style '{0}' sets that colorScheme. If you chose it yourself, leave it: your own settings are not touched." -f $shownOwner) -ForegroundColor DarkGray
+            Write-Host ("  Nothing was changed: '{0}' has colorScheme '{1}', which names no style tstyles lists, spelled exactly, case included." -f $shownTarget, $shownScheme) -ForegroundColor Yellow
+            Write-Host ("  The style '{0}' sets that colorScheme. If you chose it yourself, leave it: reset changes nothing on such a profile." -f $shownOwner) -ForegroundColor DarkGray
             Write-Host ("  If the style put it there, set colorScheme in its theme.json, and name in its scheme.json, to '{0}';" -f $shownOwner) -ForegroundColor DarkGray
             Write-Host ("  apply it with -Target '{0}'; then reset that profile." -f $shownTarget) -ForegroundColor DarkGray
+            if ($others.Count -eq 0) {
+                Write-Host ("  The '{0}' scheme it leaves in settings.json is then unused: delete it by hand." -f $shownScheme) -ForegroundColor DarkGray
+            } else {
+                Write-Host ("  Do the same for {0}, then delete the '{1}' scheme from settings.json by hand." -f $shownOthers, $shownScheme) -ForegroundColor DarkGray
+            }
         } else {
-            Write-Host ("  '{0}' carries no TerminalStyles style -- nothing was changed." -f $shownTarget) -ForegroundColor Yellow
+            Write-Host ("  '{0}' carries no TerminalStyles style that reset can recognise -- nothing was changed." -f $shownTarget) -ForegroundColor Yellow
             if ($schemeName) {
-                Write-Host ("  Its colorScheme is '{0}', which is not a style this tool wrote." -f $shownScheme) -ForegroundColor DarkGray
+                Write-Host ("  Its colorScheme is '{0}', which names no style tstyles lists, spelled exactly, case included." -f $shownScheme) -ForegroundColor DarkGray
+                # A listed style the colorScheme matches only by the listing's
+                # own rule (Get-ListedStyleName ignores case, and is
+                # culture-aware): an apply before names compared exactly could
+                # have put it there, from that style or from a bundled one that
+                # a folder of the user's, named in another case, now hides.
+                # Never the exact name: that name would be owned.
+                $listed = Get-ListedStyleName -Name ([string]$schemeName)
+                if ($null -ne $listed) {
+                    $shownListed = ConvertTo-VisibleText -Text $listed -SingleLine
+                    $inCase = [string]::Equals($listed, [string]$schemeName, [StringComparison]::OrdinalIgnoreCase)
+                    if ($inCase) {
+                        # Enumerated, as Get-AvailableStyles lists them: Test-Path
+                        # answers ignoring case on macOS and Windows.
+                        $bundledRoot = Join-Path $script:TStylesModuleRoot 'styles'
+                        $hidden = (Test-Path -LiteralPath $bundledRoot) -and
+                                  (@(Get-ChildItem -LiteralPath $bundledRoot -Directory -Force |
+                                     Where-Object { Test-WTSchemeNameEqual -A $_.Name -B ([string]$schemeName) }).Count -gt 0)
+                        if ($hidden) {
+                            Write-Host ("  Your style '{0}' hides the bundled '{1}': the two names differ only in case." -f $shownListed, $shownScheme) -ForegroundColor DarkGray
+                        }
+                    }
+                    $how = if ($inCase) { 'differs from it only in case' } else { 'looks like it, but is spelled differently' }
+                    $then = if ($others.Count -gt 0) { "do the same for $shownOthers, then" } else { 'then' }
+                    Write-Host ("  The style '{0}' {1}. If tstyles put it there, apply '{0}' with -Target '{2}', reset that profile, {3} delete the '{4}' scheme by hand." -f
+                                $shownListed, $how, $shownTarget, $then, $shownScheme) -ForegroundColor DarkGray
+                }
             }
             Write-Host "  Reset only removes what an apply put there; your own profile settings are left alone." -ForegroundColor DarkGray
         }
@@ -2168,30 +2227,21 @@ function Reset-StyleDirect {
         }
     }
 
-    # Remove the orphan scheme unless another profile still references it.
+    # Remove the orphan scheme unless another profile still wears it.
     #
-    # "Every profile that could still reference this scheme" has to mean the
-    # same set the resolver targets, or the sweep deletes a scheme something
-    # still uses. Through the shared shape for that reason: a direct read of
-    # .list finds nothing on the legacy flat-array form, where the profiles
-    # are the array itself -- and those profiles are now resolvable, so
-    # reset can reach them. The defaults block through the shape's
-    # Defaults, not the key: `"defaults": null` put a $null among the
-    # profiles and the colorScheme test threw on it. Asked on every reset,
-    # not only when schemes exists: the record below needs the answer too.
-    $shape = Get-WTProfileShape -Settings $settings
-    $allProfiles = @()
-    if ($null -ne $shape.Defaults) { $allProfiles += $shape.Defaults }
-    $allProfiles += @($shape.List)
-    $isWorn = { param([string[]]$Scheme)
-        @($allProfiles | Where-Object {
-            $_.PSObject.Properties.Match('colorScheme').Count -and $Scheme -contains [string]$_.colorScheme
-        }).Count -gt 0
-    }
-    $stillUsed = & $isWorn $schemeName
+    # Who still wears it is Get-WTSchemeWearer's to say, the one walk over
+    # wearers: profiles.defaults and every profile, in all four shapes
+    # Get-WTProfileShape knows, through a colorScheme or an
+    # unfocusedAppearance.colorScheme, as a name or a {light, dark} pair. The
+    # walk here read only a string colorScheme, so it deleted a scheme still
+    # worn through a pair, or when unfocused. And only the scheme spelled
+    # exactly so goes (Get-WTSchemesWithout, which drops a null as the merge's
+    # upsert does): Windows Terminal keys schemes by exact name, and `-ne`
+    # deleted the user's own 'Forest' with the style's 'forest'. Asked on every
+    # reset, not only when schemes exists: the record below needs the answer too.
+    $stillUsed = @(Get-WTSchemeWearer -Settings $settings -Scheme ([string]$schemeName)).Count -gt 0
     if ($schemeName -and -not $stillUsed -and $settings.PSObject.Properties.Match('schemes').Count) {
-        # The same null filter as the merge's upsert.
-        $settings.schemes = @($settings.schemes | Where-Object { $null -ne $_ -and $_.name -ne $schemeName })
+        $settings.schemes = @(Get-WTSchemesWithout -Schemes $settings.schemes -Name ([string]$schemeName))
     }
 
     # Only when something actually changed. A reset on a profile that was never
@@ -2211,13 +2261,14 @@ function Reset-StyleDirect {
     # Only when the record is about what was just stripped and nothing else
     # wears it: resetting Ubuntu must not erase the record of the style
     # PowerShell still wears. Or when nothing wears the style it names at all:
-    # an apply records a style whose theme.json names no installed one, and
-    # writes nothing. An apply in another terminal writes none of this file, so
-    # it cannot say whether that record is stale.
-    $recordVouches = $recordedSchemes -contains $schemeName
+    # an apply records a style whose theme.json names no listed one, or whose
+    # scheme.json names another scheme, and writes nothing. An apply in another
+    # terminal writes none of this file, so it cannot say whether that record
+    # is stale.
+    $recordVouches = @($recordedSchemes | Where-Object { Test-WTSchemeNameEqual -A $_ -B ([string]$schemeName) }).Count -gt 0
     if (($recordVouches -and -not $stillUsed) -or
         ($recordedStyle -and [string]$recordedStyle.terminal -eq 'WindowsTerminal' -and
-         -not (& $isWorn $recordedSchemes))) {
+         -not (@(Get-WTSchemeWearer -Settings $settings -Scheme $recordedSchemes).Count -gt 0))) {
         Clear-CurrentStyleRecord
     }
 

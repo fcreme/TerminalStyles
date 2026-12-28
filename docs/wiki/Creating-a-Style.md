@@ -32,9 +32,13 @@ registration needed. The dir is the same regardless of install path
 `tstyles update` (bootstrap re-install) and `Update-PSResource`
 leave `%LOCALAPPDATA%\TerminalStyles\` untouched.
 
-If you drop in a folder with the same name as a bundled theme (e.g.
-`eva/`), your version wins — useful for tweaking a bundled theme's
-prompt or palette without forking the repo.
+If you drop in a folder with the same name as a bundled theme, spelled
+exactly the same, case included (e.g. `eva/`), your version wins —
+useful for tweaking a bundled theme's prompt or palette without forking
+the repo. A folder whose name differs only in case (`Eva/`) hides the
+bundled theme too, because the list ignores case, but `tstyles reset`
+then refuses a profile the bundled theme styled, and says why, unless
+the bundled theme is the style you applied last.
 
 That holds across updates too, including the bootstrap layout where the
 install tree and this folder are the *same* directory. Each install
@@ -57,13 +61,16 @@ To contribute your theme back to the bundled catalog, see
 under `styles/<name>/` on `main`, background image (if any) flat-named
 on the `gifs` branch, and the maintainer curates what gets bundled.
 
-- **scheme.json** must contain a `name`, and it must be the folder's name.
+- **scheme.json** must contain a `name`.
   See [Microsoft's docs](https://learn.microsoft.com/en-us/windows/terminal/customize-settings/color-schemes).
-- **theme.json**'s `colorScheme` must be that same name. A profile finds
-  the scheme by it, and `tstyles reset` knows a profile is styled by it.
-  A `theme.json` whose `colorScheme` is missing, or names no installed
-  style, writes nothing to Windows Terminal, and the apply says how to
-  fix it.
+- **theme.json**'s `colorScheme` must name a style `tstyles` lists,
+  normally the folder's own name, spelled exactly, case included, and
+  scheme.json's `name` must be exactly the same. A profile finds the
+  scheme by it, and `tstyles reset` knows a profile is styled by it.
+  Otherwise nothing from `theme.json` is written to Windows Terminal, and
+  the apply says how to fix it. A copy of `eva` kept in a folder `myeva`
+  with both names `eva` still applies. A style for the catalogue uses its
+  folder's name for both, which `tstyles submit` checks.
 - **theme.json** uses the literal string `"{{BACKGROUND_IMAGE}}"` for
   the background image field; `tstyles` substitutes the bundled
   `background.*` (or the user's `-BackgroundImage` flag if passed) and

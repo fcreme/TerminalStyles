@@ -407,9 +407,12 @@ function Get-StyleDeleteHolder {
         $styleNames = @(@($StyleName, $ThemeScheme) | Where-Object { $_ })
         # DefaultsScheme is set only when it is ours; EntryScheme is ours when
         # the holder is the entry, which for the target defaults is defaults.
-        $holder = if ($held.Holder -eq 'entry' -and $styleNames -contains $held.EntryScheme) {
+        # Whether it is THIS style's is asked exactly, as Windows Terminal keys
+        # schemes (Test-WTSchemeNameEqual): a folder 'Mine' makes the scheme
+        # 'Mine' ours, but it is not the style 'mine'.
+        $holder = if ($held.Holder -eq 'entry' -and @($styleNames | Where-Object { Test-WTSchemeNameEqual -A $_ -B $held.EntryScheme }).Count -gt 0) {
             if ($resolved.IsDefaults) { 'defaults' } else { 'entry' }
-        } elseif ($styleNames -contains $held.DefaultsScheme) {
+        } elseif (@($styleNames | Where-Object { Test-WTSchemeNameEqual -A $_ -B $held.DefaultsScheme }).Count -gt 0) {
             'defaults'
         } else {
             'neither'

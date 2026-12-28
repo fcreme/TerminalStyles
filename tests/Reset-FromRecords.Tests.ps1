@@ -129,11 +129,25 @@ Describe 'reset answers from the tool''s own records' {
                 $script:written | Should -BeNullOrEmpty
                 # For a scheme you chose, the first line is the whole answer; the
                 # fix is only for one the style put there.
-                script:Get-Out | Should -Match ([regex]::Escape(@(
-                    "  The style 'onedark' sets that colorScheme. If you chose it yourself, leave it: your own settings are not touched."
+                $o = @($script:out | ForEach-Object { "$_" })
+                $i = [array]::IndexOf($o, "  The style 'onedark' sets that colorScheme. If you chose it yourself, leave it: reset changes nothing on such a profile.")
+                $i | Should -BeGreaterThan -1 -Because (script:Get-Out)
+                ($o[$i..($i + 3)] -join "`n") | Should -BeExactly (@(
+                    "  The style 'onedark' sets that colorScheme. If you chose it yourself, leave it: reset changes nothing on such a profile."
                     "  If the style put it there, set colorScheme in its theme.json, and name in its scheme.json, to 'onedark';"
                     "  apply it with -Target 'PowerShell'; then reset that profile."
-                ) -join "`n"))
+                    "  The 'One Dark' scheme it leaves in settings.json is then unused: delete it by hand.") -join "`n")
+            }
+            It 'names the other profiles on that colorScheme before the scheme is deleted by hand' {
+                script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
+                script:New-RecordStyle 'plain' | Out-Null
+                script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; colorScheme = 'One Dark'; opacity = 80 },
+                                        [pscustomobject]@{ name = 'Ubuntu'; guid = '{u}'; colorScheme = 'One Dark' }) $null @('One Dark')
+                Set-CurrentStyleRecord -StyleName 'plain' -Kind 'WindowsTerminal'
+                Reset-StyleDirect -Target 'PowerShell'
+                Should -Invoke Write-SettingsFile -Times 0 -Exactly
+                $script:out -ccontains "  Do the same for Ubuntu, then delete the 'One Dark' scheme from settings.json by hand." | Should -BeTrue -Because (script:Get-Out)
+                $script:out -ccontains "  The 'One Dark' scheme it leaves in settings.json is then unused: delete it by hand." | Should -BeFalse
             }
             It 'still refuses a scheme nothing vouches for, and names no style' {
                 script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
@@ -174,6 +188,28 @@ Describe 'reset answers from the tool''s own records' {
                 script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
                 script:Set-OldRecord 'onedark'
                 Test-TerminalStylesSchemeName -Name 'One Dark' | Should -BeFalse
+            }
+            Context 'a folder Forest hides the bundled forest' {
+                BeforeEach {
+                    $b = Join-Path (Join-Path $script:TStylesModuleRoot 'styles') 'forest'; New-Item -ItemType Directory -Path $b -Force | Out-Null
+                    [System.IO.File]::WriteAllText((Join-Path $b 'scheme.json'), '{"name":"forest"}')
+                    [System.IO.File]::WriteAllText((Join-Path $b 'theme.json'), '{"colorScheme":"forest"}')
+                    script:New-RecordStyle 'Forest' | Out-Null
+                    script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; colorScheme = 'forest'; opacity = 80 }) $null @('forest', 'Forest')
+                }
+                It 'refuses a profile on forest with no record, and says Forest hides it' {
+                    (@(Get-AvailableStyles | ForEach-Object { $_.Name }) -join '|') | Should -BeExactly 'Forest' -Because 'premise: the listing ignores case'
+                    Reset-StyleDirect -Target 'PowerShell'
+                    Should -Invoke Write-SettingsFile -Times 0 -Exactly
+                    $script:out -ccontains "  Your style 'Forest' hides the bundled 'forest': the two names differ only in case." | Should -BeTrue -Because (script:Get-Out)
+                    $script:out -ccontains "  The style 'Forest' differs from it only in case. If tstyles put it there, apply 'Forest' with -Target 'PowerShell', reset that profile, then delete the 'forest' scheme by hand." | Should -BeTrue
+                }
+                It 'resets it when forest was applied last, and keeps the scheme Forest' {
+                    Set-CurrentStyleRecord -StyleName 'forest' -Kind 'WindowsTerminal'
+                    Reset-StyleDirect -Target 'PowerShell'
+                    Should -Invoke Write-SettingsFile -Times 1 -Exactly
+                    (@($script:written.schemes | ForEach-Object { [string]$_.name }) -join '|') | Should -BeExactly 'Forest'
+                }
             }
         }
 
