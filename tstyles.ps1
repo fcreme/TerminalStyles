@@ -719,7 +719,7 @@ function Invoke-TerminalStylesStateMigration {
 # and reported "Reset <terminal> to its unstyled default."
 $script:TStylesSubcommands = @(
     'create', 'current', 'delete', 'font', 'help', 'list', 'ls', 'random', 'register',
-    'reset', 'restore', 'shell-init', 'shell-remove', 'show', 'submit', 'trash', 'tune',
+    'reset', 'restore', 'share', 'shell-init', 'shell-remove', 'show', 'submit', 'trash', 'tune',
     'update', 'uninstall', 'profiles', 'vscode')
 
 function Test-StyleNameIsSingleSegment {
@@ -1195,6 +1195,7 @@ function Invoke-TerminalStyle {
         # $Arg only.
         [Parameter(Position=1)]
         [string]$SubArg,
+        [string]$OutputPath,
         # Explicit Windows Terminal profile to apply to (defaults to the
         # current tab's profile via $env:WT_PROFILE_ID).
         [string]$Target,
@@ -1224,6 +1225,12 @@ function Invoke-TerminalStyle {
         [switch]$Yes
     )
 
+    # Export does not need a terminal or a refresh of staged shell files.
+    if ($Arg -eq 'share' -and -not $Update) {
+        Invoke-TerminalStyleShare -Name $SubArg -OutputPath $OutputPath
+        return
+    }
+    if ($PSBoundParameters.ContainsKey('OutputPath')) { throw '-OutputPath is only available with tstyles share.' }
     $bgProvided = $PSBoundParameters.ContainsKey('BackgroundImage')
 
     # Bring copies staged by an older release up to this one (spec section 2).
@@ -2820,6 +2827,10 @@ function Get-StyleNameCompletion {
 Register-ArgumentCompleter -CommandName Invoke-TerminalStyle -ParameterName SubArg -ScriptBlock {
     param($commandName, $parameterName, $wordToComplete, $commandAst, $fakeBoundParameters)
     $sub = "$($fakeBoundParameters['Arg'])"
+    if ($sub -eq 'share') {
+        Get-StyleNameCompletion -Names @(Get-AvailableStyles | ForEach-Object Name) -WordToComplete $wordToComplete
+        return
+    }
     if ($sub -eq 'restore') {
         Get-StyleNameCompletion -Names @(Get-StyleTrashEntry | ForEach-Object StyleName | Sort-Object -Unique) `
             -WordToComplete $wordToComplete

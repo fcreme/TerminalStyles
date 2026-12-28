@@ -111,6 +111,10 @@ window, naming the WSL profile: `tstyles eva Ubuntu`.
 
 ## Features
 
+- **Share a palette.** `tstyles share` saves the active theme as `terminalstyles.svg`.
+  Use `tstyles share eva -OutputPath eva.svg` to export a named theme without applying it.
+  The image includes a sample prompt and colors. Nothing is uploaded.
+
 - **Esc means undo.** Every theme previews in the tab you are in, and Esc puts
   back exactly how it looked before. All in one command, all non-destructive.
 - **Works where you are:** Windows Terminal, macOS Terminal.app, iTerm2 and any

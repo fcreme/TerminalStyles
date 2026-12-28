@@ -32,6 +32,8 @@ you ran `tstyles`.
 tstyles umbrella                  # Apply a specific style directly (no picker)
 tstyles list                      # List all themes; '*' marks the active one, 'yours' marks yours
 tstyles current                   # Print just the active style name
+tstyles share                     # Save the active palette to terminalstyles.svg
+tstyles share eva -OutputPath eva.svg  # Save a named style without applying it
 tstyles show <name>               # Preview a style's colours, then put the terminal back. Applies nothing.
 tstyles random                    # Pick a random style and apply it
 tstyles reset                     # Revert the active profile to its unstyled default
