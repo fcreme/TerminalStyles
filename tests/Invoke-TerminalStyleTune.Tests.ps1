@@ -62,6 +62,54 @@ Describe 'Invoke-TerminalStyleTune guards' {
     }
 }
 
+Describe 'Invoke-TerminalStyleTune on a name typed in another case' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            # The three roots, as 'outside Windows Terminal' below sets them:
+            # the style written here is the only one the tuner can find.
+            # Restored, because InModuleScope shares module state with every
+            # other file in the run.
+            $script:savedTuneData    = $script:TStylesDataRoot
+            $script:savedTuneModule  = $script:TStylesModuleRoot
+            $script:savedTuneCurrent = $script:TStylesCurrent
+            $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            $script:TStylesDataRoot   = Join-Path $root 'data'
+            $script:TStylesModuleRoot = Join-Path $root 'module'
+            $script:TStylesCurrent    = Join-Path $script:TStylesDataRoot 'current-style.ps1'
+            $mine = Join-Path (Join-Path $script:TStylesDataRoot 'styles') 'Mine'
+            [void][System.IO.Directory]::CreateDirectory($mine)
+            [System.IO.File]::WriteAllText((Join-Path $mine 'scheme.json'), '{"name":"Mine"}', [System.Text.UTF8Encoding]::new($false))
+            Mock Get-TerminalKind { 'WindowsTerminal' }
+            Mock Get-StyleUnreadableFile { $null }
+            Mock Find-WTSettingsPath { $null }
+            Mock Write-Error { }
+        }
+        AfterEach {
+            $script:TStylesDataRoot   = $script:savedTuneData
+            $script:TStylesModuleRoot = $script:savedTuneModule
+            $script:TStylesCurrent    = $script:savedTuneCurrent
+        }
+        It 'opens Mine for tstyles tune MINE' {
+            Invoke-TerminalStyleTune -StyleName 'MINE'
+            Should -Invoke Get-StyleUnreadableFile -Times 1 -Exactly -ParameterFilter {
+                [System.IO.Path]::GetFileName($StyleDir) -ceq 'Mine' }
+            Should -Invoke Get-TerminalKind -Times 1 -Exactly
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+            Should -Invoke Write-Error -Times 0 -Exactly
+        }
+        It 'opens Mine when the record names it MINE' {
+            Mock Get-CurrentStyleName { 'MINE' }
+            Invoke-TerminalStyleTune
+            Should -Invoke Get-CurrentStyleName -Times 1 -Exactly
+            Should -Invoke Get-StyleUnreadableFile -Times 1 -Exactly -ParameterFilter {
+                [System.IO.Path]::GetFileName($StyleDir) -ceq 'Mine' }
+            Should -Invoke Get-TerminalKind -Times 1 -Exactly
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+            Should -Invoke Write-Error -Times 0 -Exactly
+        }
+    }
+}
+
 Describe 'Invoke-TerminalStyleTune outside Windows Terminal' {
     InModuleScope TerminalStyles {
         BeforeEach {
@@ -320,6 +368,58 @@ Describe "the tuner asks the plan's question and hands the save that plan" {
         $loops.Count | Should -Be 1
         @($loops[0].FindAll({ param($n) $n -is [System.Management.Automation.Language.ContinueStatementAst] }, $true)).Count |
             Should -BeGreaterOrEqual 2
+    }
+}
+
+Describe 'the tuner carries the listed spelling into Overwrite and Save As' {
+    # Both saves sit past the console guards, where CI cannot go. $StyleName is
+    # reassigned before the folder lookup, so Overwrite (:1612, :1615) saves
+    # under it; the Save As candidate is resolved after the name rule and
+    # before the plan.
+    BeforeAll {
+        $script:tuneAst = InModuleScope TerminalStyles { (Get-Command Invoke-TerminalStyleTune).ScriptBlock.Ast }
+        $script:tuneCalls = @($script:tuneAst.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.CommandAst] }, $true))
+        function script:Get-TuneCall([string]$Command) {
+            @($script:tuneCalls | Where-Object { $_.GetCommandName() -ceq $Command })
+        }
+        function script:Get-AssignedTo($Call) {
+            $a = $Call.Parent.Parent
+            if ($a -is [System.Management.Automation.Language.AssignmentStatementAst]) { $a.Left.Extent.Text } else { '' }
+        }
+        function script:Get-Enclosing($Node, [type]$Type) {
+            $p = $Node.Parent
+            while ($p -and $p -isnot $Type) { $p = $p.Parent }
+            $p
+        }
+    }
+    It 'resolves twice: into $StyleName, then into $candidate' {
+        (@(script:Get-TuneCall 'Resolve-TypedStyleName' | ForEach-Object { script:Get-AssignedTo $_ }) -join ',') |
+            Should -BeExactly '$StyleName,$candidate'
+    }
+    It 'reassigns $StyleName after the recorded-name default and before Get-StyleDir' {
+        $resolve  = @(script:Get-TuneCall 'Resolve-TypedStyleName')[0]
+        $recorded = @(script:Get-TuneCall 'Get-CurrentStyleName')
+        $lookup   = @(script:Get-TuneCall 'Get-StyleDir')
+        $recorded.Count | Should -Be 1
+        $lookup.Count   | Should -Be 1
+        $default = script:Get-Enclosing $recorded[0] ([System.Management.Automation.Language.IfStatementAst])
+        $default | Should -Not -BeNullOrEmpty
+        $resolve.Extent.StartOffset | Should -BeGreaterThan $default.Extent.EndOffset -Because 'a typed name is resolved too'
+        $resolve.Extent.EndOffset   | Should -BeLessThan $lookup[0].Extent.StartOffset
+    }
+    It 'resolves the Save As candidate after the name rule and before the plan, in the loop that asks' {
+        $resolve = @(script:Get-TuneCall 'Resolve-TypedStyleName')[1]
+        $rule    = @(script:Get-TuneCall 'Test-StyleNameValid')
+        $plan    = @(script:Get-TuneCall 'Get-TuneSavePlan')
+        $rule.Count | Should -Be 1
+        $plan.Count | Should -Be 1
+        $resolve.Extent.StartOffset | Should -BeGreaterThan $rule[0].Extent.EndOffset
+        $resolve.Extent.EndOffset   | Should -BeLessThan $plan[0].Extent.StartOffset
+        $loop = script:Get-Enclosing $plan[0] ([System.Management.Automation.Language.WhileStatementAst])
+        $loop | Should -Not -BeNullOrEmpty
+        [object]::ReferenceEquals((script:Get-Enclosing $resolve ([System.Management.Automation.Language.WhileStatementAst])), $loop) |
+            Should -BeTrue
     }
 }
 

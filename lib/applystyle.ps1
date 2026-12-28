@@ -991,13 +991,12 @@ function Publish-StyleWezTermConfig {
     # their shells' replay of the last-applied palette back.
     $perTab = Test-WezTermPerTab -Kind $Kind @splat
     # The listed spelling for the module's default and this tab's tag: the Lua
-    # finds a look by its exact name (Get-ListedStyleName). Not every door is
-    # the dispatcher's, which already passes it: the tuner's save and delete's
-    # re-apply come here with the name as it was typed.
+    # finds a look by its exact name. Every entry point resolves a typed name
+    # before it gets here (Resolve-TypedStyleName); asked again for a door that
+    # has not.
     $tabName = $StyleName
     if ($perTab) {
-        $listed = Get-ListedStyleName -Name $StyleName
-        if ($listed) { $tabName = $listed }
+        $tabName = Resolve-TypedStyleName -Name $StyleName
         $status = Write-WezTermTabModule -DefaultStyle $tabName @splat
     } else {
         Remove-Item -LiteralPath (Get-WezTermTabMarkerPath) -Force -ErrorAction SilentlyContinue

@@ -431,6 +431,13 @@ function Get-StyleDeletePlan {
     [CmdletBinding()]
     param([AllowEmptyString()][AllowNull()][string]$Name, $Claim = '__unset__', $RootsAreOne = $null, [string]$Target)
 
+    # The name it is listed by, as `tstyles <name>` takes it
+    # (Resolve-TypedStyleName): the folder, the trash folder's name and every
+    # line the delete prints follow it. A name no style is listed under is kept
+    # as typed, and an empty one empty, so the checks below answer both as
+    # before.
+    $Name = Resolve-TypedStyleName -Name $Name
+
     $plan = [pscustomobject]@{
         Ok = $false; Reason = $null; Name = $Name; Dir = $null; Origin = $null
         IsLink = $false; RevealDir = $null; WasActive = $false; SchemeName = $null
@@ -480,9 +487,15 @@ function Get-StyleDeletePlan {
     # afterwards, and in opposite directions depending on whether the name
     # survives.
     # The same read feeds ReapplyChild below, which asks whether the style in use
-    # is a tuned child of this one.
+    # is a tuned child of this one. Resolved as the name is: an older apply.ps1
+    # or tuner save recorded the name as it was typed, 'MINE' for the folder
+    # 'Mine', and where the file system ignores case that record still answers.
     $current = $null
-    try { $current = Get-CurrentStyleName; $plan.WasActive = ($current -eq $Name) } catch { }
+    try {
+        $current = Get-CurrentStyleName
+        if ($current) { $current = Resolve-TypedStyleName -Name $current }
+        $plan.WasActive = ($current -eq $Name)
+    } catch { }
 
     # The colorScheme this style's theme.json sets, read now for the same reason:
     # after the move there is no folder to read it from. It is the reset's proof
@@ -1149,12 +1162,12 @@ function Invoke-TerminalStyleDelete {
         switch ($plan.Reason) {
             'noname'  { Show-DeletableStyleList; return }
             'notfound' {
-                Write-Host "Unknown style: '$Name'" -ForegroundColor Yellow
+                Write-Host "Unknown style: '$($plan.Name)'" -ForegroundColor Yellow
                 Write-Host "  tstyles delete     lists the styles you can delete" -ForegroundColor DarkGray
                 return
             }
             'bundled' {
-                Write-Host "'$Name' is a bundled style -- it came with TerminalStyles, so there is nothing of yours to delete." -ForegroundColor Yellow
+                Write-Host "'$($plan.Name)' is a bundled style -- it came with TerminalStyles, so there is nothing of yours to delete." -ForegroundColor Yellow
                 Write-Host "  To stop using it: tstyles reset" -ForegroundColor DarkGray
                 return
             }
@@ -1163,17 +1176,17 @@ function Invoke-TerminalStyleDelete {
                 # whether this style is the user's. Refusing is the only honest
                 # answer -- deleting a bundled style here is unrecoverable
                 # short of a reinstall.
-                Write-Host "Cannot tell whether '$Name' is yours or came with TerminalStyles." -ForegroundColor Yellow
+                Write-Host "Cannot tell whether '$($plan.Name)' is yours or came with TerminalStyles." -ForegroundColor Yellow
                 Write-Host "  The install record ($(Join-Path $script:TStylesDataRoot '.installed-files')) is missing or unreadable," -ForegroundColor DarkGray
-                Write-Host "  and '$Name' carries no tune.json. Refusing rather than guessing." -ForegroundColor DarkGray
+                Write-Host "  and '$($plan.Name)' carries no tune.json. Refusing rather than guessing." -ForegroundColor DarkGray
                 Write-Host "  Move the folder by hand if you are sure: $($plan.Dir)" -ForegroundColor DarkGray
                 return
             }
             'outside' {
-                Write-Host "'$Name' does not live in your styles directory -- refusing to touch it." -ForegroundColor Yellow
+                Write-Host "'$($plan.Name)' does not live in your styles directory -- refusing to touch it." -ForegroundColor Yellow
                 return
             }
-            default { Write-Host "Cannot delete '$Name'." -ForegroundColor Yellow; return }
+            default { Write-Host "Cannot delete '$($plan.Name)'." -ForegroundColor Yellow; return }
         }
     }
 

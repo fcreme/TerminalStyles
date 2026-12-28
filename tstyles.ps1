@@ -1005,7 +1005,9 @@ function Get-ListedStyleName {
     carried it as typed. In WezTerm per-tab mode that broke the tab: the
     module's LOOKS table is keyed by folder name and Lua compares strings
     exactly, so a DEFAULT or a tag of 'EVA' named no look at all. The
-    dispatcher, the per-tab publish and the per-tab module writer all ask here.
+    dispatcher and the per-tab module writer ask here; delete, submit, the
+    tuner, apply.ps1 and the per-tab publish ask through
+    Resolve-TypedStyleName.
 
     -Listed is the names to search, for a caller that has already listed them.
     #>
@@ -1022,6 +1024,31 @@ function Get-ListedStyleName {
     foreach ($n in $Listed) { if ($n -ceq $Name) { return $n } }
     foreach ($n in $Listed) { if ($n -eq $Name) { return $n } }
     return $null
+}
+
+function Resolve-TypedStyleName {
+    <#
+    .SYNOPSIS
+    The name to carry on with, for a style name as typed: the name it is
+    listed under, or the name as typed when no style is listed under it.
+
+    .DESCRIPTION
+    Callers resolve on entry, before Get-StyleDir, which finds 'MINE' for the
+    folder 'Mine' only where the file system ignores case. The listed spelling
+    is the answer of Get-ListedStyleName, by its rule; nothing here compares
+    names.
+
+    It answers with the name as typed rather than $null, so each caller's own
+    "not found" still answers. An empty name comes back as it is, without
+    listing.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([Parameter(Mandatory)][AllowEmptyString()][AllowNull()][string]$Name)
+    if (-not $Name) { return $Name }
+    $listed = Get-ListedStyleName -Name $Name
+    if ($listed) { return $listed }
+    return $Name
 }
 
 function Test-CurrentStylePromptMatch {

@@ -216,6 +216,48 @@ Describe 'Get-StyleDeletePlan decides before anything is touched' {
     }
 }
 
+Describe 'delete takes a style under the name it is listed by' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:savedData    = $script:TStylesDataRoot
+            $script:savedModule  = $script:TStylesModuleRoot
+            $script:savedCurrent = $script:TStylesCurrent
+            $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            $script:TStylesDataRoot   = $script:root
+            $script:TStylesModuleRoot = $script:root
+            $script:TStylesCurrent    = Join-Path $script:root 'current-style.ps1'
+            # Only eva and Mine: kept beside 'mine', 'Mine' would land in the
+            # folder 'mine' where the file system ignores case.
+            script:New-Style $script:root 'eva'  | Out-Null
+            script:New-Style $script:root 'Mine' -Tuned | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $script:root '.installed-files'), "styles/eva`n")
+        }
+        AfterEach {
+            $script:TStylesDataRoot   = $script:savedData
+            $script:TStylesModuleRoot = $script:savedModule
+            $script:TStylesCurrent    = $script:savedCurrent
+        }
+
+        It 'plans MINE as the style Mine' {
+            $plan = Get-StyleDeletePlan -Name 'MINE'
+            $plan.Ok | Should -BeTrue
+            $plan.Name | Should -BeExactly 'Mine'
+            [System.IO.Path]::GetFileName($plan.Dir) | Should -BeExactly 'Mine'
+            [System.IO.Path]::GetFileName($plan.TrashPath) | Should -BeLikeExactly 'Mine-*'
+            $plan.Consequence | Should -BeExactly "moves 'Mine' aside; nothing else provides that name"
+            $lines = @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" })
+            @($lines | Where-Object { $_ -ceq "This will delete your style 'Mine':" }).Count | Should -Be 1
+        }
+        It 'refuses EVA under the name eva' {
+            Mock Confirm-Action { $false }
+            $lines = @(Invoke-TerminalStyleDelete -Name 'EVA' 6>&1 | ForEach-Object { "$_" })
+            @($lines | Where-Object { $_ -ceq "'eva' is a bundled style -- it came with TerminalStyles, so there is nothing of yours to delete." }).Count |
+                Should -Be 1
+            Should -Invoke Confirm-Action -Times 0 -Exactly
+        }
+    }
+}
+
 Describe 'deleting moves the style aside rather than erasing it' {
     InModuleScope TerminalStyles {
         BeforeEach {
@@ -1830,6 +1872,20 @@ Describe 'deleting a style re-applies the tuned style in use that showed its bac
             Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter {
                 $StyleName -eq 'mine-dark' -and $Target -eq 'PS' -and -not $KeepPrompt }
             $script:mineStillThere | Should -BeFalse -Because 'the re-apply comes after the move lands'
+        }
+
+        It 'resolves the recorded name of the style in use before it re-applies it' {
+            # Where the file system ignores case, Get-CurrentStyleName answers a
+            # record a pre-fix apply.ps1 wrote as MINE-DARK with that name. Mocked,
+            # so every leg asks the same question.
+            Mock Get-CurrentStyleName { 'MINE-DARK' }
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.ReapplyChild | Should -BeExactly 'mine-dark'
+            $lines = @(Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | ForEach-Object { "$_" })
+            @($lines | Where-Object { $_ -ceq "  - RE-APPLY 'mine-dark' now, because it is the style in use and its background changes" }).Count |
+                Should -Be 1
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $StyleName -ceq 'mine-dark' -and $Target -ceq 'PS' }
+            Should -Invoke Get-CurrentStyleName -Times 2 -Exactly
         }
 
         It 'applies it to profiles.defaults when that is where it sits' {

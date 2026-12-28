@@ -120,7 +120,13 @@ $styles = Get-AvailableStyles
 if (-not $Style) {
     $Style = Read-Choice 'Available styles:' @($styles.Name) -Flag '-Style'
 }
-$styleDir = ($styles | Where-Object Name -eq $Style | Select-Object -First 1).FullName
+# The name it is listed by, as `tstyles <name>` takes it
+# (Resolve-TypedStyleName), so the record and every line below name the style as
+# its folder spells it; a name no style is listed under stays as typed and is
+# refused just below. The lookup is then exact: the folder found is the one the
+# name names, even where two folders differ only in case.
+$Style = Resolve-TypedStyleName -Name $Style
+$styleDir = ($styles | Where-Object { $_.Name -ceq $Style } | Select-Object -First 1).FullName
 if (-not $styleDir) {
     throw "Style '$Style' not found. Available: $(($styles.Name) -join ', ')"
 }

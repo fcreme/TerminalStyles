@@ -1073,6 +1073,10 @@ function Invoke-TerminalStyleTune {
             return
         }
     }
+    # The name it is listed by, typed or recorded (Resolve-TypedStyleName): an
+    # Overwrite saves under $StyleName, and a save writes it as both the
+    # scheme's name and the colorScheme.
+    $StyleName = Resolve-TypedStyleName -Name $StyleName
     $styleDir = Get-StyleDir -StyleName $StyleName
     if (-not $styleDir) {
         Write-Error "Style '$StyleName' not found. Run 'tstyles list' to see available styles."
@@ -1629,6 +1633,11 @@ function Invoke-TerminalStyleTune {
                     Write-Host ($saveUi.Warn + "  " + (Get-StyleNameRuleText) + $saveUi.Reset)
                     continue
                 }
+                # A name a listed style answers to is that style, under the
+                # name it is listed by (Resolve-TypedStyleName), so the plan
+                # below asks about the right folder: a Save As to 'EVA' meets
+                # the question for 'eva'.
+                $candidate = Resolve-TypedStyleName -Name $candidate
                 # One question, from the plan the save carries out: over
                 # another style it names what goes with it, in a folder that is
                 # not a style it names what it overwrites, and a fresh name

@@ -321,3 +321,47 @@ Describe 'apply.ps1 writes nothing for a theme.json with nothing it may write' {
                                                      $_.commandline -eq 'evil.exe' }) | Should -BeNullOrEmpty
     }
 }
+
+Describe 'apply.ps1 takes a style under the name it is listed by' {
+    It 'records MINE as Mine, and prints Mine' {
+        $seed = {
+            param($DataRoot)
+            $d = Join-Path (Join-Path $DataRoot 'styles') 'Mine'
+            [void][System.IO.Directory]::CreateDirectory($d)
+            [System.IO.File]::WriteAllText((Join-Path $d 'scheme.json'), '{"name":"Mine","background":"#101010","foreground":"#f0f0f0"}', $script:utf8)
+            [System.IO.File]::WriteAllText((Join-Path $d 'theme.json'), '{"colorScheme":"Mine"}', $script:utf8)
+        }
+        $r = & $script:runApply -Case 'typed-name' -ApplyArgs @{ Style = 'MINE'; Target = 'PowerShell' } `
+                -ProfileText $script:handProfile -Seed $seed
+
+        $r.Code | Should -Be 0 -Because "the run must have reached its end: $($r.Out)"
+        $record = [System.IO.File]::ReadAllText((Join-Path $r.DataRoot 'current-style.json'), $script:utf8) | ConvertFrom-Json
+        $record.name | Should -BeExactly 'Mine'
+        & $script:schemeOf $r 'PowerShell' | Should -BeExactly 'Mine'
+        $lines = @($r.Out -split '\r?\n' | ForEach-Object { ($_ -replace "$([char]27)\[[0-9;]*m", '').TrimEnd() })
+        $lines -ccontains 'Style: Mine' | Should -BeTrue -Because $r.Out
+    }
+
+    # Only a case-sensitive file system holds both folders. $IsLinux is known at discovery,
+    # and is $null on Windows PowerShell 5.1, which skips the It there too. It catches a
+    # reverted -eq at apply.ps1:123 when the listing puts 'Mine' before 'MINE'.
+    It 'applies the folder spelled exactly as typed when two differ only in case' -Skip:(-not $IsLinux) {
+        $seed = {
+            param($DataRoot)
+            foreach ($pair in @(@('Mine', '#101010'), @('MINE', '#202020'))) {
+                $d = Join-Path (Join-Path $DataRoot 'styles') $pair[0]
+                [void][System.IO.Directory]::CreateDirectory($d)
+                [System.IO.File]::WriteAllText((Join-Path $d 'scheme.json'), ('{"name":"' + $pair[0] + '","background":"' + $pair[1] + '","foreground":"#f0f0f0"}'), $script:utf8)
+                [System.IO.File]::WriteAllText((Join-Path $d 'theme.json'), ('{"colorScheme":"' + $pair[0] + '"}'), $script:utf8)
+            }
+        }
+        $r = & $script:runApply -Case 'two-spellings' -ApplyArgs @{ Style = 'MINE'; Target = 'PowerShell' } `
+                -ProfileText $script:handProfile -Seed $seed
+
+        $r.Code | Should -Be 0 -Because "the run must have reached its end: $($r.Out)"
+        $record = [System.IO.File]::ReadAllText((Join-Path $r.DataRoot 'current-style.json'), $script:utf8) | ConvertFrom-Json
+        $record.name | Should -BeExactly 'MINE'
+        & $script:schemeOf $r 'PowerShell' | Should -BeExactly 'MINE'
+        (@($r.Settings.schemes | Where-Object { [string]$_.name -ceq 'MINE' } | ForEach-Object { [string]$_.background }) -join ',') | Should -BeExactly '#202020'
+    }
+}

@@ -519,6 +519,11 @@ function Invoke-TerminalStyleSubmit {
         Write-Host "  Usage: tstyles submit <name>   (one of your own styles; see tstyles help submit)" -ForegroundColor Yellow
         return
     }
+    # The name it is listed by, as `tstyles <name>` takes it
+    # (Resolve-TypedStyleName): the check holds scheme.json's name and the
+    # colorScheme to it, and the zip, the form and the lines below name it. A
+    # name no style is listed under stays as typed, and is answered just below.
+    $Name = Resolve-TypedStyleName -Name $Name
     $dir = Get-StyleDir -StyleName $Name
     if (-not $dir) {
         Write-Host "  No style named '$Name'. Nothing was submitted." -ForegroundColor Yellow
