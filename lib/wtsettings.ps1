@@ -923,6 +923,62 @@ function Resolve-WTProfileTarget {
     }
 }
 
+function Find-WTProfileAgain {
+    <#
+    .SYNOPSIS
+    The profile a session's -TargetName named in -Original, found again in
+    -Current: Resolve-WTProfileTarget's result, for the profile in -Current.
+
+    .DESCRIPTION
+    The one lookup the undo (Undo-WTSettingsPreview) and the picker's Enter
+    (Complete-PickerSettingsCommit) both call. They looked the target up by
+    the name the session opened with, so a profile renamed meanwhile, in
+    Windows Terminal's Settings UI say, was not found, and a profile that
+    took its name could be. A rename keeps the guid, so the guid is how the
+    undo and Enter find the profile the preview was written to, and a
+    namesake never stands in for it.
+
+    -TargetName is resolved in -Original as the preview's merge resolved it,
+    with the same tie-break ($env:WT_PROFILE_ID). When that entry has a
+    guid, the answer is the one profile in -Current that carries it, the
+    guids compared ignoring case as the tie-break compares them, and never
+    a profile that only shares the name. Ok is $false when no profile
+    carries it, or more than one does. Ambiguous stays $false, and TieBreak
+    $null, because they say how a tie between names was broken.
+
+    A target with no guid is resolved in -Current by name, as before, the
+    tie-break included. So is one whose guid -Original already gives to two
+    profiles: the guid cannot tell them apart, and Enter on a file that did
+    not change merges the file as it was found by name, so refusing the
+    guid would refuse every Enter on it. 'defaults' is the defaults block of
+    -Current.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowNull()]$Original,
+        [Parameter(Mandatory)][AllowNull()]$Current,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$TargetName
+    )
+
+    if ($TargetName -eq 'defaults') { return Resolve-WTProfileTarget -Settings $Current -TargetName 'defaults' }
+
+    $guid = [string](Resolve-WTProfileTarget -Settings $Original -TargetName $TargetName).Entry.guid
+    $inOriginal = @((Get-WTProfileShape -Settings $Original).List | Where-Object { [string]$_.guid -eq $guid })
+    if (-not $guid -or $inOriginal.Count -gt 1) {
+        return Resolve-WTProfileTarget -Settings $Current -TargetName $TargetName
+    }
+
+    $shape = Get-WTProfileShape -Settings $Current
+    $inCurrent = @($shape.List | Where-Object { [string]$_.guid -eq $guid })
+    $entry = $null
+    if ($inCurrent.Count -eq 1) { $entry = $inCurrent[0] }
+    return [pscustomobject]@{
+        Ok = ($inCurrent.Count -eq 1); Entry = $entry; IsDefaults = $false; Available = $shape.Available
+        DefaultsNotObject = $shape.DefaultsNotObject
+        Ambiguous = $false; TieBreak = $null
+    }
+}
+
 function Get-WTTargetNotFoundMessage {
     <#
     .SYNOPSIS
@@ -1416,8 +1472,11 @@ function Undo-WTSettingsPreview {
     preview was written -- Windows Terminal's Settings UI, Settings Sync,
     another command -- where putting the old text back would throw that change
     away. It touches only what the merge can change: the target entry
-    (resolved as the merge resolves it), profiles.defaults when it is not the
-    target, and schemes by name. For each value the preview changed:
+    (resolved in the original as the merge resolves it, then found in the
+    preview and in the file as it is now by Find-WTProfileAgain: by its guid,
+    so a profile renamed meanwhile is still found and a namesake never is; a
+    target not found again is left as it is), profiles.defaults when it is
+    not the target, and schemes by name. For each value the preview changed:
 
       still the preview's   -> the original's goes back, or the key goes when
                                the original had none (Undone)
@@ -1487,8 +1546,8 @@ function Undo-WTSettingsPreview {
     $target = $TargetName
     if (-not $target) { $target = 'defaults' }
     $ro = Resolve-WTProfileTarget -Settings $o -TargetName $target
-    $rp = Resolve-WTProfileTarget -Settings $p -TargetName $target
-    $rc = Resolve-WTProfileTarget -Settings $c -TargetName $target
+    $rp = Find-WTProfileAgain -Original $o -Current $p -TargetName $target
+    $rc = Find-WTProfileAgain -Original $o -Current $c -TargetName $target
     & $undoObject $ro.Entry $rp.Entry $rc.Entry ''
 
     if ($target -ne 'defaults') {

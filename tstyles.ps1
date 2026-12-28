@@ -2499,14 +2499,14 @@ function Invoke-TerminalStyle {
             # The commit, first: the preview on disk is the style when the file
             # still holds it; a file that changed while the picker was open has
             # the preview taken out and the chosen style merged in, as
-            # `tstyles <name>` would. One that cannot be written applies
+            # `tstyles <name>` would, on the profile the preview was written
+            # to, found again by its guid (Complete-PickerSettingsCommit). One
+            # that cannot be written, or whose profile is gone, shares its guid
+            # with another profile, or cannot be reached by its name, applies
             # nothing -- no record, no prompt, no "Style applied".
             $pickedDir = $selectedStyle.FullName
-            $pickerState.SettingsCommit = Complete-FilePreview -Session $settingsSession -BeforeChange $backupFoundFile -Merge {
-                param($b)
-                Get-StylePreviewJson -OriginalJson $b -StyleDir $pickedDir -TargetName $Target `
-                    -BackgroundImage $BackgroundImage -BackgroundImageProvided $bgProvided
-            }
+            $pickerState.SettingsCommit = Complete-PickerSettingsCommit -Session $settingsSession -BeforeChange $backupFoundFile `
+                -StyleDir $pickedDir -TargetName $Target -BackgroundImage $BackgroundImage -BackgroundImageProvided $bgProvided
             $pickerState.SettingsCommit.Style = $selectedStyle.Name
             if ($pickerState.SettingsCommit.Status -eq 'failed') {
                 # Nothing applied, so everything the preview put on goes back:

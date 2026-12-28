@@ -123,12 +123,17 @@ Describe "the picker's Enter backs up the file it found" {
     }
 
     It 'both commits of its settings.json session are handed the hook' {
-        $script:sessionCommits.Count | Should -Be 2 -Because 'Enter, and the finally after an error between Enter and the commit'
-        foreach ($c in $script:sessionCommits) {
+        $enter = @(& $script:callsTo $script:pickerAst 'Complete-PickerSettingsCommit' | Where-Object {
+            $s = & $script:argOf $_ 'Session'; $s -and $s.Extent.Text -eq '$settingsSession' })
+        $enter.Count | Should -Be 1 -Because 'Enter commits through the lib function its tests drive'
+        $script:sessionCommits.Count | Should -Be 1 -Because 'the finally after an error between Enter and the commit'
+        foreach ($c in @($script:sessionCommits) + $enter) {
             $hook = & $script:argOf $c 'BeforeChange'
             $hook | Should -Not -BeNullOrEmpty -Because $c.Extent.Text
             $hook.Extent.Text | Should -BeExactly '$backupFoundFile' -Because $c.Extent.Text
         }
+        $want = [ordered]@{ StyleDir = '$pickedDir'; TargetName = '$Target'; BackgroundImage = '$BackgroundImage'; BackgroundImageProvided = '$bgProvided' }
+        foreach ($k in $want.Keys) { (& $script:argOf $enter[0] $k).Extent.Text | Should -BeExactly $want[$k] -Because $k }
     }
 
     It 'the hook, run through a commit, rolls .bak and takes the first copy from the file as found, byte for byte' {

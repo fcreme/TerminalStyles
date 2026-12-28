@@ -194,6 +194,28 @@ Describe 'a Windows Terminal preview session' {
             Should -Invoke Get-StyleBundledBackground -Scope It -Times 2 -Exactly
         }
 
+        It 'Esc takes the preview off a profile renamed while the session was open, found by its guid' {
+            $s = New-FilePreviewSession -Kind WindowsTerminal -Path $script:p -By picker -TargetName 'PowerShell'
+            Write-FilePreview -Session $s -Text (& $script:previewOf $s.OriginalText $script:probe) | Should -Be 'written'
+            $o = & $script:read
+            @($o.profiles.list)[0].name = 'PS7'
+            @($o.profiles.list)[0].colorScheme | Should -BeExactly 'probe' -Because 'the premise: the preview is on the profile now named PS7'
+            [System.IO.File]::WriteAllText($script:p, ($o | ConvertTo-Json -Depth 100), $script:enc)
+
+            $r = Restore-FilePreview -Session $s -End
+
+            $r.Status | Should -BeExactly 'merged'
+            $t = & $script:read
+            $e = @($t.profiles.list | Where-Object { [string]$_.guid -ceq '{a}' })
+            $e.Count | Should -Be 1
+            $e[0].name | Should -BeExactly 'PS7'
+            $e[0].colorScheme | Should -BeExactly 'Campbell'
+            $e[0].font.face | Should -BeExactly 'Consolas'
+            @($e[0].PSObject.Properties.Match('opacity')).Count | Should -Be 0
+            (@($t.schemes | ForEach-Object { [string]$_.name }) -join ',') | Should -BeExactly 'Campbell'
+            [System.IO.File]::Exists($script:paths.Record) | Should -BeFalse
+        }
+
         It 'Esc leaves the file alone when another tstyles command took the session over' {
             $s = New-FilePreviewSession -Kind WindowsTerminal -Path $script:p -By picker -TargetName 'PowerShell'
             Write-FilePreview -Session $s -Text (& $script:previewOf $s.OriginalText $script:probe) | Should -Be 'written'
