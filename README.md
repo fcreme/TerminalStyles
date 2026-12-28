@@ -53,6 +53,9 @@ under **All install options** below and in the
 
 ## Themes
 
+Open [neon-rain in the browser picker](https://fcreme.github.io/TerminalStyles/?theme=neon-rain#demo)
+or pick another theme and use **Copy link** to share your selection.
+
 <table>
   <tr>
     <td align="center"><b>umbrella</b><br><a href="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/umbrella.gif"><img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/thumbs/umbrella.gif" width="210" alt="umbrella"></a></td>
