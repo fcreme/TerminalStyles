@@ -237,7 +237,8 @@ if ($payload.Ok -and $payload.TakesImage -and $BackgroundImage -and -not (Test-P
 }
 
 # The merge fills it: BackgroundNotWritten names an offered image theme.json
-# did not take, for the note below.
+# did not take, for the note below, and DefaultsBackgroundCleared says it
+# cleared the image tstyles put on profiles.defaults.
 $bgReport = @{}
 if ($payload.Ok) {
     # --- Backup settings.json ---
@@ -259,6 +260,10 @@ if ($payload.Ok) {
     # --- Save settings.json (UTF-8, atomic, full depth; keeps any BOM) ---
     Write-SettingsFile -Path $SettingsPath -Settings $settings
     Write-Host "settings.json updated." -ForegroundColor Green
+    # The merge cleared the image tstyles put on profiles.defaults, which every
+    # profile inheriting it loses (Write-WTDefaultsBackgroundClearedNote, the
+    # printer every apply and reset share). Index syntax, as below.
+    if ($bgReport['DefaultsBackgroundCleared']) { Write-WTDefaultsBackgroundClearedNote }
 }
 # What was not written, and why, worded once for every apply
 # (Write-StyleSettingsNote), naming an offered image theme.json did not take,

@@ -1443,6 +1443,10 @@ function Apply-StyleDirect {
         Write-Error $payload.Unreadable
         return
     }
+    # The merge's report (Merge-StyleIntoSettings -Report), read after "Style
+    # applied" below, so both arms have it: one that writes nothing leaves it
+    # empty.
+    $bgReport = @{}
     if (-not $payload.Ok) {
         # Nothing for Windows Terminal's settings.json -- no theme.json, or
         # none of its keys an apply may write -- but the prompt/banner half
@@ -1478,7 +1482,6 @@ function Apply-StyleDirect {
         # next throw inside the merge costs an error message instead of the
         # user's comments.
         $merged = $null
-        $bgReport = @{}
         try {
             $merged = Merge-StyleIntoSettings -Settings $settings -StyleDir $styleDir `
                 -TargetName $Target -BackgroundImage $BackgroundImage `
@@ -1533,6 +1536,9 @@ function Apply-StyleDirect {
     Write-Host ""
     Write-Host "  Style applied: " -NoNewline
     Write-Host $StyleName -ForegroundColor Green
+    # The merge cleared the image tstyles put on profiles.defaults, which every
+    # profile inheriting it loses: said under the line that names the apply.
+    if ($bgReport['DefaultsBackgroundCleared']) { Write-WTDefaultsBackgroundClearedNote }
     if ($promptResult) {
         $promptNote = Get-CurrentStylePromptFailureNote -Result $promptResult
         if ($promptNote) { Write-Host $promptNote -ForegroundColor Yellow }
@@ -2363,9 +2369,11 @@ function Reset-StyleDirect {
     if ($clearedDefaultsBg) {
         # Said out loud because it reaches further than the profile that was
         # named: the image lived on profiles.defaults, so removing it changes
-        # every profile that was inheriting it.
-        Write-Host "  The background image it was showing lived on profiles.defaults, so that" -ForegroundColor DarkGray
-        Write-Host "  was cleared too -- every profile inheriting it loses the image." -ForegroundColor DarkGray
+        # every profile that was inheriting it. One printer for this sentence
+        # (Write-WTDefaultsBackgroundClearedNote), so reset and every apply say
+        # it alike. It is true here because the profile's own background was
+        # stripped above.
+        Write-WTDefaultsBackgroundClearedNote
     }
     if ($inheritedScheme) {
         Write-Host ("  profiles.defaults still sets colorScheme '{0}', which '{1}' inherits --" -f

@@ -189,10 +189,12 @@ wherever it is set, so with more than one build installed keep it out of
 
 **`defaults` is a target name, not a placeholder.** It is Windows Terminal's
 `profiles.defaults` block, which every profile that does not set a field itself
-inherits — so a style applied there reaches all of them at once. That is also
-why it is the one target that can change a profile you did not name: applying a
-later style with no background image of its own clears the image from
-`defaults`, and every profile that was inheriting it loses that image too.
+inherits — so a style applied there reaches all of them at once. A later style
+that writes no background image (it has none, it could not be fetched, or its
+theme.json has no `{{BACKGROUND_IMAGE}}` to take it) clears the image
+TerminalStyles put on `defaults` when it is applied there. Applied to a profile
+that is not showing an image you set yourself, it clears that image from
+`defaults` too: every profile inheriting it loses it, and the apply says so.
 The tool offers the name — it is first in the list a mistyped `-Target` prints,
 and first in the menu `apply.ps1` shows when you do not pass one — so it is
 documented here rather than only in that error message.

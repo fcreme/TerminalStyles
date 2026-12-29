@@ -393,8 +393,13 @@ function Get-StyleDeleteHolder {
     # style's, as Reset-StyleDirect clears a record by it. A copy of eva with
     # only its colours changed writes eva's scheme; widening the ownership list
     # with it would let a hand-set 'Campbell' be called ours.
+    #
+    # Settings and Resolved are what the answer was read from: settings.json as
+    # parsed, and Resolve-WTProfileTarget's result for the target, so the plan
+    # can ask more of the same read without parsing the file again. Both are
+    # $null on 'unknown'.
     param([string]$Target, [Parameter(Mandatory)][string]$StyleName, [string]$ThemeScheme)
-    $unknown = [pscustomobject]@{ Holder = 'unknown'; Target = $Target }
+    $unknown = [pscustomobject]@{ Holder = 'unknown'; Target = $Target; Settings = $null; Resolved = $null }
     try {
         $path = Find-WTSettingsPath -ErrorAction SilentlyContinue
         if (-not $path) { return $unknown }
@@ -417,7 +422,7 @@ function Get-StyleDeleteHolder {
         } else {
             'neither'
         }
-        return [pscustomobject]@{ Holder = $holder; Target = $Target }
+        return [pscustomobject]@{ Holder = $holder; Target = $Target; Settings = $settings; Resolved = $resolved }
     } catch { return $unknown }
 }
 
@@ -448,6 +453,7 @@ function Get-StyleDeletePlan {
         StyleHolder = $null; StyleTarget = $null; LoadsPrompt = $false; ResetTarget = $Target
         Children = @(); BackgroundChildren = @(); KeptCache = $null; KeptProfile = $null
         ReapplyChild = $null; ReapplyTarget = $Target; ReapplyKeepPrompt = $false
+        ReapplyMayClearDefaultsImage = $false
         TrashPath = $null; Consequence = $null; SweepTargets = @()
         ErasesOwnCopy = $false
     }
@@ -519,6 +525,22 @@ function Get-StyleDeletePlan {
         }
     } catch { }
 
+    # Whether a re-apply to a holder's target may clear the image tstyles put on
+    # profiles.defaults (ReapplyMayClearDefaultsImage), for the RE-APPLY lines
+    # to say so before it happens. The merge clears it when the profile shows
+    # an image tstyles installed, the defaults block holds one, and the style
+    # writes no image of its own; that last the plan cannot know without a
+    # background lookup, which may fetch, so the line says "if". Read from the
+    # holder's own parse (Get-WTShownBackground, the merge's reader). Never for
+    # defaults itself, whose image a re-apply there changes as its direct
+    # effect, nor for a target that was not found.
+    $mayClearDefaultsImage = {
+        param($Held)
+        if ($null -eq $Held.Resolved -or -not $Held.Resolved.Ok -or $Held.Resolved.IsDefaults) { return $false }
+        $shown = Get-WTShownBackground -Settings $Held.Settings -ResolvedTarget $Held.Resolved
+        return [bool]($shown.Managed -and $shown.DefaultsManaged)
+    }
+
     # Where the style sits (Get-StyleDeleteHolder), and so where the reset or
     # the re-apply goes: profiles.defaults when that holds it, else the target
     # as given. Windows Terminal only, and not per-tab; $null elsewhere.
@@ -528,6 +550,11 @@ function Get-StyleDeletePlan {
         $plan.StyleTarget = $held.Target
         $plan.LoadsPrompt = [System.IO.File]::Exists($script:TStylesCurrent)
         if ($plan.StyleHolder -eq 'defaults') { $plan.ResetTarget = 'defaults' }
+        # The bundled style goes back on the target itself; held on defaults,
+        # it goes back on defaults.
+        if ($plan.RevealDir -and $plan.StyleHolder -ne 'defaults') {
+            $plan.ReapplyMayClearDefaultsImage = & $mayClearDefaultsImage $held
+        }
     }
 
     # After RevealDir on purpose: what a tuned child keeps depends on whether
@@ -553,6 +580,9 @@ function Get-StyleDeletePlan {
             $childHeld = Get-StyleDeleteHolder -Target $Target -StyleName $current -ThemeScheme $childScheme
             $reapply = $childHeld.Holder -in @('entry', 'defaults')
             if ($childHeld.Holder -eq 'defaults') { $plan.ReapplyTarget = 'defaults' }
+            # WasActive and ReapplyChild never both hold (the deleted style is
+            # not its own child), so the one flag serves both RE-APPLY lines.
+            if ($childHeld.Holder -eq 'entry') { $plan.ReapplyMayClearDefaultsImage = & $mayClearDefaultsImage $childHeld }
         }
         if ($reapply) {
             $plan.ReapplyChild = $current
@@ -718,6 +748,13 @@ function Show-StyleDeletePlan {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Plan)
 
+    # The clear of the image tstyles put on profiles.defaults, named before it
+    # happens: a re-apply that writes no image of its own takes it off every
+    # profile inheriting it (ReapplyMayClearDefaultsImage), and says so after.
+    $clearsDefaultsImage = 'the background image tstyles put on profiles.defaults is cleared too, and every profile inheriting it loses it'
+    $reapplyClause = ''
+    if ($Plan.ReapplyMayClearDefaultsImage) { $reapplyClause = '; if it writes no image of its own, ' + $clearsDefaultsImage }
+
     Write-Host ""
     Write-Host "This will delete your style '$($Plan.Name)':" -ForegroundColor Yellow
     Write-Host "  - MOVE $($Plan.Dir)" -ForegroundColor Yellow
@@ -748,7 +785,7 @@ function Show-StyleDeletePlan {
         } elseif ($Plan.PerTab) {
             Write-Host "  - RESET this WezTerm tab to your own look, and new tabs open unstyled, because '$($Plan.Name)' is the style here" -ForegroundColor Yellow
         } elseif ($Plan.RevealDir) {
-            Write-Host "  - RE-APPLY the bundled '$($Plan.Name)' now, because yours is the active style" -ForegroundColor Yellow
+            Write-Host ("  - RE-APPLY the bundled '$($Plan.Name)' now, because yours is the active style" + $reapplyClause) -ForegroundColor Yellow
         } else {
             Write-Host "  - RESET the terminal to its unstyled default, because '$($Plan.Name)' is active" -ForegroundColor Yellow
         }
@@ -790,7 +827,7 @@ function Show-StyleDeletePlan {
         if ($Plan.PerTab) {
             Write-Host ("  - UPDATE WezTerm's tab module now, because '{0}' is this tab's style and its background changes" -f $Plan.ReapplyChild) -ForegroundColor Yellow
         } else {
-            Write-Host ("  - RE-APPLY '{0}' now, because it is the style in use and its background changes" -f $Plan.ReapplyChild) -ForegroundColor Yellow
+            Write-Host (("  - RE-APPLY '{0}' now, because it is the style in use and its background changes" -f $Plan.ReapplyChild) + $reapplyClause) -ForegroundColor Yellow
         }
     }
 

@@ -1167,6 +1167,28 @@ Describe 'deleting a shadowing style that lives on profiles.defaults re-applies 
             Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $StyleName -eq 'eva' -and $Target -eq 'PS' }
             Test-Path -LiteralPath $script:TStylesCurrent | Should -BeTrue
         }
+        It '<Name>' -ForEach @(
+            @{ Name = 'says the bundled re-apply may clear the image tstyles put on profiles.defaults'; Own = $false; Clause = $true }
+            @{ Name = 'says nothing of profiles.defaults over an image of the user''s own';             Own = $true;  Clause = $false }
+        ) {
+            # Not $clause: names ignore case, so that is the row's Clause.
+            $clauseText = '; if it writes no image of its own, the background image tstyles put on profiles.defaults is cleared too, and every profile inheriting it loses it'
+            $theirs = if ([System.IO.Path]::DirectorySeparatorChar -eq '\') {
+                          'C:\Users\me\Pictures\wallpaper.png'
+                      } else { '/Users/me/Pictures/wallpaper.png' }
+            $ps = [ordered]@{ name = 'PS'; guid = '{x}'; colorScheme = 'eva' }
+            if ($Own) { $ps.backgroundImage = $theirs }
+            $defaults = [pscustomobject]@{ backgroundImage = (Join-Path $script:TStylesModuleRoot 'styles/eva/background.gif') }
+            [System.IO.File]::WriteAllText($script:fakeSettings, ([pscustomobject]@{ schemes = @([pscustomobject]@{ name = 'eva' })
+                profiles = [pscustomobject]@{ defaults = $defaults; list = @([pscustomobject]$ps) } } | ConvertTo-Json -Depth 10),
+                [System.Text.UTF8Encoding]::new($false))
+            $plan = Get-StyleDeletePlan -Name 'eva' -Target 'PS'
+            $plan.StyleHolder | Should -BeExactly 'entry' -Because 'the RE-APPLY line at 735, not the one to profiles.defaults'
+            $plan.ReapplyMayClearDefaultsImage | Should -Be $Clause
+            $line = "  - RE-APPLY the bundled 'eva' now, because yours is the active style" + @('', $clauseText)[[int]$Clause]
+            @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" } | Where-Object { $_ -ceq $line }).Count | Should -Be 1
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly -Because 'the plan parses settings.json once, in Get-StyleDeleteHolder'
+        }
     }
 }
 
@@ -1896,6 +1918,30 @@ Describe 'deleting a style re-applies the tuned style in use that showed its bac
             Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter {
                 $StyleName -eq 'mine-dark' -and $Target -eq 'PS' -and -not $KeepPrompt }
             $script:mineStillThere | Should -BeFalse -Because 'the re-apply comes after the move lands'
+        }
+
+        It 'says the re-apply of the style in use may clear the image tstyles put on profiles.defaults when <Name>' -ForEach @(
+            @{ Name = 'the profile shows that image';                  Own = $null;    Clause = $true }
+            @{ Name = 'the profile shows its own image, from mine';    Own = 'mine';   Clause = $true }
+            @{ Name = 'the profile shows an image of the user''s own'; Own = 'theirs'; Clause = $false }
+        ) {
+            # Not $clause: names ignore case, so that is the row's Clause.
+            $clauseText = '; if it writes no image of its own, the background image tstyles put on profiles.defaults is cleared too, and every profile inheriting it loses it'
+            $theirs = if ([System.IO.Path]::DirectorySeparatorChar -eq '\') {
+                          'C:\Users\me\Pictures\wallpaper.png'
+                      } else { '/Users/me/Pictures/wallpaper.png' }
+            $enc = [System.Text.UTF8Encoding]::new($false)
+            $s = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:fakeSettings, $enc))
+            $s.profiles | Add-Member -NotePropertyName defaults -NotePropertyValue ([pscustomobject]@{ backgroundImage = (Join-Path $script:root 'styles/eva/background.gif') })
+            $imageOf = @{ mine = (Join-Path $script:mineDir 'background.png'); theirs = $theirs }
+            if ($Own) { @($s.profiles.list)[0] | Add-Member -NotePropertyName backgroundImage -NotePropertyValue $imageOf[$Own] }
+            [System.IO.File]::WriteAllText($script:fakeSettings, ($s | ConvertTo-Json -Depth 32), $enc)
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.ReapplyChild | Should -BeExactly 'mine-dark' -Because 'otherwise no RE-APPLY line is printed and this measures nothing'
+            $plan.ReapplyMayClearDefaultsImage | Should -Be $Clause
+            $line = "  - RE-APPLY 'mine-dark' now, because it is the style in use and its background changes" + @('', $clauseText)[[int]$Clause]
+            @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" } | Where-Object { $_ -ceq $line }).Count | Should -Be 1
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
         }
 
         It 'resolves the recorded name of the style in use before it re-applies it' {

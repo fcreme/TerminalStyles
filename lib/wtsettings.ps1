@@ -441,6 +441,16 @@ function Write-StyleSettingsNote {
     }
 }
 
+function Write-WTDefaultsBackgroundClearedNote {
+    # One printer for the clear of tstyles' image on profiles.defaults, for every
+    # committing apply and for reset. True wherever it is printed: the clear runs
+    # only when the profile is left with no image of its own.
+    [CmdletBinding()]
+    param()
+    Write-Host '  A background image tstyles put on profiles.defaults was cleared too, or this profile would' -ForegroundColor DarkGray
+    Write-Host '  now show it -- every profile inheriting it loses the image.' -ForegroundColor DarkGray
+}
+
 function Get-StyleSettingsPayload {
     <#
     .SYNOPSIS
@@ -1947,6 +1957,13 @@ function Merge-StyleIntoSettings {
         # the inherited copy is exactly what the user keeps looking at, which
         # is the bleed this block exists to stop. The defaults block is looked
         # up again here for the object to strip.
+        #
+        # The clear reaches every profile inheriting the image, so it goes on
+        # the caller's report (DefaultsBackgroundCleared), for every caller to
+        # say it (Write-WTDefaultsBackgroundClearedNote); it went unsaid by
+        # every apply, with no way for the merge to tell its caller. Set only
+        # here: the guard needs a backgroundImage of ours on that block, and
+        # the loop removes it, so the flag means profiles.defaults changed.
         if ($shown.DefaultsManaged -and (-not $entryWillShadow)) {
             $inheritedEntry = (Resolve-WTProfileTarget -Settings $Settings -TargetName 'defaults').Entry
             foreach ($bgField in $bgFields) {
@@ -1954,6 +1971,7 @@ function Merge-StyleIntoSettings {
                     $inheritedEntry.PSObject.Properties.Remove($bgField)
                 }
             }
+            if ($null -ne $Report) { $Report.DefaultsBackgroundCleared = $true }
         }
     }
 

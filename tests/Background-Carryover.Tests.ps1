@@ -98,9 +98,17 @@ Describe 'Background carryover between styles' {
             [pscustomobject]@{ profiles = $profiles }
         }
         function script:Merge {
-            param($Settings, [string]$StyleDir, [string]$TargetName = 'PowerShell')
-            Merge-StyleIntoSettings -Settings $Settings -StyleDir $StyleDir `
-                -TargetName $TargetName -BackgroundImage '' -BackgroundImageProvided $false
+            param($Settings, [string]$StyleDir, [string]$TargetName = 'PowerShell',
+                  [string]$BackgroundImage = '', [bool]$BackgroundImageProvided = $false, [hashtable]$Report = @{})
+            # The DefaultsBackgroundCleared oracle, on every merge in this file: a
+            # before/after comparison of profiles.defaults, not a second predicate.
+            $before = ConvertTo-CanonicalJson -Value (script:GetDefaults $Settings)
+            $out = Merge-StyleIntoSettings -Settings $Settings -StyleDir $StyleDir -TargetName $TargetName `
+                -BackgroundImage $BackgroundImage -BackgroundImageProvided $BackgroundImageProvided -Report $Report
+            $changed = ($TargetName -cne 'defaults') -and ((ConvertTo-CanonicalJson -Value (script:GetDefaults $out)) -cne $before)
+            [bool]$Report.DefaultsBackgroundCleared | Should -Be $changed `
+                -Because 'it is set exactly when profiles.defaults changed, and never for an apply to defaults itself'
+            $out
         }
         function script:GetProfile { param($S) $S.profiles.list | Where-Object name -eq 'PowerShell' }
         function script:GetDefaults { param($S) $S.profiles.defaults }
@@ -330,7 +338,7 @@ Describe 'Background carryover between styles' {
 
             It 'still honours an explicit -BackgroundImage over a managed one' {
                 $afterWithBg = script:Merge -Settings (script:New-Settings) -StyleDir $script:withBgDir
-                $out = Merge-StyleIntoSettings -Settings $afterWithBg -StyleDir $script:noBgDir `
+                $out = script:Merge -Settings $afterWithBg -StyleDir $script:noBgDir `
                     -TargetName 'PowerShell' -BackgroundImage 'C:\pics\chosen.png' -BackgroundImageProvided $true
                 (script:GetProfile $out).backgroundImage | Should -Be 'C:\pics\chosen.png'
             }
@@ -399,7 +407,7 @@ Describe 'Background carryover between styles' {
                 # background" and got "Style applied" in green with the GIF
                 # still on screen.
                 $s = script:New-Settings -Defaults @{ backgroundImage = $script:managedBg }
-                $out = Merge-StyleIntoSettings -Settings $s -StyleDir $script:noBgDir `
+                $out = script:Merge -Settings $s -StyleDir $script:noBgDir `
                     -TargetName 'PowerShell' -BackgroundImage '' -BackgroundImageProvided $true
                 script:BgFieldCount (script:GetDefaults $out) | Should -Be 0
             }
@@ -460,6 +468,15 @@ Describe 'Background carryover between styles' {
                 $out.profiles.PSObject.Properties.Match('defaults').Count | Should -Be 0 `
                     -Because 'reading defaults must not create it'
             }
+
+            It 'reports that it cleared our image off defaults, and not the user''s' {
+                $r = @{}
+                $null = script:Merge -Settings (script:New-Settings -Defaults @{ backgroundImage = $script:managedBg }) -StyleDir $script:noBgDir -Report $r
+                $r.DefaultsBackgroundCleared | Should -BeTrue
+                $r = @{}
+                $null = script:Merge -Settings (script:New-Settings -Defaults @{ backgroundImage = $script:usersBg }) -StyleDir $script:noBgDir -Report $r
+                [bool]$r.DefaultsBackgroundCleared | Should -BeFalse
+            }
         }
 
         Context 'an image offered to a theme.json that does not take one' {
@@ -470,7 +487,7 @@ Describe 'Background carryover between styles' {
                 $script:users = @{ backgroundImage = $script:usersBg; backgroundImageOpacity = 0.6; backgroundImageStretchMode = 'none'; backgroundImageAlignment = 'topLeft' }
                 $script:r = @{}
                 $script:run = { param($S, [string]$Dir, [string]$Target = 'PowerShell', [string]$Image = '', [bool]$Provided = $false)
-                    Merge-StyleIntoSettings -Settings $S -StyleDir $Dir -TargetName $Target -BackgroundImage $Image -BackgroundImageProvided $Provided -Report $script:r }
+                    script:Merge -Settings $S -StyleDir $Dir -TargetName $Target -BackgroundImage $Image -BackgroundImageProvided $Provided -Report $script:r }
             }
             It "keeps the user's image and its settings, writes the scheme, and reports the bundled GIF" {
                 Test-ManagedBackgroundPath -Path $script:usersBg | Should -BeFalse -Because "premise: the image is the user's"

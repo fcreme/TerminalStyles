@@ -376,7 +376,7 @@ Describe 'Reset-StyleDirect and what the profile INHERITS' {
             }
         }
 
-        It 'clears a TerminalStyles background off profiles.defaults, which is what the profile was showing' {
+        It 'clears a TerminalStyles background off profiles.defaults, which the profile would show once its own is gone' {
             script:Write-InheritFixture -DefaultsBackground $script:ourEvaBg
 
             Reset-StyleDirect -Target 'PowerShell'
@@ -432,17 +432,16 @@ Describe 'Reset-StyleDirect and what the profile INHERITS' {
             $entry.PSObject.Properties.Match('colorScheme').Count     | Should -Be 0
         }
 
-        It 'says it cleared the image off profiles.defaults, because that reaches every profile' {
-            # Removing a key from defaults changes every profile inheriting it,
-            # which is more than the one the user named. A command that does that
-            # silently is the defect this project ships most.
+        It 'says it cleared the image off profiles.defaults in the words every apply uses' {
+            Write-WTDefaultsBackgroundClearedNote
+            $note = @($script:out | ForEach-Object { $_ }); $script:out.Clear()
+            $note.Count | Should -Be 2 -Because 'control: the printer this compares against'
             script:Write-InheritFixture -DefaultsBackground $script:ourEvaBg
-
             Reset-StyleDirect -Target 'PowerShell'
-
-            $text = $script:out -join "`n"
-            $text | Should -Match 'profiles\.defaults'
-            $text | Should -Match 'inheriting'
+            (@($script:out | Where-Object { $note -ccontains $_ }) -join "`n") | Should -BeExactly ($note -join "`n")
+            @($script:out | Where-Object { $_.Contains('it was showing') }).Count | Should -Be 0
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+            Should -Invoke Write-SettingsFile -Times 1 -Exactly
         }
 
         It 'stops claiming an unstyled default while profiles.defaults still styles the profile' {

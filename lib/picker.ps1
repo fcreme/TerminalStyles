@@ -395,8 +395,10 @@ function Complete-PickerSettingsCommit {
     #
     # .Report, added to the result, is the hashtable the merge filled
     # (Merge-StyleIntoSettings -Report): BackgroundNotWritten names an offered
-    # image theme.json did not take. It is @{} when nothing was left out, and
-    # when the merge never ran: a refusal in the block throws before it.
+    # image theme.json did not take, and DefaultsBackgroundCleared says the
+    # merge cleared the image tstyles put on profiles.defaults. It is @{} when
+    # neither happened, and when the merge never ran: a refusal in the block
+    # throws before it.
     [CmdletBinding()]
     param(
         [AllowNull()]$Session,
@@ -444,10 +446,12 @@ function Write-PickerCommitSettingsNote {
     # What the picker says below its screen clear, after Enter, about what of
     # the chosen style settings.json did not get: Write-StyleSettingsNote, the
     # printer `tstyles <name>` and apply.ps1 use, with the offered image the
-    # commit's merge left out (Complete-PickerSettingsCommit's .Report).
-    # Captured and replayed only to know whether to close it with a blank
-    # line. Carved out of the picker body, which no test can drive, so a test
-    # can drive what Enter prints.
+    # commit's merge left out (Complete-PickerSettingsCommit's .Report). Then,
+    # when that merge cleared the image tstyles put on profiles.defaults, the
+    # printer every apply and reset share for it
+    # (Write-WTDefaultsBackgroundClearedNote). Captured and replayed only to
+    # know whether to close it with a blank line. Carved out of the picker
+    # body, which no test can drive, so a test can drive what Enter prints.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$StyleName,
@@ -455,8 +459,13 @@ function Write-PickerCommitSettingsNote {
         [AllowNull()][hashtable]$Report
     )
     $notWritten = $null
-    if ($null -ne $Report) { $notWritten = $Report['BackgroundNotWritten'] }
+    $cleared = $false
+    if ($null -ne $Report) {
+        $notWritten = $Report['BackgroundNotWritten']
+        $cleared = [bool]$Report['DefaultsBackgroundCleared']
+    }
     $note = @(Write-StyleSettingsNote -StyleName $StyleName -Payload $Payload -BackgroundNotWritten $notWritten 6>&1)
+    if ($cleared) { $note += @(Write-WTDefaultsBackgroundClearedNote 6>&1) }
     if ($note.Count -gt 0) {
         Write-HostRecord -Record $note
         Write-Host ""

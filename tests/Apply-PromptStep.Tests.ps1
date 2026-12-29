@@ -390,3 +390,29 @@ Describe 'apply.ps1 writes an offered image only where theme.json takes one' {
         $ps.opacity | Should -Be 90
     }
 }
+
+Describe 'apply.ps1 says it cleared the image tstyles put on profiles.defaults' {
+    It 'prints the two lines once, after settings.json updated.' {
+        $seed = {
+            param($DataRoot)
+            $d = Join-Path (Join-Path $DataRoot 'styles') 'nobg'
+            [void][System.IO.Directory]::CreateDirectory($d)
+            [System.IO.File]::WriteAllText((Join-Path $d 'scheme.json'), '{"name":"nobg","background":"#101010","foreground":"#f0f0f0"}', $script:utf8)
+            [System.IO.File]::WriteAllText((Join-Path $d 'theme.json'), '{"colorScheme":"nobg"}', $script:utf8)
+            $s = [ordered]@{ schemes = @(); profiles = [ordered]@{
+                defaults = [ordered]@{ backgroundImage = (Join-Path $DataRoot 'cache/eva/background.gif') }
+                list     = @([ordered]@{ guid = '{a}'; name = 'PowerShell'; source = 'Windows.Terminal.PowershellCore' }) } }
+            [System.IO.File]::WriteAllText((Join-Path (Join-Path $TestDrive 'defaults-clear') 'settings.json'), ($s | ConvertTo-Json -Depth 10), $script:utf8)
+        }
+        $r = & $script:runApply -Case 'defaults-clear' -ApplyArgs @{ Style = 'nobg'; Target = 'PowerShell' } `
+                -ProfileText $script:handProfile -Seed $seed
+        $r.Code | Should -Be 0 -Because "the run must have reached its end: $($r.Out)"
+        $r.Settings.profiles.defaults.PSObject.Properties.Match('backgroundImage').Count | Should -Be 0 -Because 'the premise: the merge cleared it'
+        $lines = @($r.Out -split '\r?\n' | ForEach-Object { ($_ -replace "$([char]27)\[[0-9;]*m", '').TrimEnd() })
+        $first = '  A background image tstyles put on profiles.defaults was cleared too, or this profile would'
+        @($lines | Where-Object { $_ -ceq $first }).Count | Should -Be 1
+        @($lines | Where-Object { $_ -ceq '  now show it -- every profile inheriting it loses the image.' }).Count | Should -Be 1
+        $lines -ccontains 'settings.json updated.' | Should -BeTrue
+        [array]::IndexOf($lines, $first) | Should -BeGreaterThan ([array]::IndexOf($lines, 'settings.json updated.'))
+    }
+}

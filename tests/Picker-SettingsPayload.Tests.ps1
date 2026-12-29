@@ -355,6 +355,21 @@ Describe 'the picker says the same thing the direct path says' {
             $wording | Should -BeNullOrEmpty -Because 'the wording lives in Write-StyleSettingsNote alone'
         }
 
+        It '<Name> says it cleared the image on profiles.defaults through the one printer, and words none of it itself' -ForEach @(
+            @{ Name = 'Write-PickerCommitSettingsNote' }, @{ Name = 'Apply-StyleDirect' }, @{ Name = 'apply.ps1' }, @{ Name = 'Reset-StyleDirect' }
+        ) {
+            $ast = if ($Name -ceq 'apply.ps1') {
+                [System.Management.Automation.Language.Parser]::ParseFile(
+                    (Join-Path (Get-Module TerminalStyles).ModuleBase 'apply.ps1'), [ref]$null, [ref]$null)
+            } else { (Get-Command $Name).ScriptBlock.Ast }
+            $ast | Should -Not -BeNullOrEmpty
+            @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and
+                $n.GetCommandName() -ceq 'Write-WTDefaultsBackgroundClearedNote' }, $true)).Count | Should -Be 1
+            @($ast.FindAll({ param($n) ($n -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
+                $n -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) -and
+                $n.Value.Contains('inheriting it loses the image') }, $true)).Count | Should -Be 0 -Because 'the wording lives in the printer alone'
+        }
+
         It 'and the picker still records the style, because off settings.json it really is applied' {
             # Deliberately NOT gated with the write. The prompt, the palette and
             # the shell state are the style's other halves and they were
