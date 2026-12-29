@@ -187,6 +187,12 @@ section{padding:76px 0 0}
 .head p{margin:0;color:var(--dim);max-width:56ch;font-size:var(--step--1)}
 
 /* ---- palette grid ---- */
+.entry{display:flex;flex-direction:column;gap:8px;min-width:0;margin-bottom:10px}
+.entry .card{width:100%;flex:1}
+.entry>a,.catalogue{font-size:var(--step--1)}
+.catalogue{margin-top:18px}
+.catalogue summary{cursor:pointer}
+.catalogue nav{display:flex;flex-wrap:wrap;gap:14px;padding-block:14px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(238px,1fr));gap:14px}
 .card{
   border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel);
@@ -326,6 +332,30 @@ footer .sp{margin-left:auto}
          Pick one to load it into the terminal above.</p>
     </div>
     <div class="grid" id="grid"></div>
+    <details class="catalogue"><summary>All theme pages and downloadable palettes</summary>
+      <nav aria-label="Theme pages"><!-- catalogue:start -->
+<a href="themes/christmas/">christmas</a>
+<a href="themes/eva/">eva</a>
+<a href="themes/ex-machina/">ex-machina</a>
+<a href="themes/forest/">forest</a>
+<a href="themes/garden-rain/">garden-rain</a>
+<a href="themes/gitbash/">gitbash</a>
+<a href="themes/golden-forest/">golden-forest</a>
+<a href="themes/kitty/">kitty</a>
+<a href="themes/koholint/">koholint</a>
+<a href="themes/lain/">lain</a>
+<a href="themes/marquee/">marquee</a>
+<a href="themes/neon-rain/">neon-rain</a>
+<a href="themes/octopus/">octopus</a>
+<a href="themes/phosphor/">phosphor</a>
+<a href="themes/rain/">rain</a>
+<a href="themes/skyline/">skyline</a>
+<a href="themes/snowday/">snowday</a>
+<a href="themes/sober/">sober</a>
+<a href="themes/tombraider/">tombraider</a>
+<a href="themes/umbrella/">umbrella</a>
+<!-- catalogue:end --></nav>
+    </details>
   </section>
 
   <section id="terminals">
@@ -371,6 +401,7 @@ footer .sp{margin-left:auto}
       <div><code>tstyles umbrella</code><span>Apply one theme directly, no picker</span></div>
       <div><code>tstyles list</code><span>Every theme with its palette; <code>*</code> marks the active one</span></div>
       <div><code>tstyles random</code><span>Pick one at random and apply it</span></div>
+      <div><code>tstyles share</code><span>Export the active palette as a local SVG card</span></div>
       <div><code>tstyles tune [name]</code><span>Live-tune brightness, saturation, opacity and font &mdash; save the result as your own theme</span></div>
       <div><code>tstyles font [name]</code><span>Install a coding font &mdash; and, on Windows Terminal, apply it to the profile</span></div>
       <div><code>tstyles shell-init</code><span>Wire the palette into zsh and bash, not just PowerShell</span></div>
@@ -507,7 +538,14 @@ STYLES.forEach((s,i)=>{
     paint(i);
     document.getElementById('screen').scrollIntoView({behavior:'smooth',block:'center'});
   });
-  grid.appendChild(card);
+  const item = document.createElement('div');
+  item.className = 'entry';
+  const details = document.createElement('a');
+  details.href = 'themes/' + encodeURIComponent(s.n) + '/';
+  details.textContent = 'Palette and setup →';
+  details.setAttribute('aria-label', s.n + ' palette and setup');
+  item.append(card, details);
+  grid.appendChild(item);
 });
 
 addEventListener('keydown',e=>{

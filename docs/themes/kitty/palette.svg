@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title">
+  <title id="title">TerminalStyles palette: kitty</title>
+  <rect width="1200" height="630" fill="#1a1622"/>
+  <g color="#f4e1e8" fill="currentColor" font-family="Menlo, Consolas, monospace">
+    <text x="80" y="86" font-size="30" font-weight="bold">TerminalStyles</text>
+    <text x="1120" y="86" font-size="23" text-anchor="end">github.com/fcreme/TerminalStyles</text>
+    <path d="M80 124H1120" stroke="currentColor" stroke-opacity=".3"/>
+    <text x="80" y="246" font-size="68" font-weight="bold" >kitty</text>
+    <text x="80" y="326" font-size="32"><tspan fill="#a8e6cf">~/project</tspan> <tspan fill="#a5b4fc">(main)</tspan> &gt; tstyles list<tspan dx="6" fill="#a8e6cf">&#x2588;</tspan></text>
+    <rect x="80" y="400" width="119" height="74" rx="10" fill="#2a2535" stroke="currentColor" stroke-opacity=".25"/>
+    <text x="80" y="508" font-size="21">#2a2535</text>
+    <rect x="211" y="400" width="119" height="74" rx="10" fill="#ff8fa3" stroke="currentColor" stroke-opacity=".25"/>
+    <text x="211" y="508" font-size="21">#ff8fa3</text>
+    <rect x="342" y="400" width="119" height="74" rx="10" fill="#a8e6cf" stroke="currentColor" stroke-opacity=".25"/>
+    <text x="342" y="508" font-size="21">#a8e6cf</text>
+    <rect x="473" y="400" width="119" height="74" rx="10" fill="#ffd6a5" stroke="currentColor" stroke-opacity=".25"/>
+    <text x="473" y="508" font-size="21">#ffd6a5</text>
+    <rect x="604" y="400" width="119" height="74" rx="10" fill="#a5b4fc" stroke="currentColor" stroke-opacity=".25"/>
+    <text x="604" y="508" font-size="21">#a5b4fc</text>
+    <rect x="735" y="400" width="119" height="74" rx="10" fill="#c4b5fd" stroke="currentColor" stroke-opacity=".25"/>
+    <text x="735" y="508" font-size="21">#c4b5fd</text>
+    <rect x="866" y="400" width="119" height="74" rx="10" fill="#bae6fd" stroke="currentColor" stroke-opacity=".25"/>
+    <text x="866" y="508" font-size="21">#bae6fd</text>
+    <rect x="997" y="400" width="119" height="74" rx="10" fill="#fce4ec" stroke="currentColor" stroke-opacity=".25"/>
+    <text x="997" y="508" font-size="21">#fce4ec</text>
+    <text x="80" y="580" font-size="22">Background  #1a1622</text>
+    <text x="1120" y="580" text-anchor="end" font-size="22">Foreground  #f4e1e8</text>
+  </g>
+</svg>
