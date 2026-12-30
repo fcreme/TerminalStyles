@@ -667,8 +667,8 @@ Describe 'Get-WTResetBackgroundAction' {
         # backgroundImageOpacity 0.3, or for 'keys' the opacity alone. <Inh>
         # goes on profiles.defaults with opacity 0.35. 'empty' and 'null' are
         # an own backgroundImage of '' and of JSON null: each shadows the
-        # inherited image and shows none, and tstyles never writes either, so
-        # it is the user's and stays (KeptEmpty), naming no image.
+        # inherited image and shows none, and is not an image tstyles
+        # installed, so it stays (KeptEmpty), naming no image.
         It '<Name>' -ForEach @(
             @{ Name = 'keeps an image of the user''s own';                     T = 'PowerShell'; Scheme = 'eva';            Own = 'theirs'; Inh = $null;    Strip = $false; Kept = 'theirs'; KeptEmpty = $false; Clear = $false }
             @{ Name = 'strips an image tstyles installed';                    T = 'PowerShell'; Scheme = 'eva';            Own = 'ours';   Inh = $null;    Strip = $true;  Kept = $null;    KeptEmpty = $false; Clear = $false }
@@ -843,10 +843,11 @@ Describe 'Reset-StyleDirect keeps a background tstyles did not install' {
             Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
         }
 
-        # An own backgroundImage of '' is the user's: tstyles never writes one.
-        # It hides the image the profile would inherit, so stripping it showed
-        # that image again, and with tstyles' image on profiles.defaults behind
-        # it, cleared that one off every profile as well.
+        # An own backgroundImage of '' is not an image tstyles installed, and no
+        # style writes one: it is the user's. It hides the image the profile
+        # would inherit, so stripping it showed that image again, and with
+        # tstyles' image on profiles.defaults behind it, cleared that one off
+        # every profile as well.
         It 'keeps an empty backgroundImage of the profile''s own, and the image tstyles put on profiles.defaults behind it' {
             Write-WTDefaultsBackgroundClearedNote
             $note = @($script:out | ForEach-Object { $_ }); $script:out.Clear()
@@ -870,7 +871,7 @@ Describe 'Reset-StyleDirect keeps a background tstyles did not install' {
             $e.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
             (script:Get-BgSettings).profiles.defaults.backgroundImage | Should -BeExactly $script:ours
             @($script:out | Where-Object { $_ -ceq "  Took the style off 'PowerShell'." }).Count | Should -Be 1
-            @($script:out | Where-Object { $_ -ceq '  Left its background as it is: its backgroundImage is empty, which tstyles never writes.' }).Count | Should -Be 1
+            @($script:out | Where-Object { $_ -ceq '  Left its background as it is: its backgroundImage is empty, not an image tstyles installed.' }).Count | Should -Be 1
             @($script:out | Where-Object { $_ -ceq "  Reset 'PowerShell' to its unstyled default." -or $_ -ceq "  Stripped every TerminalStyles field from 'PowerShell'." }).Count | Should -Be 0
             @($script:out | Where-Object { $note -ccontains $_ }).Count | Should -Be 0
             Should -Invoke Find-WTSettingsPath -Times 2 -Exactly
@@ -878,7 +879,7 @@ Describe 'Reset-StyleDirect keeps a background tstyles did not install' {
             Should -Invoke Confirm-Action -Times 0 -Exactly
         }
 
-        # The converse, and what makes "tstyles never writes one" true: a
+        # The converse, and what makes "no style writes one" true: a
         # hand-made theme.json whose backgroundImage is "" names no file, yet
         # the path rule kept it as one. With an image offered, the merge wrote
         # that "" in the image's place, with the style's opacity, hiding the
@@ -907,8 +908,38 @@ Describe 'Reset-StyleDirect keeps a background tstyles did not install' {
             (@($script:TStylesBgFields | Where-Object { $e.PSObject.Properties.Match($_).Count -gt 0 }) -join ',') | Should -BeExactly ''
             (script:Get-BgSettings).profiles.defaults.backgroundImage | Should -BeExactly $script:theirs
             @($script:out | Where-Object { $_ -ceq "  Reset 'PowerShell' to its unstyled default." }).Count | Should -Be 1
-            @($script:out | Where-Object { $_ -ceq "  Took the style off 'PowerShell'." -or $_ -ceq '  Left its background as it is: its backgroundImage is empty, which tstyles never writes.' }).Count | Should -Be 0
+            @($script:out | Where-Object { $_ -ceq "  Took the style off 'PowerShell'." -or $_ -ceq '  Left its background as it is: its backgroundImage is empty, not an image tstyles installed.' }).Count | Should -Be 0
             Should -Invoke Find-WTSettingsPath -Times 2 -Exactly
+            Should -Invoke Confirm-Action -Times 0 -Exactly
+        }
+
+        # What no style writes, the user can still give: a blank
+        # -BackgroundImage is an offered image (the merge's $offered refuses
+        # only ''), so the placeholder takes it as given. Reset keeps it as
+        # the user's, as it keeps a path given that way from outside tstyles'
+        # folders, and its line gives a reason that holds whoever wrote the
+        # value. It said "which tstyles never writes", which was false here.
+        It 'after an apply with a blank -BackgroundImage, reset keeps it and says it is not an image tstyles installed' {
+            script:Write-BgFixture -Entry ([ordered]@{})
+            Apply-StyleDirect -StyleName 'eva' -Target 'PowerShell' -BackgroundImage '   ' -BackgroundImageProvided $true
+            $e = script:Get-BgEntry
+            $e.colorScheme | Should -BeExactly 'eva' -Because 'the premise: the apply styled the profile'
+            $e.backgroundImage | Should -BeExactly '   ' -Because 'the premise: the placeholder took the blank image as given'
+            $script:out.Clear()
+
+            Reset-StyleDirect -Target 'PowerShell'
+
+            $e = script:Get-BgEntry
+            $e.PSObject.Properties.Match('colorScheme').Count | Should -Be 0 -Because 'the premise: the reset ran; a refused one leaves the blank image too'
+            $e.backgroundImage | Should -BeExactly '   '
+            @($script:out | Where-Object { $_ -ceq '  Left its background as it is: its backgroundImage is empty, not an image tstyles installed.' }).Count | Should -Be 1
+            @($script:out | Where-Object { $_.Contains('never writes') }).Count | Should -Be 0
+            $e.backgroundImageOpacity | Should -Be 0.5
+            $e.backgroundImageStretchMode | Should -BeExactly 'uniformToFill'
+            @($script:out | Where-Object { $_ -ceq "  Took the style off 'PowerShell'." }).Count | Should -Be 1
+            @($script:out | Where-Object { $_ -ceq "  Reset 'PowerShell' to its unstyled default." -or $_ -ceq "  Stripped every TerminalStyles field from 'PowerShell'." }).Count | Should -Be 0
+            Should -Invoke Find-WTSettingsPath -Times 2 -Exactly
+            Should -Invoke Get-StyleBundledBackground -Times 0 -Exactly -Because 'a provided -BackgroundImage skips the bundled lookup'
             Should -Invoke Confirm-Action -Times 0 -Exactly
         }
 

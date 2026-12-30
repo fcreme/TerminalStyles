@@ -71,8 +71,8 @@ Describe 'Select-StyleThemeFields' {
         # An empty backgroundImage names no file, but the path rule found
         # nothing in it to refuse and kept it as one: with an image offered,
         # the merge wrote that "" in the image's place, and reset then kept it
-        # as the user's, saying tstyles never writes one. White space and null
-        # were skipped already, and stay so.
+        # as the user's, though a style wrote it. White space and null were
+        # skipped already, and stay so.
         It 'skips a backgroundImage of <Name>, which names no file' -ForEach @(
             @{ Name = 'an empty string'; Value = '' }
             @{ Name = 'white space';     Value = '   ' }

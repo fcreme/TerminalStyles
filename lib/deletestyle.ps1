@@ -782,7 +782,7 @@ function Show-StyleDeletePlan {
     # two cannot both hold.
     $resetKeeps = $null
     if ($Plan.ResetKeepsBackground) { $resetKeeps = 'its background image stays: tstyles did not install it' }
-    elseif ($Plan.ResetKeepsEmptyBackground) { $resetKeeps = 'its empty backgroundImage stays: tstyles never writes one' }
+    elseif ($Plan.ResetKeepsEmptyBackground) { $resetKeeps = 'its empty backgroundImage stays: it is not an image tstyles installed' }
     $reapplyClause = ''
     if ($Plan.ReapplyMayClearDefaultsImage) { $reapplyClause = '; if it writes no image of its own, ' + $clearsDefaultsImage }
 

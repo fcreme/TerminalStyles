@@ -1073,7 +1073,7 @@ Describe 'the delete listing says what the reset keeps of a background, and what
             $plan.ResetKeepsBackground | Should -Be $null
             $plan.ResetClearsDefaultsImage | Should -Be $false
             $lines = @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" })
-            @($lines | Where-Object { $_ -ceq "  - RESET the terminal to take the style off it, because 'mine' is active; its empty backgroundImage stays: tstyles never writes one" }).Count | Should -Be 1
+            @($lines | Where-Object { $_ -ceq "  - RESET the terminal to take the style off it, because 'mine' is active; its empty backgroundImage stays: it is not an image tstyles installed" }).Count | Should -Be 1
             @($lines | Where-Object { $_.StartsWith('  - RESET', [StringComparison]::Ordinal) }).Count | Should -Be 1
             Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
             Should -Invoke Confirm-Action -Times 0 -Exactly -Because 'a delete plan only lists; it never asks'
@@ -1094,7 +1094,7 @@ Describe 'the delete listing says what the reset keeps of a background, and what
             $plan.ResetKeepsBackground | Should -Be $null
             $plan.ResetClearsDefaultsImage | Should -Be $false
             $lines = @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" })
-            @($lines | Where-Object { $_ -ceq "  - RESET profiles.defaults to take the style off it, because 'mine' is active there -- every profile inheriting it loses the style; its empty backgroundImage stays: tstyles never writes one" }).Count | Should -Be 1
+            @($lines | Where-Object { $_ -ceq "  - RESET profiles.defaults to take the style off it, because 'mine' is active there -- every profile inheriting it loses the style; its empty backgroundImage stays: it is not an image tstyles installed" }).Count | Should -Be 1
             @($lines | Where-Object { $_.StartsWith('  - RESET', [StringComparison]::Ordinal) }).Count | Should -Be 1
             Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
             Should -Invoke Confirm-Action -Times 0 -Exactly -Because 'a delete plan only lists; it never asks'

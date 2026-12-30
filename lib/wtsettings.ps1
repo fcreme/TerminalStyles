@@ -262,8 +262,11 @@ function Test-LocalImagePath {
     False for an empty value too, which names no file here or anywhere.
     Nothing above refused it, so a theme.json backgroundImage of "" was kept
     as a local file and written in an offered image's place, while reset
-    keeps an empty backgroundImage on a profile as the user's, since tstyles
-    writes none of its own (Get-WTResetBackgroundAction).
+    keeps an empty backgroundImage on a profile as the user's
+    (Get-WTResetBackgroundAction). Now no style writes one: by this answer
+    and the whitespace rule above, Select-StyleThemeFields skips an empty or
+    space-padded value as no file. A blank -BackgroundImage still goes into
+    the placeholder as given, as the user's own value.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
@@ -1814,11 +1817,13 @@ function Get-WTResetBackgroundAction {
     where it came from, so companion keys with no image go. An own
     backgroundImage that is '', null or white space shows none too, and
     shadows the inherited image, but it stays: it is the user's, hiding any
-    image the profile would inherit. tstyles writes none of its own: an
-    offered image is never '' (-BackgroundImage "" removes the key), and
+    image the profile would inherit. No style writes one, because
     Select-StyleThemeFields skips a theme.json backgroundImage of '', null
-    or white space as no file. Stripping that own value showed an inherited
-    image of the user's again, and took one of tstyles' off
+    or white space as no file (Test-LocalImagePath refuses an empty or
+    space-padded value). A blank -BackgroundImage goes into the placeholder
+    as given, as the user's own value (-BackgroundImage "" removes the key).
+    Stripping that own value showed an inherited image of the user's again,
+    and took one of tstyles' off
     profiles.defaults, and so off every profile inheriting it. The same
     holds for the defaults target. Test-ManagedBackgroundPath
     stays the only proof that an image is tstyles'. The creator clause is its

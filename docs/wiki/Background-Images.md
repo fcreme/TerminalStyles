@@ -37,9 +37,9 @@ have it (see [Recovering from a bad write to `settings.json`](Scripting-and-Reco
 A style that writes no image leaves an image **you** set — your own
 picture, or Windows Terminal's `desktopWallpaper` — where it is. So does
 `tstyles reset`, unless a `tstyles create` preview left it there. Reset
-also keeps an empty `backgroundImage` on the profile, because tstyles
-never writes one: it shows no image, and hides any the profile would
-inherit from `profiles.defaults`. An image you give with
+also keeps an empty `backgroundImage` on the profile, which shows no image
+and hides any the profile would inherit from `profiles.defaults`: it is
+not an image TerminalStyles installed. An image you give with
 `-BackgroundImage <path>` from outside TerminalStyles' own folders counts
 as yours: resetting the target you gave it to keeps it, with the opacity,
 stretch mode and alignment the style wrote, and names it. One under those

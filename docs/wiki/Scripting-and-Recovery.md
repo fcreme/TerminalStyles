@@ -114,9 +114,9 @@ what the style overwrote — your own `colorScheme`, your `font.face`, or the
 JSONC comments a successful apply drops when it re-serializes the file. It
 keeps a background image TerminalStyles did not install, unless a
 `tstyles create` preview left it there. It keeps an empty `backgroundImage`
-too, because tstyles never writes one. The two copies are the route back
-to the rest: the `.bak` until the next command that writes the file, and
-the first copy for as long as you keep it.
+too, because it is not an image TerminalStyles installed. The two copies
+are the route back to the rest: the `.bak` until the next command that
+writes the file, and the first copy for as long as you keep it.
 
 The picker and the tuner do not need either copy to undo a preview: Esc
 puts back the exact bytes they found — unless `settings.json` cannot be

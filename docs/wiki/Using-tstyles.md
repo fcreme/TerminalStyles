@@ -216,8 +216,8 @@ opacity, retro effect, font and padding keys whatever their value — a face set
 with `tstyles font` included — and the background only when TerminalStyles
 installed that image, no image shows, or a `tstyles create` preview left it
 there. An empty `backgroundImage` on the profile stays, though it shows no
-image, because tstyles never writes one. It also removes the now-unused color
-scheme, and restores your own
+image, because it is not an image TerminalStyles installed. It also removes
+the now-unused color scheme, and restores your own
 prompt (open a new tab to see it). In Windows Terminal every PowerShell tab
 shares one prompt, so yours comes back once no profile that runs PowerShell,
 and not `profiles.defaults`, is still styled — or, if the prompt is the one of

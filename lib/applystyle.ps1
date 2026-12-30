@@ -2388,7 +2388,7 @@ function Reset-StyleDirect {
         # note below does not follow it.
         Write-Host ("  Took the style off '{0}'." -f $shownTarget) -ForegroundColor Green
         if ($bgAction.KeptEmpty) {
-            Write-Host '  Left its background as it is: its backgroundImage is empty, which tstyles never writes.' -ForegroundColor DarkGray
+            Write-Host '  Left its background as it is: its backgroundImage is empty, not an image tstyles installed.' -ForegroundColor DarkGray
         } else {
             Write-Host ("  Left its background as it is: the image it shows, {0}, is not one tstyles installed." -f
                         (ConvertTo-VisibleText -Text $bgAction.Kept -SingleLine)) -ForegroundColor DarkGray
