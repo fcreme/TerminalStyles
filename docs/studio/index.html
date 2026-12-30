@@ -3,9 +3,31 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Compare and build terminal themes · TerminalStyles</title>
-<meta name="description" content="Compare terminal palettes side by side, adjust ANSI colors, check text contrast and download a custom TerminalStyles theme.">
+<title>Terminal color scheme generator and comparison | TerminalStyles</title>
+<meta name="description" content="Compare terminal themes side by side. Edit ANSI colors, check text contrast and download a custom color scheme as JSON for TerminalStyles.">
 <link rel="canonical" href="https://fcreme.github.io/TerminalStyles/studio/">
+<meta property="og:url" content="https://fcreme.github.io/TerminalStyles/studio/">
+<meta property="og:title" content="Terminal color scheme generator and comparison | TerminalStyles">
+<meta property="og:description" content="Compare terminal themes side by side. Edit ANSI colors, check text contrast and download a custom color scheme as JSON for TerminalStyles.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="TerminalStyles">
+<meta property="og:image" content="https://fcreme.github.io/TerminalStyles/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="TerminalStyles showing the eva, phosphor and neon-rain themes side by side">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebApplication",
+  "url": "https://fcreme.github.io/TerminalStyles/studio/",
+  "name": "TerminalStyles Theme Studio",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Any",
+  "browserRequirements": "Requires JavaScript",
+  "isAccessibleForFree": true
+}
+</script>
 <link rel="stylesheet" href="studio.css">
 <script defer src="palettes.js"></script>
 <script defer src="studio.js"></script>
@@ -15,7 +37,7 @@
 <main>
 <noscript>Enable JavaScript to edit themes or <a href="../#themes">browse the catalogue</a>.</noscript>
 <div class="row intro"><div><h1>Compare terminal themes</h1>
-<p>Pick two palettes. Edit theme B and watch the preview change.</p></div>
+<p>Choose two themes, then edit the ANSI colors in theme B to build your own palette.</p></div>
 <button id="share">Copy comparison link</button></div>
 <div id="message" role="status"></div>
 <input hidden id="url" aria-label="Comparison link" readonly>
@@ -43,7 +65,7 @@
 </section>
 <section class="export">
 <h2>Download your theme</h2>
-<p>These two JSON files set colors only. Your changes stay in this tab unless you download them or copy a link.</p>
+<p>The <code>scheme.json</code> file stores your colors. <code>theme.json</code> selects the scheme by name. Your changes stay in this tab unless you download them or copy a link.</p>
 <div class="row files">
 <label for="name">Folder name</label><div class="name">my-<input id="name" maxlength="48" spellcheck="false" autocomplete="off" required pattern="[a-z0-9][a-z0-9\-]{0,47}"></div>
 <button id="scheme">↓ scheme.json</button><button id="theme">↓ theme.json</button>
