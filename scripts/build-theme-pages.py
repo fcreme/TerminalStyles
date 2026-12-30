@@ -67,7 +67,7 @@ def page(i, name):
 <script defer src="../theme.js"></script>
 </head>
 <body style="--tone:{scheme['cursorColor']};--paper:{scheme['background']};--ink:{scheme['foreground']}">
-<header><a class="logo" href="../../">t<span>styles</span></a><a href="../../#themes">All themes</a><a href="{REPO}">GitHub ↗</a></header>
+<header><a class="logo" href="../../">t<span>styles</span></a><a href="../../#themes">All themes</a><a href="{REPO}" aria-label="Star TerminalStyles on GitHub"><span aria-hidden="true">☆</span> Star on GitHub</a></header>
 <main>
 <div class="hero">
 <section>

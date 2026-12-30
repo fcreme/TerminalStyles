@@ -9,6 +9,9 @@ header,nav,.line,.actions,.bar{display:flex;align-items:center;gap:20px;flex-wra
 header,nav{padding:24px 0;font-size:14px}
 header,.hero,.palette{border-bottom:1px solid var(--line)}
 header a,.actions a,nav a{text-decoration:none}
+header a:last-child{display:inline-flex;align-items:center;gap:5px}
+header a:last-child span{font-size:20px;color:var(--accent)}
+@media(max-width:380px){header a:not(.logo){font-size:12px}}
 .logo{margin-right:auto;font:700 21px var(--mono)}
 .hero{display:grid;grid-template-columns:4fr 6fr;align-items:center;gap:4%;padding:66px 0}
 .hero>*{min-width:0}
