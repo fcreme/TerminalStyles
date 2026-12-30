@@ -708,12 +708,51 @@ function Get-WTSchemesWithout {
     }
 }
 
+function Get-WTProfileLabel {
+    <#
+    .SYNOPSIS
+    How tstyles names a place in settings.json: 'profiles.defaults' for the
+    defaults block (-IsDefaults), else the profile's name, else
+    '(unnamed profile)'.
+
+    .DESCRIPTION
+    The one label rule. Get-WTSchemeWearer labels its wearers with it,
+    Find-WTProfileAgain the profiles that share a guid (Shared), and
+    Get-WTStyledPromptProfile the profile reset names as keeping the prompt.
+    Each wrote the rule out for itself, and reset's refusal a fourth time.
+
+    A label is for showing, never for deciding: a profile can be named
+    '(unnamed profile)' or 'profiles.defaults'. Which entry is the defaults
+    block, and which has no name (Test-WTProfileUnnamed), is asked of the
+    entry, as Get-WTSchemeWearer -AsRecord does.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()]$Entry, [switch]$IsDefaults)
+    if ($IsDefaults) { return 'profiles.defaults' }
+    if (Test-WTProfileUnnamed -Entry $Entry) { return '(unnamed profile)' }
+    return [string]$Entry.name
+}
+
+function Test-WTProfileUnnamed {
+    <#
+    .SYNOPSIS
+    Does this profile have no name? Its name is missing, null or empty, so no
+    -Target reaches it, and Get-WTProfileLabel labels it '(unnamed profile)'.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()]$Entry)
+    return [string]::IsNullOrEmpty([string]$Entry.name)
+}
+
 function Get-WTSchemeWearer {
     <#
     .SYNOPSIS
     Who wears these colour schemes: one label per wearer, in file order --
-    'profiles.defaults', the profile's name, or '(unnamed profile)'. -Form
-    picks which wearers: 'Any' (the default), 'ColorScheme' or 'Other'.
+    'profiles.defaults', the profile's name, or '(unnamed profile)'
+    (Get-WTProfileLabel). -Form picks which wearers: 'Any' (the default),
+    'ColorScheme' or 'Other'.
     Windows Terminal keys schemes by exact name, so the names compare
     through Test-WTSchemeNameEqual, not -contains, which ignores case, nor
     -ccontains, which is culture-aware as -ceq is.
@@ -743,6 +782,13 @@ function Get-WTSchemeWearer {
     A wearer can be in both answers: a profile on the scheme by name that
     also wears it when unfocused. 'Any' is the two together.
 
+    -Except leaves one entry out, by reference: reset's refusal leaves out
+    its own target, whose label a namesake or the defaults block can share.
+    -AsRecord answers @{ Label; Entry; IsDefaults; Unnamed } per wearer
+    instead of the label, so a caller that treats the defaults block, or a
+    profile with no name (Test-WTProfileUnnamed), apart asks the entry: a
+    profile can be named '(unnamed profile)' or 'profiles.defaults'.
+
     Get-WTProfileShape says what `profiles` is, for all four shapes it
     knows: the defaults block is walked when it is an object, then every
     profile of the list. Nothing for an empty -Scheme. A wearer is named
@@ -753,7 +799,9 @@ function Get-WTSchemeWearer {
     param(
         [AllowNull()]$Settings,
         [AllowNull()][string[]]$Scheme,
-        [ValidateSet('Any', 'ColorScheme', 'Other')][string]$Form = 'Any'
+        [ValidateSet('Any', 'ColorScheme', 'Other')][string]$Form = 'Any',
+        [AllowNull()][object]$Except,
+        [switch]$AsRecord
     )
 
     $names = @($Scheme | Where-Object { -not [string]::IsNullOrEmpty($_) })
@@ -797,13 +845,22 @@ function Get-WTSchemeWearer {
         return ($byName -or $byOther)
     }
 
-    $shape = Get-WTProfileShape -Settings $Settings
-    if ($null -ne $shape.Defaults -and (& $wears $shape.Defaults)) { 'profiles.defaults' }
-    foreach ($entry in @($shape.List)) {
-        if (& $wears $entry) {
-            $label = [string]$entry.name
-            if ($label) { $label } else { '(unnamed profile)' }
+    $emit = { param($Entry, [bool]$IsDefaults)
+        if ($null -ne $Except -and [object]::ReferenceEquals($Entry, $Except)) { return }
+        $label = Get-WTProfileLabel -Entry $Entry -IsDefaults:$IsDefaults
+        if (-not $AsRecord) { return $label }
+        [pscustomobject]@{
+            Label      = $label
+            Entry      = $Entry
+            IsDefaults = $IsDefaults
+            Unnamed    = ((-not $IsDefaults) -and (Test-WTProfileUnnamed -Entry $Entry))
         }
+    }
+
+    $shape = Get-WTProfileShape -Settings $Settings
+    if ($null -ne $shape.Defaults -and (& $wears $shape.Defaults)) { & $emit $shape.Defaults $true }
+    foreach ($entry in @($shape.List)) {
+        if (& $wears $entry) { & $emit $entry $false }
     }
 }
 
@@ -1027,8 +1084,9 @@ function Find-WTProfileAgain {
     $null, because they say how a tie between names was broken.
 
     Shared names the profiles in -Current that carry that guid when two or
-    more do, in file order, labelled as Get-WTSchemeWearer labels them: the
-    name, or '(unnamed profile)'. Nothing tells which of them the preview
+    more do, in file order, labelled by Get-WTProfileLabel, as
+    Get-WTSchemeWearer labels them: the name, or '(unnamed profile)'.
+    Nothing tells which of them the preview
     was written to, so the undo leaves the file as it is and names them
     (Undo-WTSettingsPreview's Lost). Every other answer has an empty Shared,
     never $null, and this is the only place that counts the carriers.
@@ -1066,10 +1124,7 @@ function Find-WTProfileAgain {
     if ($inCurrent.Count -eq 1) {
         $entry = $inCurrent[0]
     } elseif ($inCurrent.Count -gt 1) {
-        $shared = [string[]]@($inCurrent | ForEach-Object {
-            $label = [string]$_.name
-            if ($label) { $label } else { '(unnamed profile)' }
-        })
+        $shared = [string[]]@($inCurrent | ForEach-Object { Get-WTProfileLabel -Entry $_ })
     }
     return [pscustomobject]@{
         Ok = ($inCurrent.Count -eq 1); Entry = $entry; IsDefaults = $false; Available = $shape.Available

@@ -616,6 +616,48 @@ Describe 'Reset-StyleDirect compares scheme names exactly' {
             @($script:out | Where-Object { "$_".Contains('(unnamed profile)') }).Count | Should -Be 0
             @($script:out | Where-Object { $_ -ceq "  Your style 'forest' hides the bundled 'Forest': the two names differ only in case." }).Count | Should -Be 0
         }
+        # Which wearer is profiles.defaults, and which has no name, is read off
+        # the entry (Get-WTSchemeWearer -AsRecord), never off its label: a
+        # profile may be named '(unnamed profile)' or 'profiles.defaults'. And
+        # the target leaves itself out by reference (-Except), not by a label
+        # another wearer can share.
+        It 'names a profile called (unnamed profile) under -Target, and asks for one with no name to be named first' {
+            script:Write-CaseSettings -PsScheme 'Forest' -Ubuntu @([pscustomobject]@{ name = '(unnamed profile)'; guid = '{u}'; colorScheme = 'Forest' },
+                                                               [pscustomobject]@{ guid = '{n}'; colorScheme = 'Forest' })
+            Reset-StyleDirect -Target 'PowerShell'
+            Should -Invoke Write-SettingsFile -Times 0 -Exactly
+            $script:out -ccontains "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'PowerShell', reset that profile, do the same for (unnamed profile), any profile with no name (name it in settings.json first), then delete the 'Forest' scheme by hand." | Should -BeTrue -Because ($script:out -join "`n")
+        }
+        It 'names a profile called (unnamed profile) that uses the scheme when unfocused, apart from one with no name' {
+            script:Write-CaseSettings -PsScheme 'Forest' -Ubuntu @(
+                [pscustomobject]@{ name = '(unnamed profile)'; guid = '{u}'; unfocusedAppearance = [pscustomobject]@{ colorScheme = 'Forest' } },
+                [pscustomobject]@{ guid = '{n}'; unfocusedAppearance = [pscustomobject]@{ colorScheme = 'Forest' } })
+            Reset-StyleDirect -Target 'PowerShell'
+            Should -Invoke Write-SettingsFile -Times 0 -Exactly
+            $script:out -ccontains "  (unnamed profile), a profile with no name also use 'Forest' through a light-and-dark pair or unfocusedAppearance, which reset leaves alone, so the scheme stays in use." | Should -BeTrue -Because ($script:out -join "`n")
+        }
+        It 'names a profile called profiles.defaults by its name, never as the defaults block' {
+            script:Write-CaseSettings -PsScheme 'Forest' -Ubuntu ([pscustomobject]@{ name = 'profiles.defaults'; guid = '{d}'; colorScheme = 'Forest' })
+            Reset-StyleDirect -Target 'PowerShell'
+            Should -Invoke Write-SettingsFile -Times 0 -Exactly
+            $script:out -ccontains "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'PowerShell', reset that profile, do the same for profiles.defaults, then delete the 'Forest' scheme by hand." | Should -BeTrue -Because ($script:out -join "`n")
+            @($script:out | Where-Object { "$_".Contains('do the same for defaults') }).Count | Should -Be 0
+        }
+        It 'leaves the target out of its own list: -Target defaults, beside a profile called profiles.defaults' {
+            $obj = [pscustomobject]@{
+                schemes  = @([pscustomobject]@{ name = 'Forest'; background = '#123456' })
+                profiles = [pscustomobject]@{
+                    defaults = [pscustomobject]@{ colorScheme = 'Forest' }
+                    list     = @([pscustomobject]@{ name = 'profiles.defaults'; guid = '{d}'; colorScheme = 'Forest' },
+                                 [pscustomobject]@{ name = 'PowerShell'; guid = '{p}' })
+                }
+            }
+            [System.IO.File]::WriteAllText($script:caseSettings, ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+            Reset-StyleDirect -Target 'defaults'
+            Should -Invoke Write-SettingsFile -Times 0 -Exactly
+            $script:out -ccontains "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'defaults', reset that profile, do the same for profiles.defaults, then delete the 'Forest' scheme by hand." | Should -BeTrue -Because ($script:out -join "`n")
+            @($script:out | Where-Object { "$_".Contains('do the same for defaults') }).Count | Should -Be 0
+        }
         It 'strips the same profile on forest, the bundled style''s exact name (control)' {
             script:Write-CaseSettings -PsScheme 'forest'
             Reset-StyleDirect -Target 'PowerShell'

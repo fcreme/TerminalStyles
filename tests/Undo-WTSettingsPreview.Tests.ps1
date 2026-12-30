@@ -384,6 +384,7 @@ Describe 'Find-WTProfileAgain' {
             @{ Case = 'compares guids ignoring case'; Session = ''; Was = '{"guid":"{a}","name":"PowerShell"}'; Now = '{"guid":"{A}","name":"PS7"}'; Found = '{"guid":"{A}","name":"PS7"}'; Shared = '' }
             @{ Case = 'never takes a profile that only shares the name'; Session = ''; Was = '{"guid":"{a}","name":"PowerShell"}'; Now = '{"guid":"{c}","name":"PowerShell"}'; Found = 'null'; Shared = '' }
             @{ Case = 'refuses a guid two profiles carry now'; Session = ''; Was = '{"guid":"{a}","name":"PowerShell"}'; Now = '{"guid":"{a}","name":"PowerShell"},{"guid":"{a}","name":"PS7"}'; Found = 'null'; Shared = 'PowerShell,PS7' }
+            @{ Case = 'labels a carrier with no name as Get-WTProfileLabel does'; Session = ''; Was = '{"guid":"{a}","name":"PowerShell"}'; Now = '{"guid":"{a}","name":"PowerShell"},{"guid":"{a}"}'; Found = 'null'; Shared = 'PowerShell,(unnamed profile)' }
             @{ Case = 'finds a profile with no guid by its name, ignoring case as today'; Session = ''; Was = '{"name":"PowerShell"}'; Now = '{"name":"POWERSHELL","x":1}'; Found = '{"name":"POWERSHELL","x":1}'; Shared = '' }
             @{ Case = 'loses a profile with no guid once it is renamed'; Session = ''; Was = '{"name":"PowerShell"}'; Now = '{"name":"PS7"}'; Found = 'null'; Shared = '' }
             @{ Case = 'follows the profile the session tie-break chose in -Original'; Session = '{b}'

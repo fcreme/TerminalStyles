@@ -1818,9 +1818,9 @@ function Get-WTStyledPromptProfile {
     # style's prompt, or $null. Every PowerShell tab shares one current-style.ps1,
     # so a reset takes it only once this is $null.
     # 'profiles.defaults' when the defaults block carries an owned colorScheme
-    # (every profile inherits it); otherwise the name of the first list profile
-    # that runs PowerShell and carries one. -KnownName is
-    # Test-TerminalStylesSchemeName's.
+    # (every profile inherits it); otherwise the label of the first list
+    # profile that runs PowerShell and carries one, both by Get-WTProfileLabel.
+    # -KnownName is Test-TerminalStylesSchemeName's.
     #
     # -PromptOf asks who still wears the loaded prompt, once it is known to be
     # that colorScheme's: only a profile that carries it, or whose own style has
@@ -1835,12 +1835,10 @@ function Get-WTStyledPromptProfile {
         $dir = Get-StyleDir -StyleName $scheme
         return ($dir -and (Test-CurrentStylePromptMatch -StyleDir $dir))
     }
-    if ($null -ne $shape.Defaults -and (& $counts $shape.Defaults)) { return 'profiles.defaults' }
+    if ($null -ne $shape.Defaults -and (& $counts $shape.Defaults)) { return (Get-WTProfileLabel -Entry $shape.Defaults -IsDefaults) }
     foreach ($entry in @($shape.List)) {
         if ((Test-WTProfileRunsPowerShell -Entry $entry) -and (& $counts $entry)) {
-            $name = [string]$entry.name
-            if ($name) { return $name }
-            return '(unnamed profile)'
+            return (Get-WTProfileLabel -Entry $entry)
         }
     }
     return $null
@@ -2121,9 +2119,13 @@ function Reset-StyleDirect {
         # The way out below is an apply and a reset, so the other profiles it
         # tells the user to do the same for are those an apply and a reset can
         # take the scheme off: the ones whose own colorScheme names it
-        # (Get-WTSchemeWearer -Form ColorScheme). Each is named as -Target
-        # takes it, profiles.defaults as 'defaults'; a profile with no name has
-        # no -Target, so it is asked once, last, to be named first.
+        # (Get-WTSchemeWearer -Form ColorScheme), this profile left out by
+        # reference (-Except): a namesake or the defaults block can share its
+        # label. Each is named as -Target takes it, profiles.defaults as
+        # 'defaults'; a profile with no name has no -Target, so it is asked
+        # once, last, to be named first. Which is which is read off the entry
+        # (-AsRecord), never off the label: a profile can be named
+        # '(unnamed profile)' or 'profiles.defaults'.
         #
         # A profile that wears the scheme another way (-Form Other) -- its
         # colorScheme as a {light, dark} pair, or its unfocusedAppearance, this
@@ -2134,27 +2136,19 @@ function Reset-StyleDirect {
         # when nothing wears it that way and settings.json defines it
         # (Test-WTSchemeDefined): a scheme built into Windows Terminal, such
         # as Campbell, is in no file.
-        $wearers = [System.Collections.Generic.List[string]]::new()
-        foreach ($w in @(Get-WTSchemeWearer -Settings $settings -Scheme ([string]$schemeName) -Form ColorScheme)) { $wearers.Add($w) }
-        $ownLabel = if ($resolvedTarget.IsDefaults) { 'profiles.defaults' }
-                    elseif ([string]$entry.name) { [string]$entry.name }
-                    else { '(unnamed profile)' }
-        [void]$wearers.Remove($ownLabel)
-        # ToArray, not @(), as Select-StyleThemeFields does: pwsh 7.7 threw on
-        # @() over an empty generic List there.
-        $others = $wearers.ToArray()
+        $others = @(Get-WTSchemeWearer -Settings $settings -Scheme ([string]$schemeName) -Form ColorScheme -Except $entry -AsRecord)
         $shownList = [System.Collections.Generic.List[string]]::new()
         $unnamed = $false
         foreach ($w in $others) {
-            if ([string]::Equals($w, '(unnamed profile)', [StringComparison]::Ordinal)) { $unnamed = $true }
-            elseif ([string]::Equals($w, 'profiles.defaults', [StringComparison]::Ordinal)) { $shownList.Add('defaults') }
-            else { $shownList.Add((ConvertTo-VisibleText -Text $w -SingleLine)) }
+            if ($w.IsDefaults) { $shownList.Add('defaults') }
+            elseif ($w.Unnamed) { $unnamed = $true }
+            else { $shownList.Add((ConvertTo-VisibleText -Text $w.Label -SingleLine)) }
         }
         if ($unnamed) { $shownList.Add('any profile with no name (name it in settings.json first)') }
         $shownOthers = $shownList -join ', '
-        # This profile's own label stays in: its unfocusedAppearance keeps the
-        # scheme in use as much as another profile's does.
-        $byHand = @(Get-WTSchemeWearer -Settings $settings -Scheme ([string]$schemeName) -Form Other)
+        # This profile stays in: its unfocusedAppearance keeps the scheme in
+        # use as much as another profile's does.
+        $byHand = @(Get-WTSchemeWearer -Settings $settings -Scheme ([string]$schemeName) -Form Other -AsRecord)
         $canDelete = (Test-WTSchemeDefined -Settings $settings -Name ([string]$schemeName)) -and $byHand.Count -eq 0
         # Said after the way out. Places in settings.json, not -Target values,
         # so profiles.defaults keeps its name; a profile with no name is said
@@ -2164,8 +2158,8 @@ function Reset-StyleDirect {
             $shownHand = [System.Collections.Generic.List[string]]::new()
             $handUnnamed = $false
             foreach ($w in $byHand) {
-                if ([string]::Equals($w, '(unnamed profile)', [StringComparison]::Ordinal)) { $handUnnamed = $true }
-                else { $shownHand.Add((ConvertTo-VisibleText -Text $w -SingleLine)) }
+                if ($w.Unnamed) { $handUnnamed = $true }
+                else { $shownHand.Add((ConvertTo-VisibleText -Text $w.Label -SingleLine)) }
             }
             if ($handUnnamed) { $shownHand.Add('a profile with no name') }
             $handVerb = if ($shownHand.Count -eq 1) { 'uses' } else { 'use' }

@@ -97,5 +97,56 @@ Describe 'Get-WTSchemeWearer' {
             (@(Get-WTSchemeWearer -Settings $s -Scheme 'forest' -Form ColorScheme) -join '|') | Should -BeExactly 'PowerShell'
             (@(Get-WTSchemeWearer -Settings $s -Scheme 'forest' -Form Other) -join '|') | Should -BeExactly 'PowerShell'
         }
+        # Reset's refusal leaves its own target out by reference: a label can
+        # be another wearer's too, a namesake's or the defaults block's.
+        It 'leaves out only the entry -Except names, by reference, and keeps its namesake' {
+            $s = ConvertFrom-JsoncText -Json ('{"profiles":{"defaults":{"colorScheme":"forest"},"list":[{"name":"PowerShell","guid":"{a}","colorScheme":"forest"},' +
+                                              '{"name":"PowerShell","guid":"{b}","colorScheme":"forest"},{"colorScheme":"forest"}]}}')
+            $first = @($s.profiles.list)[0]; $second = @($s.profiles.list)[1]
+            (@(Get-WTSchemeWearer -Settings $s -Scheme 'forest' -Except $second) -join '|') | Should -BeExactly 'profiles.defaults|PowerShell|(unnamed profile)'
+            (@(Get-WTSchemeWearer -Settings $s -Scheme 'forest' -Except $s.profiles.defaults) -join '|') | Should -BeExactly 'PowerShell|PowerShell|(unnamed profile)'
+            (@(Get-WTSchemeWearer -Settings $s -Scheme 'forest' -Except $null) -join '|') | Should -BeExactly 'profiles.defaults|PowerShell|PowerShell|(unnamed profile)'
+            $r = @(Get-WTSchemeWearer -Settings $s -Scheme 'forest' -Except $second -AsRecord)
+            $r.Count | Should -Be 3
+            [object]::ReferenceEquals($r[1].Entry, $first) | Should -BeTrue -Because 'the namesake that stays is the first PowerShell'
+        }
+        # A profile can be named '(unnamed profile)' or 'profiles.defaults', so
+        # which wearer is the defaults block, and which has no name, is said
+        # from the entry, not from its label.
+        It 'says from the entry, with -AsRecord, which wearer is profiles.defaults and which has no name' {
+            $s = ConvertFrom-JsoncText -Json ('{"profiles":{"defaults":{"colorScheme":"forest"},"list":[{"name":"profiles.defaults","colorScheme":"forest"},' +
+                                              '{"name":"(unnamed profile)","colorScheme":"forest"},{"colorScheme":"forest"},{"name":"","colorScheme":"forest"}]}}')
+            $r = @(Get-WTSchemeWearer -Settings $s -Scheme 'forest' -AsRecord)
+            (@($r | ForEach-Object { '{0}/{1}/{2}' -f $_.Label, $_.IsDefaults, $_.Unnamed }) -join '|') |
+                Should -BeExactly 'profiles.defaults/True/False|profiles.defaults/False/False|(unnamed profile)/False/False|(unnamed profile)/False/True|(unnamed profile)/False/True'
+            [object]::ReferenceEquals($r[0].Entry, $s.profiles.defaults) | Should -BeTrue
+            [object]::ReferenceEquals($r[3].Entry, @($s.profiles.list)[2]) | Should -BeTrue
+        }
+    }
+}
+
+Describe 'Get-WTProfileLabel' {
+    InModuleScope TerminalStyles {
+        # The one label rule, for Get-WTSchemeWearer, Find-WTProfileAgain's
+        # Shared and the profile reset names as keeping the prompt.
+        It 'labels <Case> "<Want>"' -ForEach @(
+            @{ Case = 'the defaults block';                  Json = '{"colorScheme":"forest"}';         IsDefaults = $true;  Want = 'profiles.defaults' }
+            @{ Case = 'a named profile';                     Json = '{"name":"Ubuntu"}';                IsDefaults = $false; Want = 'Ubuntu' }
+            @{ Case = 'a profile with no name';              Json = '{"guid":"{n}"}';                   IsDefaults = $false; Want = '(unnamed profile)' }
+            @{ Case = 'a profile whose name is empty';       Json = '{"name":""}';                      IsDefaults = $false; Want = '(unnamed profile)' }
+            @{ Case = 'a profile whose name is null';        Json = '{"name":null}';                    IsDefaults = $false; Want = '(unnamed profile)' }
+            @{ Case = 'a profile named (unnamed profile)';   Json = '{"name":"(unnamed profile)"}';     IsDefaults = $false; Want = '(unnamed profile)' }
+            @{ Case = 'a profile named profiles.defaults';   Json = '{"name":"profiles.defaults"}';     IsDefaults = $false; Want = 'profiles.defaults' }
+        ) {
+            Get-WTProfileLabel -Entry (ConvertFrom-JsoncText -Json $Json) -IsDefaults:$IsDefaults | Should -BeExactly $Want
+        }
+        It 'labels the profile reset names as keeping the prompt by the same rule' {
+            $s = ConvertFrom-JsoncText -Json '{"profiles":{"list":[{"guid":"{n}","commandline":"pwsh.exe","colorScheme":"probe"}]}}'
+            Get-WTStyledPromptProfile -Settings $s -KnownName 'probe' | Should -BeExactly '(unnamed profile)'
+            $s = ConvertFrom-JsoncText -Json '{"profiles":{"defaults":{"colorScheme":"probe"},"list":[{"name":"PowerShell","commandline":"pwsh.exe","colorScheme":"probe"}]}}'
+            Get-WTStyledPromptProfile -Settings $s -KnownName 'probe' | Should -BeExactly 'profiles.defaults'
+            $s = ConvertFrom-JsoncText -Json '{"profiles":{"list":[{"name":"PowerShell","commandline":"pwsh.exe","colorScheme":"probe"}]}}'
+            Get-WTStyledPromptProfile -Settings $s -KnownName 'probe' | Should -BeExactly 'PowerShell'
+        }
     }
 }
