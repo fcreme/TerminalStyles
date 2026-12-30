@@ -49,3 +49,40 @@ Describe 'Theme studio' {
         }
     }
 }
+
+Describe 'Search and sharing metadata' {
+    It 'publishes a unique title, description and canonical URL for every sitemap entry' {
+        $base = 'https://fcreme.github.io/TerminalStyles/'
+        $titles = @()
+        $descriptions = @()
+        foreach ($url in $map.urlset.url.loc) {
+            $url.StartsWith($base) | Should -BeTrue
+            $file = Join-Path $docs ($url.Substring($base.Length) + 'index.html')
+            $html = [IO.File]::ReadAllText($file)
+            $title = [regex]::Match($html, '<title>([^<]+)</title>').Groups[1].Value
+            $description = [regex]::Match($html, '<meta name="description" content="([^"]+)">').Groups[1].Value
+            $title | Should -Not -BeNullOrEmpty
+            $description | Should -Not -BeNullOrEmpty
+            $titles | Should -Not -Contain $title
+            $descriptions | Should -Not -Contain $description
+            $titles += $title
+            $descriptions += $description
+            $html.Contains('<link rel="canonical" href="' + $url + '">') | Should -BeTrue
+            $html.Contains('property="og:url" content="' + $url + '"') | Should -BeTrue
+            $html.Contains('property="og:title" content="' + $title + '"') | Should -BeTrue
+            $image = [regex]::Match($html, 'property="og:image" content="([^"]+)"').Groups[1].Value
+            $image.StartsWith($base) | Should -BeTrue
+            (Join-Path $docs $image.Substring($base.Length)) | Should -Exist
+            $schema = [regex]::Match($html, '(?s)<script type="application/ld\+json">(.+?)</script>').Groups[1].Value | ConvertFrom-Json
+            $schema.'@context' | Should -Be 'https://schema.org'
+            if ($url -match '/themes/([^/]+)/$') {
+                $name = $Matches[1]
+                $schema.'@type' | Should -Be 'BreadcrumbList'
+                $schema.itemListElement[-1].item | Should -Be $url
+                $html.Contains('href="../../studio/?base=' + $name + '"') | Should -BeTrue
+            } else {
+                $schema.url | Should -Be $url
+            }
+        }
+    }
+}
