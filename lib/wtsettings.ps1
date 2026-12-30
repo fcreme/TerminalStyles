@@ -282,9 +282,10 @@ function Select-StyleThemeFields {
     the ones it skips.
 
     .DESCRIPTION
-    Exactly $script:TStylesThemeFields, the keys Reset-StyleDirect strips, so
-    an apply writes nothing a reset cannot take back (audit #44: every key
-    used to be copied, a commandline included, and reset left it). Matched
+    Exactly $script:TStylesThemeFields, the keys tstyles reset knows on a
+    profile: it removes them again, except a background image tstyles did not
+    install (Get-WTResetBackgroundAction). Audit #44: every key used to be
+    copied, a commandline included, and reset left it. Matched
     case-sensitively, because Windows Terminal's keys are: `TabTitle` is not
     `tabTitle`. A backgroundImage is kept only as the {{BACKGROUND_IMAGE}}
     placeholder, spelled exactly, or a local file (Test-LocalImagePath). Any
@@ -411,7 +412,7 @@ function Write-StyleSettingsNote {
     # Select-StyleThemeFields' reasons, each with the sentence that is true of it.
     $tail = [ordered]@{
         'tstyles reset could not take it back' =
-            '. A style sets only what tstyles reset can take back off a profile.'
+            '. A style sets only the keys tstyles reset knows on a profile: it removes them again, except a background image tstyles did not install.'
         'not a file on this computer' =
             ', which is not a file on this computer.'
         'a placeholder tstyles does not fill' =
@@ -1786,6 +1787,62 @@ function Get-WTShownBackground {
     }
 }
 
+function Get-WTResetBackgroundAction {
+    <#
+    .SYNOPSIS
+    What a reset does with a resolved target's four background keys, and with
+    the image tstyles put on profiles.defaults.
+
+    .DESCRIPTION
+    Returns @{ Strip; Kept; ClearDefaults }. Reset-StyleDirect follows it, and
+    Get-StyleDeletePlan asks it of the target the reset will go to, for the
+    RESET line it shows before asking: the rule exists once, so the listing
+    and the reset cannot disagree.
+
+    Strip is true when the image the profile shows (Get-WTShownBackground: its
+    own, else the one it inherits from profiles.defaults) is one tstyles
+    installed, when no image is shown, or when the entry's own colorScheme is
+    the creator's preview. "No image is shown" is judged on the path, not on
+    where it came from, so an own backgroundImage of '', which shadows the
+    inherited one, shows none, and companion keys with no image go too.
+    Test-ManagedBackgroundPath stays the only proof that an image is tstyles'.
+    The creator clause is its one stated exception: `tstyles create` previews
+    the user's own picture on the profile (Write-CreatorPreview passes it as
+    -BackgroundImage), a session that dies before restoring leaves it there,
+    and reset is the documented way to clear what that preview left
+    (Test-TerminalStylesSchemeName).
+
+    Kept is the image the profile shows, when the keys stay and the entry
+    holds at least one of them: its own image, or the inherited one when it
+    carries only companion keys. Otherwise $null, so a profile holding none of
+    the four names nothing.
+
+    ClearDefaults is true when the target is a profile, profiles.defaults
+    holds an image tstyles installed, and the entry is left with no image of
+    its own: its keys are stripped, or it never had a backgroundImage. Never
+    for the defaults target, whose own image is Strip's to decide.
+
+    Pure: reads only, and never throws. -ResolvedTarget is
+    Resolve-WTProfileTarget's result, so it is untyped, as on
+    Get-WTStyleHolder.
+    #>
+    [CmdletBinding()]
+    param([AllowNull()]$Settings, [Parameter(Mandatory)]$ResolvedTarget)
+
+    $entry = $ResolvedTarget.Entry
+    $shown = Get-WTShownBackground -Settings $Settings -ResolvedTarget $ResolvedTarget
+    $own = @($script:TStylesBgFields | Where-Object { $null -ne $entry -and $entry.PSObject.Properties.Match($_).Count -gt 0 })
+    $scheme = $null
+    if ($null -ne $entry -and $entry.PSObject.Properties.Match('colorScheme').Count -gt 0) { $scheme = [string]$entry.colorScheme }
+    $creator = Test-WTSchemeNameEqual -A $scheme -B $script:CreatorPreviewName
+    $strip = [bool]($shown.Managed -or [string]::IsNullOrWhiteSpace([string]$shown.Path) -or $creator)
+    $kept = $null
+    if (-not $strip -and $own.Count -gt 0) { $kept = [string]$shown.Path }
+    $clear = [bool]((-not $ResolvedTarget.IsDefaults) -and $shown.DefaultsManaged -and
+                    ($strip -or -not ($own -ccontains 'backgroundImage')))
+    return @{ Strip = $strip; Kept = $kept; ClearDefaults = $clear }
+}
+
 function Merge-StyleIntoSettings {
     param(
         $Settings,
@@ -1831,7 +1888,7 @@ function Merge-StyleIntoSettings {
     $themePath = Join-Path $StyleDir 'theme.json'
     if (-not (Test-Path -LiteralPath $themePath)) { return $Settings }
     $theme = Read-StyleJson -StyleDir $StyleDir -FileName 'theme.json'
-    # Only what reset takes back (audit #44). Nothing left to write is the
+    # Only the keys reset knows (audit #44). Nothing left to write is the
     # no-theme.json case above: the scheme would be referenced by nothing.
     $picked = Select-StyleThemeFields -Theme $theme -SchemeName ([string]$scheme.name)
     if ($picked.Fields.Count -eq 0) { return $Settings }

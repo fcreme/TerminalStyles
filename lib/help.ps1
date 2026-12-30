@@ -155,9 +155,14 @@ function Get-TerminalStyleHelpData {
             Keys = @(); Examples = @('tstyles random')
         }
         [pscustomobject]@{
-            Name = 'reset'; Usage = 'reset [-Target <name>]'; Summary = 'Revert a profile to its unstyled default'
-            Detail = @("Strips the colors, cursor, font, opacity, and background a style added",
-                       "to the target profile. The inverse of applying a style.",
+            Name = 'reset'; Usage = 'reset [-Target <name>]'; Summary = 'Take a style off a profile'
+            Detail = @("Takes a style off the target profile. On Windows Terminal it removes",
+                       "the colour scheme, tab title, tab colour, cursor, acrylic, opacity,",
+                       "retro effect, font and padding keys whatever their value, a face set",
+                       "with 'tstyles font' included, and the background only when tstyles",
+                       "installed that image, no image shows, or a 'tstyles create' preview",
+                       "left it there. It does not bring back what a style replaced: the",
+                       "first copy, settings.json.bak-<timestamp>, may still have it.",
                        "",
                        "On Windows Terminal every PowerShell tab shares one prompt. Your own",
                        "comes back once no profile that runs PowerShell, and not",
@@ -188,8 +193,9 @@ function Get-TerminalStyleHelpData {
                        "alone.",
                        "",
                        "A profile also inherits from profiles.defaults. A background image",
-                       "this tool put THERE is cleared along with the profile -- which",
-                       "removes it from every profile inheriting it, so the command says so.",
+                       "this tool put THERE is cleared along with the profile only when the",
+                       "profile is left with no image of its own -- which removes it from",
+                       "every profile inheriting it, so the command says so.",
                        "An inherited colorScheme is left alone for the same reason it would",
                        "be removed: it belongs to every profile, not the one you named. Reset",
                        "names it and points at 'tstyles reset -Target defaults'. A profile",

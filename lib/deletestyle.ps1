@@ -454,6 +454,7 @@ function Get-StyleDeletePlan {
         Children = @(); BackgroundChildren = @(); KeptCache = $null; KeptProfile = $null
         ReapplyChild = $null; ReapplyTarget = $Target; ReapplyKeepPrompt = $false
         ReapplyMayClearDefaultsImage = $false
+        ResetKeepsBackground = $null; ResetClearsDefaultsImage = $false
         TrashPath = $null; Consequence = $null; SweepTargets = @()
         ErasesOwnCopy = $false
     }
@@ -554,6 +555,24 @@ function Get-StyleDeletePlan {
         # it goes back on defaults.
         if ($plan.RevealDir -and $plan.StyleHolder -ne 'defaults') {
             $plan.ReapplyMayClearDefaultsImage = & $mayClearDefaultsImage $held
+        }
+        # What the reset will do with the background of the target it goes to,
+        # for the RESET line to say before it asks: the image that profile
+        # shows stays when tstyles did not install it (ResetKeepsBackground),
+        # and the image tstyles put on profiles.defaults goes with a profile
+        # left with no image of its own (ResetClearsDefaultsImage). Asked of
+        # the reset's own rule (Get-WTResetBackgroundAction), on the holder's
+        # parse. Only where a RESET line is printed: a shadow's name survives,
+        # so it is re-applied instead. The entry's target is the one the reset
+        # goes to: -Target as given, or the profile it picks without one,
+        # which is the one the holder worked out.
+        if (-not $plan.RevealDir -and $plan.StyleHolder -in @('entry', 'defaults')) {
+            $resetFor = if ($plan.StyleHolder -eq 'defaults') {
+                Resolve-WTProfileTarget -Settings $held.Settings -TargetName 'defaults'
+            } else { $held.Resolved }
+            $resetBg = Get-WTResetBackgroundAction -Settings $held.Settings -ResolvedTarget $resetFor
+            $plan.ResetKeepsBackground = $resetBg.Kept
+            $plan.ResetClearsDefaultsImage = $resetBg.ClearDefaults
         }
     }
 
@@ -750,8 +769,13 @@ function Show-StyleDeletePlan {
 
     # The clear of the image tstyles put on profiles.defaults, named before it
     # happens: a re-apply that writes no image of its own takes it off every
-    # profile inheriting it (ReapplyMayClearDefaultsImage), and says so after.
+    # profile inheriting it (ReapplyMayClearDefaultsImage), and so does the
+    # reset of a profile it leaves with no image of its own
+    # (ResetClearsDefaultsImage); both say so after. One string for both lines.
     $clearsDefaultsImage = 'the background image tstyles put on profiles.defaults is cleared too, and every profile inheriting it loses it'
+    # A background the reset keeps (ResetKeepsBackground) means it does not
+    # leave the profile at its unstyled default, so that line says what it does.
+    $keepsBackground = 'its background image stays: tstyles did not install it'
     $reapplyClause = ''
     if ($Plan.ReapplyMayClearDefaultsImage) { $reapplyClause = '; if it writes no image of its own, ' + $clearsDefaultsImage }
 
@@ -769,6 +793,8 @@ function Show-StyleDeletePlan {
     if ($Plan.WasActive) {
         if ($Plan.StyleHolder -eq 'defaults' -and $Plan.RevealDir) {
             Write-Host "  - RE-APPLY the bundled '$($Plan.Name)' to profiles.defaults now, because yours is the active style there" -ForegroundColor Yellow
+        } elseif ($Plan.StyleHolder -eq 'defaults' -and $Plan.ResetKeepsBackground) {
+            Write-Host ("  - RESET profiles.defaults to take the style off it, because '$($Plan.Name)' is active there -- every profile inheriting it loses the style; " + $keepsBackground) -ForegroundColor Yellow
         } elseif ($Plan.StyleHolder -eq 'defaults') {
             Write-Host "  - RESET profiles.defaults to its unstyled default, because '$($Plan.Name)' is active there -- every profile inheriting it loses the style" -ForegroundColor Yellow
         } elseif ($Plan.StyleHolder -eq 'neither' -and -not $Plan.RevealDir) {
@@ -786,6 +812,10 @@ function Show-StyleDeletePlan {
             Write-Host "  - RESET this WezTerm tab to your own look, and new tabs open unstyled, because '$($Plan.Name)' is the style here" -ForegroundColor Yellow
         } elseif ($Plan.RevealDir) {
             Write-Host ("  - RE-APPLY the bundled '$($Plan.Name)' now, because yours is the active style" + $reapplyClause) -ForegroundColor Yellow
+        } elseif ($Plan.ResetKeepsBackground) {
+            Write-Host ("  - RESET the terminal to take the style off it, because '$($Plan.Name)' is active; " + $keepsBackground) -ForegroundColor Yellow
+        } elseif ($Plan.ResetClearsDefaultsImage) {
+            Write-Host ("  - RESET the terminal to its unstyled default, because '$($Plan.Name)' is active; " + $clearsDefaultsImage) -ForegroundColor Yellow
         } else {
             Write-Host "  - RESET the terminal to its unstyled default, because '$($Plan.Name)' is active" -ForegroundColor Yellow
         }

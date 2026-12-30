@@ -971,6 +971,101 @@ Describe 'deleting the active style that lives on profiles.defaults resets profi
     }
 }
 
+# The RESET line is the consent the delete asks for, so it says what the reset
+# it runs will keep of a background and what it clears with the profile. The
+# plan reads both from the helper the reset itself asks
+# (Get-WTResetBackgroundAction), on the parse it already made.
+Describe 'the delete listing says what the reset keeps of a background, and what it clears' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            script:Initialize-ActiveStyleFixture
+
+            Mock Get-TerminalKind             { 'WindowsTerminal' }
+            Mock Find-WTSettingsPath          { $script:fakeSettings }
+            Mock Get-CurrentWTProfileName     { 'PS' }
+            Mock Show-UpdateNoticeIfAvailable {}
+            Mock Confirm-Action               { $false }
+
+            # Shaped for the engine running the test, as at
+            # Reset-StyleDirect.Tests.ps1:417-419.
+            $script:theirs = if ([System.IO.Path]::DirectorySeparatorChar -eq '\') {
+                                 'C:\Users\me\Pictures\wallpaper.png'
+                             } else { '/Users/me/Pictures/wallpaper.png' }
+            # The fixture's root is both the module root and the data root.
+            $script:ours = Join-Path $script:root 'styles/eva/background.gif'
+
+            function script:Set-PSBackground([string]$Image, [string]$DefaultsImage) {
+                $s = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)))
+                if ($Image) {
+                    $ps = @($s.profiles.list | Where-Object { [string]$_.name -ceq 'PS' })[0]
+                    $ps | Add-Member -NotePropertyName backgroundImage -NotePropertyValue $Image -Force
+                    $ps | Add-Member -NotePropertyName backgroundImageOpacity -NotePropertyValue 0.3 -Force
+                    $ps | Add-Member -NotePropertyName backgroundImageStretchMode -NotePropertyValue 'fill' -Force
+                }
+                if ($DefaultsImage) {
+                    $s.profiles | Add-Member -NotePropertyName defaults -Force -NotePropertyValue (
+                        [pscustomobject]@{ backgroundImage = $DefaultsImage; backgroundImageOpacity = 0.35 })
+                }
+                [System.IO.File]::WriteAllText($script:fakeSettings, ($s | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+            }
+        }
+        AfterEach { script:Restore-ActiveStyleFixture }
+
+        It 'plans to keep an image tstyles did not install, and its RESET line says it stays' {
+            script:Set-PSBackground -Image $script:theirs -DefaultsImage $script:ours
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.WasActive | Should -BeTrue -Because 'otherwise no RESET line is printed and this measures nothing'
+            $plan.StyleHolder | Should -BeExactly 'entry'
+            $plan.ResetKeepsBackground | Should -BeExactly $script:theirs
+            $plan.ResetClearsDefaultsImage | Should -BeFalse
+            $lines = @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" })
+            @($lines | Where-Object { $_ -ceq "  - RESET the terminal to take the style off it, because 'mine' is active; its background image stays: tstyles did not install it" }).Count | Should -Be 1
+            @($lines | Where-Object { $_ -ceq "  - RESET the terminal to its unstyled default, because 'mine' is active" }).Count | Should -Be 0
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly -Because 'the plan parses settings.json once, in Get-StyleDeleteHolder'
+        }
+        It 'plans to clear the image tstyles put on profiles.defaults off a profile left with none, and says so' {
+            script:Set-PSBackground -DefaultsImage $script:ours
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.StyleHolder | Should -BeExactly 'entry'
+            $plan.ResetClearsDefaultsImage | Should -BeTrue
+            $plan.ResetKeepsBackground | Should -BeNullOrEmpty
+            @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" } | Where-Object { $_ -ceq "  - RESET the terminal to its unstyled default, because 'mine' is active; the background image tstyles put on profiles.defaults is cleared too, and every profile inheriting it loses it" }).Count | Should -Be 1
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+        }
+        It 'then keeps that image when the delete runs, as its listing said' {
+            script:Set-PSBackground -Image $script:theirs
+            Mock Confirm-Action { $true }
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' 6>&1 | Out-Null
+            $ps = @((ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)))).profiles.list)[0]
+            $ps.backgroundImage | Should -BeExactly $script:theirs
+            $ps.backgroundImageOpacity | Should -Be 0.3
+            $ps.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+            $ps.PSObject.Properties.Match('opacity').Count | Should -Be 0
+            Should -Invoke Confirm-Action -Times 1 -Exactly
+            Should -Invoke Find-WTSettingsPath -Times 2 -Exactly
+        }
+        It 'plans to keep an image the user set on profiles.defaults, and its RESET profiles.defaults line says it stays' {
+            $obj = [pscustomobject]@{
+                schemes  = @([pscustomobject]@{ name = 'mine' })
+                profiles = [pscustomobject]@{
+                    defaults = [pscustomobject]@{ colorScheme = 'mine'; backgroundImage = $script:theirs; backgroundImageOpacity = 0.3 }
+                    list     = @([pscustomobject]@{ name = 'PS'; guid = '{x}' })
+                }
+            }
+            [System.IO.File]::WriteAllText($script:fakeSettings, ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.WasActive | Should -BeTrue -Because 'otherwise no RESET line is printed and this measures nothing'
+            $plan.StyleHolder | Should -BeExactly 'defaults'
+            $plan.ResetKeepsBackground | Should -BeExactly $script:theirs
+            $plan.ResetClearsDefaultsImage | Should -BeFalse
+            $lines = @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" })
+            @($lines | Where-Object { $_ -ceq "  - RESET profiles.defaults to take the style off it, because 'mine' is active there -- every profile inheriting it loses the style; its background image stays: tstyles did not install it" }).Count | Should -Be 1
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+            Should -Invoke Confirm-Action -Times 0 -Exactly -Because 'a delete plan only lists; it never asks'
+        }
+    }
+}
+
 Describe 'delete asks which profile holds the style by the exact scheme name' {
     InModuleScope TerminalStyles {
         BeforeEach {

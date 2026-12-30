@@ -78,13 +78,14 @@ on the `gifs` branch, and the maintainer curates what gets bundled.
   without it gets neither written, and the apply names the one it left
   out. With neither available no image is written: one tstyles installed
   is cleared, and one the user set stays. Only the keys `tstyles reset`
-  takes back off a Windows Terminal profile are applied: `colorScheme`,
+  knows on a Windows Terminal profile are applied: `colorScheme`,
   `tabTitle`, `tabColor`, `cursorShape`, `useAcrylic`, `opacity`,
   `experimental.retroTerminalEffect`, `font`, `padding`, `backgroundImage`,
   `backgroundImageOpacity`, `backgroundImageStretchMode` and
-  `backgroundImageAlignment`, spelled exactly so. Any other key, and a
-  `backgroundImage` that is a network path or a URL rather than a file on
-  this computer, is skipped, and the apply names it.
+  `backgroundImageAlignment`, spelled exactly so. Reset removes them again,
+  except a background image TerminalStyles did not install, which it keeps.
+  Any other key, and a `backgroundImage` that is a network path or a URL
+  rather than a file on this computer, is skipped, and the apply names it.
 - A style whose **scheme.json** or **theme.json** will not parse is listed
   as unreadable and refused before anything is written, with a message
   naming the file.

@@ -1,5 +1,5 @@
 # Which theme.json fields a style may put on a Windows Terminal profile (audit
-# #44): exactly the keys tstyles reset takes back off one
+# #44): exactly the keys tstyles reset knows on one
 # ($script:TStylesThemeFields), matched case-sensitively as Windows Terminal
 # matches them, and a backgroundImage only as the placeholder or a file on this
 # computer. Everything else is skipped, and the apply names it once.
@@ -201,7 +201,7 @@ Describe 'Write-StyleSettingsNote' {
         It 'names the keys reset could not take back, after a write' {
             $s = @((& $script:skip 'commandline' $script:resetReason), (& $script:skip 'elevate' $script:resetReason))
             & $script:say (& $script:payload $true $null $false $s) | Should -Be @(
-                '  Not applied from theme.json: commandline, elevate. A style sets only what tstyles reset can take back off a profile.')
+                '  Not applied from theme.json: commandline, elevate. A style sets only the keys tstyles reset knows on a profile: it removes them again, except a background image tstyles did not install.')
         }
 
         It "gives a skipped background its own reason, not reset's" {
@@ -219,7 +219,7 @@ Describe 'Write-StyleSettingsNote' {
         It 'says nothing was written when nothing was' {
             $s = @(& $script:skip 'commandline' $script:resetReason)
             & $script:say (& $script:payload $false $null $true $s) | Should -Be @(
-                '  Not applied from theme.json: commandline. A style sets only what tstyles reset can take back off a profile.'
+                '  Not applied from theme.json: commandline. A style sets only the keys tstyles reset knows on a profile: it removes them again, except a background image tstyles did not install.'
                 '  Nothing was written to settings.json.')
         }
 

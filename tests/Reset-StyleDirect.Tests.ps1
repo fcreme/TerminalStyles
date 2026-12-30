@@ -34,7 +34,7 @@ Describe 'Reset-StyleDirect' {
                         name = 'PowerShell'; guid = '{x}'
                         colorScheme = 'eva'; opacity = 80; cursorShape = 'vintage'
                         font = [pscustomobject]@{ face = 'Cascadia Code' }
-                        backgroundImage = 'C:\bg.gif'; tabTitle = 'EVA'
+                        backgroundImage = (Join-Path $script:TStylesModuleRoot 'styles/eva/background.gif'); tabTitle = 'EVA'
                         historySize = 9001
                     })
                 }
@@ -120,7 +120,7 @@ Describe 'Reset-StyleDirect' {
             # padding, cursor, font, wallpaper and tab title through the Windows
             # Terminal UI, never applies a style, runs `tstyles reset` out of
             # curiosity, and every one of those keys is deleted while the command
-            # reports success in green. README.md promises the opposite in as many
+            # reports success in green. README.md promised the opposite in as many
             # words: "Fields you set on the profile by hand are left alone."
             $obj = [pscustomobject]@{
                 schemes  = @([pscustomobject]@{ name = 'eva' })
@@ -630,6 +630,258 @@ Describe 'Reset-StyleDirect compares scheme names exactly' {
             Should -Invoke Write-SettingsFile -Times 1 -Exactly
             @($script:written.schemes | Where-Object { [string]$_.name -ceq 'Forest' }).Count | Should -Be $UserCount
             @($script:written.schemes | Where-Object { [string]$_.name -ceq 'forest' }).Count | Should -Be $StyleCount
+        }
+    }
+}
+
+# `tstyles reset` and a background tstyles did not install (audit s03-2).
+#
+# Reset removed all thirteen $script:TStylesThemeFields whatever their value, so
+# a photo or 'desktopWallpaper' the user had set went with the style, with its
+# opacity and stretch mode, while the refusal said "your own profile settings
+# are left alone". The four background keys now follow the one proof that an
+# image is tstyles' (Test-ManagedBackgroundPath), judged on the image the
+# profile shows, and one helper says what to do with them, for reset and for
+# the delete listing alike.
+Describe 'Get-WTResetBackgroundAction' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:savedData = $script:TStylesDataRoot; $script:savedModule = $script:TStylesModuleRoot; $script:savedCurrent = $script:TStylesCurrent
+            # Path math only: Test-ManagedBackgroundPath measures against these
+            # two roots, and nothing here reads or writes under them.
+            $script:TStylesModuleRoot = Join-Path $TestDrive 'mod'
+            $script:TStylesDataRoot   = Join-Path $TestDrive 'data'
+            # Shaped for the engine running the test, as at :417-419, so the
+            # ownership check compares roots rather than bailing at "not rooted".
+            $script:theirs = if ([System.IO.Path]::DirectorySeparatorChar -eq '\') {
+                                 'C:\Users\me\Pictures\wallpaper.png'
+                             } else { '/Users/me/Pictures/wallpaper.png' }
+            $script:ours = Join-Path $script:TStylesModuleRoot 'styles/eva/background.gif'
+        }
+        AfterEach {
+            $script:TStylesDataRoot = $script:savedData; $script:TStylesModuleRoot = $script:savedModule; $script:TStylesCurrent = $script:savedCurrent
+        }
+
+        # <Own> goes on the target's own entry (the PowerShell profile, or the
+        # defaults block for 'defaults'), as backgroundImage plus
+        # backgroundImageOpacity 0.3, or for 'keys' the opacity alone. <Inh>
+        # goes on profiles.defaults with opacity 0.35. 'empty' is an own
+        # backgroundImage of '': it shadows the inherited image and shows none,
+        # so it counts as no image shown.
+        It '<Name>' -ForEach @(
+            @{ Name = 'keeps an image of the user''s own';                     T = 'PowerShell'; Scheme = 'eva';            Own = 'theirs'; Inh = $null;    Strip = $false; Kept = 'theirs'; Clear = $false }
+            @{ Name = 'strips an image tstyles installed';                    T = 'PowerShell'; Scheme = 'eva';            Own = 'ours';   Inh = $null;    Strip = $true;  Kept = $null;    Clear = $false }
+            @{ Name = 'strips companion keys when no image is shown';         T = 'PowerShell'; Scheme = 'eva';            Own = 'keys';   Inh = $null;    Strip = $true;  Kept = $null;    Clear = $false }
+            @{ Name = 'strips the user''s image a tstyles create preview left'; T = 'PowerShell'; Scheme = 'tstyles create'; Own = 'theirs'; Inh = $null;    Strip = $true;  Kept = $null;    Clear = $false }
+            @{ Name = 'clears tstyles'' image on defaults off a profile left with none'; T = 'PowerShell'; Scheme = 'eva'; Own = $null;    Inh = 'ours';   Strip = $true;  Kept = $null;    Clear = $true }
+            @{ Name = 'leaves tstyles'' image on defaults when the profile keeps its own'; T = 'PowerShell'; Scheme = 'eva'; Own = 'theirs'; Inh = 'ours';   Strip = $false; Kept = 'theirs'; Clear = $false }
+            @{ Name = 'keeps companion keys over the user''s image on defaults, naming it'; T = 'PowerShell'; Scheme = 'eva'; Own = 'keys';   Inh = 'theirs'; Strip = $false; Kept = 'theirs'; Clear = $false }
+            @{ Name = 'names nothing for a profile holding none of the four'; T = 'PowerShell'; Scheme = 'eva';            Own = $null;    Inh = 'theirs'; Strip = $false; Kept = $null;    Clear = $false }
+            @{ Name = 'keeps the user''s image on defaults itself';           T = 'defaults';   Scheme = 'eva';            Own = 'theirs'; Inh = $null;    Strip = $false; Kept = 'theirs'; Clear = $false }
+            @{ Name = 'strips tstyles'' image on defaults itself';            T = 'defaults';   Scheme = 'eva';            Own = 'ours';   Inh = $null;    Strip = $true;  Kept = $null;    Clear = $false }
+            @{ Name = 'strips an own empty image, which shows none, and clears tstyles'' image on defaults behind it'; T = 'PowerShell'; Scheme = 'eva'; Own = 'empty'; Inh = 'ours'; Strip = $true; Kept = $null; Clear = $true }
+            @{ Name = 'strips an own empty image over the user''s image on defaults, and leaves that one'; T = 'PowerShell'; Scheme = 'eva'; Own = 'empty'; Inh = 'theirs'; Strip = $true; Kept = $null; Clear = $false }
+        ) {
+            $paths = @{ theirs = $script:theirs; ours = $script:ours; empty = '' }
+            $ps = [ordered]@{ name = 'PowerShell'; guid = '{x}'; colorScheme = $Scheme }
+            $dflt = [ordered]@{}
+            $ownOn = $ps
+            if ($T -ceq 'defaults') { $ownOn = $dflt }
+            if ($Own) {
+                if ($Own -cne 'keys') { $ownOn.backgroundImage = $paths[$Own] }
+                $ownOn.backgroundImageOpacity = 0.3
+            }
+            if ($Inh) { $dflt.backgroundImage = $paths[$Inh]; $dflt.backgroundImageOpacity = 0.35 }
+            $s = ConvertFrom-JsoncText -Json ([ordered]@{ profiles = [ordered]@{ defaults = $dflt; list = @($ps) } } | ConvertTo-Json -Depth 8)
+            $r = Get-WTResetBackgroundAction -Settings $s -ResolvedTarget (Resolve-WTProfileTarget -Settings $s -TargetName $T)
+            $r.Strip | Should -Be $Strip
+            if ($Kept) { $r.Kept | Should -BeExactly $paths[$Kept] } else { $r.Kept | Should -BeNullOrEmpty }
+            $r.ClearDefaults | Should -Be $Clear
+        }
+    }
+}
+
+Describe 'Reset-StyleDirect keeps a background tstyles did not install' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:savedData = $script:TStylesDataRoot; $script:savedModule = $script:TStylesModuleRoot; $script:savedCurrent = $script:TStylesCurrent
+            # The sandbox of Select-StyleThemeFields.Tests.ps1's apply-and-reset
+            # Describe: fresh roots under $TestDrive, a style eva there, and the
+            # real Write-SettingsFile, so the reset reads what the apply wrote.
+            $script:enc = [System.Text.UTF8Encoding]::new($false)
+            $script:TStylesModuleRoot = Join-Path $TestDrive ('mod-'  + [guid]::NewGuid().ToString('n'))
+            $script:TStylesDataRoot   = Join-Path $TestDrive ('data-' + [guid]::NewGuid().ToString('n'))
+            New-Item -ItemType Directory -Path $script:TStylesDataRoot -Force | Out-Null
+            $script:TStylesCurrent    = Join-Path $script:TStylesDataRoot 'current-style.ps1'
+
+            $script:styleDir = Join-Path (Join-Path $script:TStylesModuleRoot 'styles') 'eva'
+            New-Item -ItemType Directory -Path $script:styleDir -Force | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $script:styleDir 'scheme.json'),
+                '{"name":"eva","background":"#000000","foreground":"#ffffff"}', $script:enc)
+            [System.IO.File]::WriteAllText((Join-Path $script:styleDir 'theme.json'),
+                '{"colorScheme":"eva","opacity":90,"backgroundImage":"{{BACKGROUND_IMAGE}}","backgroundImageOpacity":0.5,"backgroundImageStretchMode":"uniformToFill"}', $script:enc)
+
+            $script:fakeSettings = Join-Path $script:TStylesDataRoot 'bg-settings.json'
+
+            Mock Find-WTSettingsPath           { $script:fakeSettings }
+            Mock Get-TerminalKind              { 'WindowsTerminal' }
+            Mock Get-CurrentWTProfileName      { 'PowerShell' }
+            Mock Get-TerminalStylesInstallKind { 'Bootstrap' }
+            Mock Show-UpdateNoticeIfAvailable  {}
+            Mock Get-StyleBundledBackground    { $null }
+            $script:out = [System.Collections.ArrayList]::new()
+            Mock Write-Host { [void]$script:out.Add("$Object") }
+            Mock Confirm-Action { $false }
+
+            $script:theirs = if ([System.IO.Path]::DirectorySeparatorChar -eq '\') {
+                                 'C:\Users\me\Pictures\wallpaper.png'
+                             } else { '/Users/me/Pictures/wallpaper.png' }
+            $script:ours = Join-Path $script:TStylesModuleRoot 'styles/eva/background.gif'
+
+            # Profile PowerShell carrying -Entry's keys, and a defaults block of
+            # -Defaults' when given. Both schemes are defined, so a reset that
+            # strips the profile has a scheme to sweep.
+            function script:Write-BgFixture {
+                param($Entry, $Defaults)
+                $ps = [ordered]@{ name = 'PowerShell'; guid = '{x}' }
+                foreach ($k in @($Entry.Keys)) { $ps[$k] = $Entry[$k] }
+                $profilesBlock = [ordered]@{}
+                if ($null -ne $Defaults) { $profilesBlock.defaults = [pscustomobject]$Defaults }
+                $profilesBlock.list = @([pscustomobject]$ps)
+                $obj = [pscustomobject]@{
+                    schemes  = @([pscustomobject]@{ name = 'eva' }, [pscustomobject]@{ name = 'tstyles create' })
+                    profiles = [pscustomobject]$profilesBlock
+                }
+                [System.IO.File]::WriteAllText($script:fakeSettings, ($obj | ConvertTo-Json -Depth 32), $script:enc)
+            }
+            function script:Get-BgSettings {
+                ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:fakeSettings, $script:enc))
+            }
+            function script:Get-BgEntry {
+                @((script:Get-BgSettings).profiles.list | Where-Object { [string]$_.name -ceq 'PowerShell' })[0]
+            }
+        }
+        AfterEach {
+            $script:TStylesDataRoot = $script:savedData; $script:TStylesModuleRoot = $script:savedModule; $script:TStylesCurrent = $script:savedCurrent
+        }
+
+        It 'keeps <Name>, which tstyles did not install, with its opacity and stretch mode' -ForEach @(
+            @{ Name = 'an image of the user''s own'; Keyword = $false }, @{ Name = 'desktopWallpaper'; Keyword = $true }
+        ) {
+            $image = if ($Keyword) { 'desktopWallpaper' } else { $script:theirs }
+            script:Write-BgFixture -Entry ([ordered]@{ backgroundImage = $image; backgroundImageOpacity = 0.3; backgroundImageStretchMode = 'fill' })
+            Apply-StyleDirect -StyleName 'eva' -Target 'PowerShell'
+            $e = script:Get-BgEntry
+            $e.colorScheme | Should -BeExactly 'eva' -Because 'the premise: the apply styled the profile'
+            $e.backgroundImage | Should -BeExactly $image -Because 'the premise: an apply offering no image leaves the user''s'
+            $e.backgroundImageOpacity | Should -Be 0.3
+            $e.backgroundImageStretchMode | Should -BeExactly 'fill'
+            $script:out.Clear()
+
+            Reset-StyleDirect -Target 'PowerShell'
+
+            $e = script:Get-BgEntry
+            $e.backgroundImage | Should -BeExactly $image
+            $e.backgroundImageOpacity | Should -Be 0.3
+            $e.backgroundImageStretchMode | Should -BeExactly 'fill'
+            $e.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+            $e.PSObject.Properties.Match('opacity').Count | Should -Be 0 -Because 'the nine other keys go as before'
+            @($script:out | Where-Object { $_ -ceq "  Took the style off 'PowerShell'." }).Count | Should -Be 1
+            @($script:out | Where-Object { $_ -ceq ('  Left its background as it is: the image it shows, ' + $image + ', is not one tstyles installed.') }).Count | Should -Be 1
+            @($script:out | Where-Object { $_ -ceq "  Reset 'PowerShell' to its unstyled default." -or $_ -ceq "  Stripped every TerminalStyles field from 'PowerShell'." }).Count | Should -Be 0
+            Should -Invoke Find-WTSettingsPath -Times 2 -Exactly
+            Should -Invoke Get-StyleBundledBackground -Times 1 -Exactly
+            Should -Invoke Confirm-Action -Times 0 -Exactly
+        }
+
+        # These pass before the change too: they guard the strip that stays.
+        It 'strips the background when <Name>' -ForEach @(
+            @{ Name = 'the image it shows is one tstyles installed';        Scheme = 'eva';            Image = 'ours' }
+            @{ Name = 'it shows no image';                                   Scheme = 'eva';            Image = $null }
+            @{ Name = 'a tstyles create preview left the user''s image';     Scheme = 'tstyles create'; Image = 'theirs' }
+        ) {
+            $entry = [ordered]@{ colorScheme = $Scheme; backgroundImageOpacity = 0.3; backgroundImageStretchMode = 'fill' }
+            if ($Image) { $entry.backgroundImage = @{ ours = $script:ours; theirs = $script:theirs }[$Image] }
+            script:Write-BgFixture -Entry $entry
+            Reset-StyleDirect -Target 'PowerShell'
+            $e = script:Get-BgEntry
+            @($script:TStylesBgFields | Where-Object { $e.PSObject.Properties.Match($_).Count -gt 0 }).Count | Should -Be 0
+            $e.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+            @($script:out | Where-Object { $_ -ceq "  Reset 'PowerShell' to its unstyled default." }).Count | Should -Be 1
+            @($script:out | Where-Object { $_ -ceq "  Took the style off 'PowerShell'." }).Count | Should -Be 0
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+            Should -Invoke Get-StyleBundledBackground -Times 0 -Exactly
+        }
+
+        It 'leaves the image tstyles put on profiles.defaults, and says nothing of it, when the profile keeps its own' {
+            Write-WTDefaultsBackgroundClearedNote
+            $note = @($script:out | ForEach-Object { $_ }); $script:out.Clear()
+            $note.Count | Should -Be 2 -Because 'control: the printer this compares against'
+            script:Write-BgFixture -Entry ([ordered]@{ colorScheme = 'eva'; backgroundImage = $script:theirs; backgroundImageOpacity = 0.3 }) `
+                -Defaults ([ordered]@{ backgroundImage = $script:ours; backgroundImageOpacity = 0.35
+                                       backgroundImageStretchMode = 'uniformToFill'; backgroundImageAlignment = 'center' })
+            Reset-StyleDirect -Target 'PowerShell'
+            $s = script:Get-BgSettings
+            $s.profiles.defaults.backgroundImage | Should -BeExactly $script:ours
+            @($script:TStylesBgFields | Where-Object { $s.profiles.defaults.PSObject.Properties.Match($_).Count -gt 0 }).Count | Should -Be 4
+            (script:Get-BgEntry).backgroundImage | Should -BeExactly $script:theirs
+            (script:Get-BgEntry).PSObject.Properties.Match('colorScheme').Count | Should -Be 0 -Because 'the premise: the reset ran; a refused one passes every other line here'
+            @($script:out | Where-Object { $_ -ceq "  Took the style off 'PowerShell'." }).Count | Should -Be 1
+            @($script:out | Where-Object { $note -ccontains $_ }).Count | Should -Be 0
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+        }
+
+        It 'says a profile it refuses was not touched, and promises nothing about the user''s settings' {
+            script:Write-BgFixture -Entry ([ordered]@{ colorScheme = 'someone-elses'; backgroundImage = $script:theirs; opacity = 60 })
+            $before = [System.IO.File]::ReadAllBytes($script:fakeSettings)
+            Reset-StyleDirect -Target 'PowerShell'
+            ([System.IO.File]::ReadAllBytes($script:fakeSettings) -join ',') | Should -BeExactly ($before -join ',')
+            @($script:out | Where-Object { $_ -ceq '  Reset changes a profile only when its colorScheme shows a style put it there; nothing here was touched.' }).Count | Should -Be 1
+            @($script:out | Where-Object { $_.Contains('left alone') }).Count | Should -Be 0
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+        }
+
+        # Review Focus 2: an image given with -BackgroundImage is the user's own
+        # file when it sits outside tstyles' folders, and tstyles' when it sits
+        # under them. Nested Join-Path, so Windows gets one kind of separator.
+        It 'after an apply with -BackgroundImage outside tstyles'' folders, reset keeps that image' {
+            $image = Join-Path (Join-Path $TestDrive ('pics-' + [guid]::NewGuid().ToString('n'))) 'mine.png'
+            [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $image))
+            [System.IO.File]::WriteAllBytes($image, [byte[]](0x89, 0x50, 0x4E, 0x47))
+            script:Write-BgFixture -Entry ([ordered]@{})
+            Apply-StyleDirect -StyleName 'eva' -Target 'PowerShell' -BackgroundImage $image -BackgroundImageProvided $true
+            (script:Get-BgEntry).backgroundImage | Should -BeExactly $image -Because 'the premise: the apply wrote the image it was given'
+            $script:out.Clear()
+
+            Reset-StyleDirect -Target 'PowerShell'
+
+            $e = script:Get-BgEntry
+            $e.backgroundImage | Should -BeExactly $image
+            $e.backgroundImageOpacity | Should -Be 0.5
+            $e.backgroundImageStretchMode | Should -BeExactly 'uniformToFill'
+            $e.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+            @($script:out | Where-Object { $_ -ceq "  Took the style off 'PowerShell'." }).Count | Should -Be 1
+            @($script:out | Where-Object { $_ -ceq ('  Left its background as it is: the image it shows, ' + $image + ', is not one tstyles installed.') }).Count | Should -Be 1
+            Should -Invoke Find-WTSettingsPath -Times 2 -Exactly
+        }
+
+        It 'after an apply with -BackgroundImage under the data root''s cache, reset removes that image' {
+            $image = Join-Path (Join-Path (Join-Path $script:TStylesDataRoot 'cache') 'eva') 'background.gif'
+            [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $image))
+            [System.IO.File]::WriteAllBytes($image, [byte[]](0x47, 0x49, 0x46))
+            script:Write-BgFixture -Entry ([ordered]@{})
+            Apply-StyleDirect -StyleName 'eva' -Target 'PowerShell' -BackgroundImage $image -BackgroundImageProvided $true
+            (script:Get-BgEntry).backgroundImage | Should -BeExactly $image -Because 'the premise: the apply wrote the image it was given'
+            $script:out.Clear()
+
+            Reset-StyleDirect -Target 'PowerShell'
+
+            $e = script:Get-BgEntry
+            foreach ($k in 'backgroundImage', 'backgroundImageOpacity', 'backgroundImageStretchMode', 'colorScheme') {
+                $e.PSObject.Properties.Match($k).Count | Should -Be 0 -Because $k
+            }
+            @($script:out | Where-Object { $_ -ceq "  Reset 'PowerShell' to its unstyled default." }).Count | Should -Be 1
+            Should -Invoke Find-WTSettingsPath -Times 2 -Exactly
         }
     }
 }

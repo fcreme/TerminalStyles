@@ -108,11 +108,13 @@ It prints no success line and leaves the style record and your prompt as
 they were; the `.bak` it has just taken is a copy of the file as it still
 is.
 
-`tstyles reset` is not a substitute: it removes the fields a style
-added, but it cannot put back what the style overwrote — your own
-`colorScheme`, your `font.face`, or the JSONC comments a successful
-apply drops when it re-serializes the file. The two copies are the route
-back to those: the `.bak` until the next command that writes the file, and
+`tstyles reset` is not a substitute: it removes the keys a style may set,
+a value you set yourself for one of them included, and it cannot put back
+what the style overwrote — your own `colorScheme`, your `font.face`, or the
+JSONC comments a successful apply drops when it re-serializes the file. It
+keeps a background image TerminalStyles did not install, unless a
+`tstyles create` preview left it there. The two copies are the route back
+to the rest: the `.bak` until the next command that writes the file, and
 the first copy for as long as you keep it.
 
 The picker and the tuner do not need either copy to undo a preview: Esc

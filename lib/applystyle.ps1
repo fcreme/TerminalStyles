@@ -1957,14 +1957,21 @@ function Write-WTDefaultsClearHint {
 }
 
 function Reset-StyleDirect {
-    # `tstyles reset [-Target <name>]` -- revert a WT profile to its unstyled
-    # default: strip the fields TerminalStyles writes, remove the now-orphan
-    # color scheme, and clear current-style.ps1 (restore the user's prompt) --
-    # for `tstyles reset`, once no profile that runs PowerShell, nor
-    # profiles.defaults, still wears a style, or the style it stripped when the
-    # prompt is that style's; `tstyles delete` takes it itself -- and the style
-    # record when it is about what was stripped, or nothing wears its style.
-    # Inverse of Apply-StyleDirect. Writes a rolling .bak first.
+    # `tstyles reset [-Target <name>]` -- take the style off a WT profile: strip
+    # the nine keys a style may set besides the background (colorScheme,
+    # tabTitle, tabColor, cursorShape, useAcrylic, opacity, the retro effect,
+    # font and padding) whatever their value, and the four background keys
+    # only when Get-WTResetBackgroundAction says so -- the image the profile
+    # shows is one tstyles installed, it shows none, or a `tstyles create`
+    # preview left it; remove the now-orphan color scheme, and clear
+    # current-style.ps1 (restore the user's prompt) -- for `tstyles reset`,
+    # once no profile that runs PowerShell, nor profiles.defaults, still wears
+    # a style, or the style it stripped when the prompt is that style's;
+    # `tstyles delete` takes it itself -- and the style record when it is about
+    # what was stripped, or nothing wears its style. Not the inverse of an
+    # apply: nothing records what a style replaced, so a value the user had
+    # does not come back (the first copy, settings.json.bak-<timestamp>, may
+    # still have it). Writes a rolling .bak first.
     #
     # Off Windows Terminal there is no Windows Terminal settings.json to strip:
     # the reset is an OSC 104/110-117 packet that hands color control back to
@@ -2019,7 +2026,7 @@ function Reset-StyleDirect {
     }
 
     # Reset needs this note more than apply does, and never had it. The strip
-    # below removes every field an apply may write -- padding, opacity,
+    # below removes the fields an apply may write -- padding, opacity,
     # useAcrylic, cursorShape, font.face and the rest -- off whichever of two
     # same-named profiles the resolver picked, and then reports "Reset '<name>'
     # to its unstyled default." in green. Which one it picked is not something
@@ -2040,7 +2047,7 @@ function Reset-StyleDirect {
     # Windows Terminal settings UI. So `tstyles reset -Target 'PowerShell'` on a
     # profile that had never been styled deleted the user's own acrylic, opacity,
     # padding, cursor shape, font, wallpaper and tab title, and reported
-    # "Reset '<name>' to its unstyled default." in green. README says the
+    # "Reset '<name>' to its unstyled default." in green. README said the
     # opposite in as many words: "Fields you set on the profile by hand are left
     # alone."
     #
@@ -2209,7 +2216,7 @@ function Reset-StyleDirect {
                     if ($byHandLine) { Write-Host $byHandLine -ForegroundColor DarkGray }
                 }
             }
-            Write-Host "  Reset only removes what an apply put there; your own profile settings are left alone." -ForegroundColor DarkGray
+            Write-Host "  Reset changes a profile only when its colorScheme shows a style put it there; nothing here was touched." -ForegroundColor DarkGray
         }
         if ($holder.DefaultsScheme) {
             Write-WTDefaultsClearHint -Scheme $holder.DefaultsScheme -Settings $settings `
@@ -2225,9 +2232,20 @@ function Reset-StyleDirect {
         Write-Host (Get-BackupFailureNote -Reason "$_") -ForegroundColor Yellow
     }
 
-    # Strip every TerminalStyles field that is present on the entry.
+    # What happens to the four background keys, and to the image tstyles put on
+    # profiles.defaults, is one helper's to say (Get-WTResetBackgroundAction),
+    # which the delete listing asks too, so what it promised is what runs.
+    $bgAction = Get-WTResetBackgroundAction -Settings $settings -ResolvedTarget $resolvedTarget
+
+    # Strip the keys a style may set that are present on the entry. The nine
+    # besides the background go whatever their value: nothing records what the
+    # user had there. The four background keys go only when the helper says
+    # Strip. An image tstyles did not install stays, with its opacity, stretch
+    # mode and alignment: it was stripped whatever it was, so the user's photo
+    # or desktopWallpaper went with the style.
     $strippedAny = $false
     foreach ($field in $script:TStylesThemeFields) {
+        if (-not $bgAction.Strip -and ($script:TStylesBgFields -ccontains $field)) { continue }
         if ($entry.PSObject.Properties.Match($field).Count) {
             $entry.PSObject.Properties.Remove($field)
             $strippedAny = $true
@@ -2249,30 +2267,30 @@ function Reset-StyleDirect {
     # background still <dataroot>/styles/eva/background.gif, and the green line
     # printed.
     #
-    # Guarded on the INHERITED value being ours, separately from anything on the
-    # entry: a background the USER set on defaults for every profile is theirs to
-    # keep, which is the guard tests/Background-Carryover.Tests.ps1 pins on the
-    # apply side and is mirrored here.
+    # Guarded by the helper's ClearDefaults: the INHERITED image is one tstyles
+    # installed, and the entry is left with no image of its own -- its keys were
+    # stripped above, or it never had a backgroundImage. A background the USER
+    # set on defaults for every profile is theirs to keep, which is the guard
+    # tests/Background-Carryover.Tests.ps1 pins on the apply side. And an image
+    # the entry keeps shadows the inherited one, so this profile is not showing
+    # it: clearing it then would only take it off every OTHER profile. It was
+    # cleared whatever the entry held.
     #
     # Background fields only, deliberately. The merge confined its rule to the
     # image for a reason -- clearing a key off defaults restyles every profile
     # that inherits it -- and extending that to colorScheme is a bigger blast
     # radius and a separate decision. What an inherited colorScheme gets instead
     # is a sentence in the sign-off below, because the one thing reset may not do
-    # is leave the profile styled and call it plain.
+    # is leave the profile styled and call it plain. The defaults block is
+    # looked up again here for the object to strip; ClearDefaults needs an
+    # image of ours on it, so there is one.
     $clearedDefaultsBg = $false
-    if (-not $resolvedTarget.IsDefaults) {
+    if ($bgAction.ClearDefaults) {
         $inheritedEntry = (Resolve-WTProfileTarget -Settings $settings -TargetName 'defaults').Entry
-        $inheritedBg = if ($inheritedEntry -and
-                           $inheritedEntry.PSObject.Properties.Match('backgroundImage').Count -gt 0) {
-            [string]$inheritedEntry.backgroundImage
-        } else { $null }
-        if ($inheritedEntry -and (Test-ManagedBackgroundPath -Path $inheritedBg)) {
-            foreach ($bgField in $script:TStylesBgFields) {
-                if ($inheritedEntry.PSObject.Properties.Match($bgField).Count -gt 0) {
-                    $inheritedEntry.PSObject.Properties.Remove($bgField)
-                    $clearedDefaultsBg = $true
-                }
+        foreach ($bgField in $script:TStylesBgFields) {
+            if ($inheritedEntry.PSObject.Properties.Match($bgField).Count -gt 0) {
+                $inheritedEntry.PSObject.Properties.Remove($bgField)
+                $clearedDefaultsBg = $true
             }
         }
     }
@@ -2357,7 +2375,14 @@ function Reset-StyleDirect {
     $shownTarget = ConvertTo-VisibleText -Text $Target -SingleLine
 
     Write-Host ""
-    if ($strippedAny) {
+    if ($bgAction.Kept) {
+        # The background stayed, so neither "unstyled default" nor "every
+        # TerminalStyles field" would be true: say what was kept, and why. The
+        # path is the user's, so it is shown, not sent.
+        Write-Host ("  Took the style off '{0}'." -f $shownTarget) -ForegroundColor Green
+        Write-Host ("  Left its background as it is: the image it shows, {0}, is not one tstyles installed." -f
+                    (ConvertTo-VisibleText -Text $bgAction.Kept -SingleLine)) -ForegroundColor DarkGray
+    } elseif ($strippedAny) {
         if ($inheritedScheme) {
             Write-Host ("  Stripped every TerminalStyles field from '{0}'." -f $shownTarget) -ForegroundColor Green
         } else {
@@ -2371,8 +2396,8 @@ function Reset-StyleDirect {
         # named: the image lived on profiles.defaults, so removing it changes
         # every profile that was inheriting it. One printer for this sentence
         # (Write-WTDefaultsBackgroundClearedNote), so reset and every apply say
-        # it alike. It is true here because the profile's own background was
-        # stripped above.
+        # it alike. It is true here because the clear runs only when the profile
+        # is left with no image of its own (ClearDefaults).
         Write-WTDefaultsBackgroundClearedNote
     }
     if ($inheritedScheme) {

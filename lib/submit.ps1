@@ -31,7 +31,7 @@ function Get-SubmittedThemeProblems {
     Why a submitted theme.json could not ship, as plain sentences.
 
     .DESCRIPTION
-    An apply writes only the theme.json keys tstyles reset takes back
+    An apply writes only the theme.json keys tstyles reset knows
     (Select-StyleThemeFields) and skips the rest, but a submitted style ships
     to everyone, including users of a release that still copied every key
     onto the profile as it is, where "commandline" runs a program for
