@@ -159,7 +159,11 @@ kbd{
   background:var(--panel);color:var(--fg);font:inherit}
 .share button{cursor:pointer;font-weight:500}
 .share button:hover{border-color:var(--accent)}
-.share input{flex:1;min-width:0;width:100%}
+.share input{flex:1 0 100%;min-width:0;width:100%}
+.share a{display:inline-flex;align-items:center;min-height:44px;padding:0 8px;
+  color:var(--fg);font-size:15px;text-decoration:none;gap:6px}
+.share a:hover{text-decoration:underline;text-underline-offset:4px}
+.share a span{color:inherit;font-size:21px}
 .share span{color:var(--dim);font-size:var(--step--1)}
 
 /* ---- install ---- */
@@ -299,6 +303,7 @@ footer .sp{margin-left:auto}
 
     <div class="share">
       <button type="button" id="copy-theme">Copy theme link</button>
+      <a href="https://github.com/fcreme/TerminalStyles" aria-label="Star TerminalStyles on GitHub"><span aria-hidden="true">☆</span> Star on GitHub</a>
       <span role="status" id="share-status"></span>
       <input id="theme-url" aria-label="Theme link" readonly hidden>
     </div>
