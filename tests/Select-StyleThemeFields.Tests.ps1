@@ -198,9 +198,9 @@ Describe 'Write-StyleSettingsNote' {
                 "  'mine' ships a theme.json that sets nothing, so nothing was written to settings.json.")
         }
 
-        It 'names the keys reset could not take back, after a write' {
+        It 'names the keys reset does not know, after a write' {
             $s = @((& $script:skip 'commandline' $script:resetReason), (& $script:skip 'elevate' $script:resetReason))
-            & $script:say (& $script:payload $true $null $false $s) | Should -Be @(
+            & $script:say (& $script:payload $true $null $false $s) | Should -BeExactly @(
                 '  Not applied from theme.json: commandline, elevate. A style sets only the keys tstyles reset knows on a profile: it removes them again, except a background image tstyles did not install.')
         }
 
@@ -218,7 +218,7 @@ Describe 'Write-StyleSettingsNote' {
 
         It 'says nothing was written when nothing was' {
             $s = @(& $script:skip 'commandline' $script:resetReason)
-            & $script:say (& $script:payload $false $null $true $s) | Should -Be @(
+            & $script:say (& $script:payload $false $null $true $s) | Should -BeExactly @(
                 '  Not applied from theme.json: commandline. A style sets only the keys tstyles reset knows on a profile: it removes them again, except a background image tstyles did not install.'
                 '  Nothing was written to settings.json.')
         }
@@ -266,7 +266,7 @@ Describe 'Write-StyleSettingsNote' {
     }
 }
 
-Describe 'applying and resetting a style with keys reset cannot take back' {
+Describe 'applying and resetting a style with keys reset does not know' {
     InModuleScope TerminalStyles {
         BeforeEach {
             $script:enc = [System.Text.UTF8Encoding]::new($false)

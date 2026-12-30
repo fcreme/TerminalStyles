@@ -1962,8 +1962,9 @@ function Reset-StyleDirect {
     # tabTitle, tabColor, cursorShape, useAcrylic, opacity, the retro effect,
     # font and padding) whatever their value, and the four background keys
     # only when Get-WTResetBackgroundAction says so -- the image the profile
-    # shows is one tstyles installed, it shows none, or a `tstyles create`
-    # preview left it; remove the now-orphan color scheme, and clear
+    # shows is one tstyles installed, it shows none and holds no empty
+    # backgroundImage of its own, or a `tstyles create` preview left it;
+    # remove the now-orphan color scheme, and clear
     # current-style.ps1 (restore the user's prompt) -- for `tstyles reset`,
     # once no profile that runs PowerShell, nor profiles.defaults, still wears
     # a style, or the style it stripped when the prompt is that style's;
@@ -2242,7 +2243,10 @@ function Reset-StyleDirect {
     # user had there. The four background keys go only when the helper says
     # Strip. An image tstyles did not install stays, with its opacity, stretch
     # mode and alignment: it was stripped whatever it was, so the user's photo
-    # or desktopWallpaper went with the style.
+    # or desktopWallpaper went with the style. So does an empty backgroundImage
+    # of the entry's own (KeptEmpty): it hides any image the profile would
+    # inherit, and stripping it showed the user's again, or took tstyles' off
+    # profiles.defaults and so off every profile inheriting it.
     $strippedAny = $false
     foreach ($field in $script:TStylesThemeFields) {
         if (-not $bgAction.Strip -and ($script:TStylesBgFields -ccontains $field)) { continue }
@@ -2375,13 +2379,20 @@ function Reset-StyleDirect {
     $shownTarget = ConvertTo-VisibleText -Text $Target -SingleLine
 
     Write-Host ""
-    if ($bgAction.Kept) {
+    if ($bgAction.Kept -or $bgAction.KeptEmpty) {
         # The background stayed, so neither "unstyled default" nor "every
         # TerminalStyles field" would be true: say what was kept, and why. The
-        # path is the user's, so it is shown, not sent.
+        # path is the user's, so it is shown, not sent. An empty
+        # backgroundImage (KeptEmpty) names no image, so its line says what it
+        # is instead; ClearDefaults is false then, so the defaults-cleared
+        # note below does not follow it.
         Write-Host ("  Took the style off '{0}'." -f $shownTarget) -ForegroundColor Green
-        Write-Host ("  Left its background as it is: the image it shows, {0}, is not one tstyles installed." -f
-                    (ConvertTo-VisibleText -Text $bgAction.Kept -SingleLine)) -ForegroundColor DarkGray
+        if ($bgAction.KeptEmpty) {
+            Write-Host '  Left its background as it is: its backgroundImage is empty, which tstyles never writes.' -ForegroundColor DarkGray
+        } else {
+            Write-Host ("  Left its background as it is: the image it shows, {0}, is not one tstyles installed." -f
+                        (ConvertTo-VisibleText -Text $bgAction.Kept -SingleLine)) -ForegroundColor DarkGray
+        }
     } elseif ($strippedAny) {
         if ($inheritedScheme) {
             Write-Host ("  Stripped every TerminalStyles field from '{0}'." -f $shownTarget) -ForegroundColor Green

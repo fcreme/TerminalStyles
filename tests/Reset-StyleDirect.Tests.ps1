@@ -665,24 +665,30 @@ Describe 'Get-WTResetBackgroundAction' {
         # <Own> goes on the target's own entry (the PowerShell profile, or the
         # defaults block for 'defaults'), as backgroundImage plus
         # backgroundImageOpacity 0.3, or for 'keys' the opacity alone. <Inh>
-        # goes on profiles.defaults with opacity 0.35. 'empty' is an own
-        # backgroundImage of '': it shadows the inherited image and shows none,
-        # so it counts as no image shown.
+        # goes on profiles.defaults with opacity 0.35. 'empty' and 'null' are
+        # an own backgroundImage of '' and of JSON null: each shadows the
+        # inherited image and shows none, and tstyles never writes either, so
+        # it is the user's and stays (KeptEmpty), naming no image.
         It '<Name>' -ForEach @(
-            @{ Name = 'keeps an image of the user''s own';                     T = 'PowerShell'; Scheme = 'eva';            Own = 'theirs'; Inh = $null;    Strip = $false; Kept = 'theirs'; Clear = $false }
-            @{ Name = 'strips an image tstyles installed';                    T = 'PowerShell'; Scheme = 'eva';            Own = 'ours';   Inh = $null;    Strip = $true;  Kept = $null;    Clear = $false }
-            @{ Name = 'strips companion keys when no image is shown';         T = 'PowerShell'; Scheme = 'eva';            Own = 'keys';   Inh = $null;    Strip = $true;  Kept = $null;    Clear = $false }
-            @{ Name = 'strips the user''s image a tstyles create preview left'; T = 'PowerShell'; Scheme = 'tstyles create'; Own = 'theirs'; Inh = $null;    Strip = $true;  Kept = $null;    Clear = $false }
-            @{ Name = 'clears tstyles'' image on defaults off a profile left with none'; T = 'PowerShell'; Scheme = 'eva'; Own = $null;    Inh = 'ours';   Strip = $true;  Kept = $null;    Clear = $true }
-            @{ Name = 'leaves tstyles'' image on defaults when the profile keeps its own'; T = 'PowerShell'; Scheme = 'eva'; Own = 'theirs'; Inh = 'ours';   Strip = $false; Kept = 'theirs'; Clear = $false }
-            @{ Name = 'keeps companion keys over the user''s image on defaults, naming it'; T = 'PowerShell'; Scheme = 'eva'; Own = 'keys';   Inh = 'theirs'; Strip = $false; Kept = 'theirs'; Clear = $false }
-            @{ Name = 'names nothing for a profile holding none of the four'; T = 'PowerShell'; Scheme = 'eva';            Own = $null;    Inh = 'theirs'; Strip = $false; Kept = $null;    Clear = $false }
-            @{ Name = 'keeps the user''s image on defaults itself';           T = 'defaults';   Scheme = 'eva';            Own = 'theirs'; Inh = $null;    Strip = $false; Kept = 'theirs'; Clear = $false }
-            @{ Name = 'strips tstyles'' image on defaults itself';            T = 'defaults';   Scheme = 'eva';            Own = 'ours';   Inh = $null;    Strip = $true;  Kept = $null;    Clear = $false }
-            @{ Name = 'strips an own empty image, which shows none, and clears tstyles'' image on defaults behind it'; T = 'PowerShell'; Scheme = 'eva'; Own = 'empty'; Inh = 'ours'; Strip = $true; Kept = $null; Clear = $true }
-            @{ Name = 'strips an own empty image over the user''s image on defaults, and leaves that one'; T = 'PowerShell'; Scheme = 'eva'; Own = 'empty'; Inh = 'theirs'; Strip = $true; Kept = $null; Clear = $false }
+            @{ Name = 'keeps an image of the user''s own';                     T = 'PowerShell'; Scheme = 'eva';            Own = 'theirs'; Inh = $null;    Strip = $false; Kept = 'theirs'; KeptEmpty = $false; Clear = $false }
+            @{ Name = 'strips an image tstyles installed';                    T = 'PowerShell'; Scheme = 'eva';            Own = 'ours';   Inh = $null;    Strip = $true;  Kept = $null;    KeptEmpty = $false; Clear = $false }
+            @{ Name = 'strips companion keys when no image is shown';         T = 'PowerShell'; Scheme = 'eva';            Own = 'keys';   Inh = $null;    Strip = $true;  Kept = $null;    KeptEmpty = $false; Clear = $false }
+            @{ Name = 'strips the user''s image a tstyles create preview left'; T = 'PowerShell'; Scheme = 'tstyles create'; Own = 'theirs'; Inh = $null;    Strip = $true;  Kept = $null;    KeptEmpty = $false; Clear = $false }
+            @{ Name = 'clears tstyles'' image on defaults off a profile left with none'; T = 'PowerShell'; Scheme = 'eva'; Own = $null;    Inh = 'ours';   Strip = $true;  Kept = $null;    KeptEmpty = $false; Clear = $true }
+            @{ Name = 'leaves tstyles'' image on defaults when the profile keeps its own'; T = 'PowerShell'; Scheme = 'eva'; Own = 'theirs'; Inh = 'ours';   Strip = $false; Kept = 'theirs'; KeptEmpty = $false; Clear = $false }
+            @{ Name = 'keeps companion keys over the user''s image on defaults, naming it'; T = 'PowerShell'; Scheme = 'eva'; Own = 'keys';   Inh = 'theirs'; Strip = $false; Kept = 'theirs'; KeptEmpty = $false; Clear = $false }
+            @{ Name = 'names nothing for a profile holding none of the four'; T = 'PowerShell'; Scheme = 'eva';            Own = $null;    Inh = 'theirs'; Strip = $false; Kept = $null;    KeptEmpty = $false; Clear = $false }
+            @{ Name = 'keeps the user''s image on defaults itself';           T = 'defaults';   Scheme = 'eva';            Own = 'theirs'; Inh = $null;    Strip = $false; Kept = 'theirs'; KeptEmpty = $false; Clear = $false }
+            @{ Name = 'strips tstyles'' image on defaults itself';            T = 'defaults';   Scheme = 'eva';            Own = 'ours';   Inh = $null;    Strip = $true;  Kept = $null;    KeptEmpty = $false; Clear = $false }
+            @{ Name = 'keeps an own empty image over tstyles'' image on defaults, and leaves that one'; T = 'PowerShell'; Scheme = 'eva'; Own = 'empty'; Inh = 'ours';   Strip = $false; Kept = $null; KeptEmpty = $true; Clear = $false }
+            @{ Name = 'keeps an own empty image over the user''s image on defaults';                    T = 'PowerShell'; Scheme = 'eva'; Own = 'empty'; Inh = 'theirs'; Strip = $false; Kept = $null; KeptEmpty = $true; Clear = $false }
+            @{ Name = 'keeps an own empty image with nothing on defaults';                              T = 'PowerShell'; Scheme = 'eva'; Own = 'empty'; Inh = $null;    Strip = $false; Kept = $null; KeptEmpty = $true; Clear = $false }
+            @{ Name = 'keeps an own null image over tstyles'' image on defaults, and leaves that one';  T = 'PowerShell'; Scheme = 'eva'; Own = 'null';  Inh = 'ours';   Strip = $false; Kept = $null; KeptEmpty = $true; Clear = $false }
+            @{ Name = 'keeps an own null image over the user''s image on defaults';                     T = 'PowerShell'; Scheme = 'eva'; Own = 'null';  Inh = 'theirs'; Strip = $false; Kept = $null; KeptEmpty = $true; Clear = $false }
+            @{ Name = 'keeps an own null image with nothing on defaults';                               T = 'PowerShell'; Scheme = 'eva'; Own = 'null';  Inh = $null;    Strip = $false; Kept = $null; KeptEmpty = $true; Clear = $false }
+            @{ Name = 'keeps an empty image on defaults itself';                                        T = 'defaults';   Scheme = 'eva'; Own = 'empty'; Inh = $null;    Strip = $false; Kept = $null; KeptEmpty = $true; Clear = $false }
         ) {
-            $paths = @{ theirs = $script:theirs; ours = $script:ours; empty = '' }
+            $paths = @{ theirs = $script:theirs; ours = $script:ours; empty = ''; null = $null }
             $ps = [ordered]@{ name = 'PowerShell'; guid = '{x}'; colorScheme = $Scheme }
             $dflt = [ordered]@{}
             $ownOn = $ps
@@ -693,9 +699,15 @@ Describe 'Get-WTResetBackgroundAction' {
             }
             if ($Inh) { $dflt.backgroundImage = $paths[$Inh]; $dflt.backgroundImageOpacity = 0.35 }
             $s = ConvertFrom-JsoncText -Json ([ordered]@{ profiles = [ordered]@{ defaults = $dflt; list = @($ps) } } | ConvertTo-Json -Depth 8)
+            $ownEntry = (Resolve-WTProfileTarget -Settings $s -TargetName $T).Entry
+            if ($Own -ceq 'null') {
+                $ownEntry.PSObject.Properties.Match('backgroundImage').Count | Should -Be 1 -Because 'the premise: the key is there, holding null'
+                $null -eq $ownEntry.backgroundImage | Should -BeTrue -Because 'the premise: the key is there, holding null'
+            }
             $r = Get-WTResetBackgroundAction -Settings $s -ResolvedTarget (Resolve-WTProfileTarget -Settings $s -TargetName $T)
             $r.Strip | Should -Be $Strip
-            if ($Kept) { $r.Kept | Should -BeExactly $paths[$Kept] } else { $r.Kept | Should -BeNullOrEmpty }
+            if ($Kept) { $r.Kept | Should -BeExactly $paths[$Kept] } else { $r.Kept | Should -Be $null }
+            $r.KeptEmpty | Should -Be $KeptEmpty
             $r.ClearDefaults | Should -Be $Clear
         }
     }
@@ -829,6 +841,41 @@ Describe 'Reset-StyleDirect keeps a background tstyles did not install' {
             @($script:out | Where-Object { $_ -ceq "  Took the style off 'PowerShell'." }).Count | Should -Be 1
             @($script:out | Where-Object { $note -ccontains $_ }).Count | Should -Be 0
             Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+        }
+
+        # An own backgroundImage of '' is the user's: tstyles never writes one.
+        # It hides the image the profile would inherit, so stripping it showed
+        # that image again, and with tstyles' image on profiles.defaults behind
+        # it, cleared that one off every profile as well.
+        It 'keeps an empty backgroundImage of the profile''s own, and the image tstyles put on profiles.defaults behind it' {
+            Write-WTDefaultsBackgroundClearedNote
+            $note = @($script:out | ForEach-Object { $_ }); $script:out.Clear()
+            $note.Count | Should -Be 2 -Because 'control: the printer this compares against'
+            script:Write-BgFixture -Entry ([ordered]@{ backgroundImage = ''; backgroundImageOpacity = 0.5 }) `
+                -Defaults ([ordered]@{ backgroundImage = $script:ours; backgroundImageOpacity = 0.35 })
+            Apply-StyleDirect -StyleName 'eva' -Target 'PowerShell'
+            $e = script:Get-BgEntry
+            $e.colorScheme | Should -BeExactly 'eva' -Because 'the premise: the apply styled the profile'
+            $e.PSObject.Properties.Match('backgroundImage').Count | Should -Be 1 -Because 'the premise: an apply offering no image leaves it'
+            $e.backgroundImage | Should -BeExactly '' -Because 'the premise: an apply offering no image leaves it'
+            (script:Get-BgSettings).profiles.defaults.backgroundImage | Should -BeExactly $script:ours -Because 'the premise: the apply left tstyles'' image on profiles.defaults'
+            $script:out.Clear()
+
+            Reset-StyleDirect -Target 'PowerShell'
+
+            $e = script:Get-BgEntry
+            $e.PSObject.Properties.Match('backgroundImage').Count | Should -Be 1
+            $e.backgroundImage | Should -BeExactly ''
+            $e.backgroundImageOpacity | Should -Be 0.5
+            $e.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+            (script:Get-BgSettings).profiles.defaults.backgroundImage | Should -BeExactly $script:ours
+            @($script:out | Where-Object { $_ -ceq "  Took the style off 'PowerShell'." }).Count | Should -Be 1
+            @($script:out | Where-Object { $_ -ceq '  Left its background as it is: its backgroundImage is empty, which tstyles never writes.' }).Count | Should -Be 1
+            @($script:out | Where-Object { $_ -ceq "  Reset 'PowerShell' to its unstyled default." -or $_ -ceq "  Stripped every TerminalStyles field from 'PowerShell'." }).Count | Should -Be 0
+            @($script:out | Where-Object { $note -ccontains $_ }).Count | Should -Be 0
+            Should -Invoke Find-WTSettingsPath -Times 2 -Exactly
+            Should -Invoke Get-StyleBundledBackground -Times 1 -Exactly
+            Should -Invoke Confirm-Action -Times 0 -Exactly
         }
 
         It 'says a profile it refuses was not touched, and promises nothing about the user''s settings' {

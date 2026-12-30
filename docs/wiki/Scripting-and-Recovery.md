@@ -113,7 +113,8 @@ a value you set yourself for one of them included, and it cannot put back
 what the style overwrote — your own `colorScheme`, your `font.face`, or the
 JSONC comments a successful apply drops when it re-serializes the file. It
 keeps a background image TerminalStyles did not install, unless a
-`tstyles create` preview left it there. The two copies are the route back
+`tstyles create` preview left it there. It keeps an empty `backgroundImage`
+too, because tstyles never writes one. The two copies are the route back
 to the rest: the `.bak` until the next command that writes the file, and
 the first copy for as long as you keep it.
 

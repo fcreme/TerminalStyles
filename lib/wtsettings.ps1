@@ -1794,33 +1794,46 @@ function Get-WTResetBackgroundAction {
     the image tstyles put on profiles.defaults.
 
     .DESCRIPTION
-    Returns @{ Strip; Kept; ClearDefaults }. Reset-StyleDirect follows it, and
-    Get-StyleDeletePlan asks it of the target the reset will go to, for the
-    RESET line it shows before asking: the rule exists once, so the listing
-    and the reset cannot disagree.
+    Returns @{ Strip; Kept; KeptEmpty; ClearDefaults }. Reset-StyleDirect
+    follows it, and Get-StyleDeletePlan asks it of the target the reset will
+    go to, for the RESET line it shows before asking: the rule exists once, so
+    the listing and the reset cannot disagree.
 
     Strip is true when the image the profile shows (Get-WTShownBackground: its
     own, else the one it inherits from profiles.defaults) is one tstyles
-    installed, when no image is shown, or when the entry's own colorScheme is
-    the creator's preview. "No image is shown" is judged on the path, not on
-    where it came from, so an own backgroundImage of '', which shadows the
-    inherited one, shows none, and companion keys with no image go too.
-    Test-ManagedBackgroundPath stays the only proof that an image is tstyles'.
-    The creator clause is its one stated exception: `tstyles create` previews
-    the user's own picture on the profile (Write-CreatorPreview passes it as
-    -BackgroundImage), a session that dies before restoring leaves it there,
-    and reset is the documented way to clear what that preview left
+    installed, when no image is shown and the entry has no empty
+    backgroundImage of its own, or when the entry's own colorScheme is the
+    creator's preview. "No image is shown" is judged on the path, not on
+    where it came from, so companion keys with no image go. An own
+    backgroundImage that is '', null or white space shows none too, and
+    shadows the inherited image, but it stays: it is the user's, hiding any
+    image the profile would inherit, as no image an apply offers is written
+    as one and -BackgroundImage "" removes the key. (A hand-made theme.json
+    whose own backgroundImage is "" is the one way an apply writes one:
+    Select-StyleThemeFields keeps it as a local file. That one stays too.)
+    Stripping it showed an inherited image of the user's again, and took one
+    of tstyles' off profiles.defaults, and so off every profile inheriting
+    it. The same holds for the defaults target. Test-ManagedBackgroundPath
+    stays the only proof that an image is tstyles'. The creator clause is its
+    one stated exception: `tstyles create` previews the user's own picture on
+    the profile (Write-CreatorPreview passes it as -BackgroundImage), a
+    session that dies before restoring leaves it there, and reset is the
+    documented way to clear what that preview left
     (Test-TerminalStylesSchemeName).
 
-    Kept is the image the profile shows, when the keys stay and the entry
-    holds at least one of them: its own image, or the inherited one when it
-    carries only companion keys. Otherwise $null, so a profile holding none of
-    the four names nothing.
+    Kept is the image the profile shows, when the keys stay, the entry holds
+    at least one of them, and its own backgroundImage is not an empty one:
+    its own image, or the inherited one when it carries only companion keys.
+    Otherwise $null, so a profile holding none of the four names nothing, and
+    neither does one whose own backgroundImage is empty, which shows no image
+    to name. KeptEmpty is true for that one when its keys stay, so the
+    sign-off can say what it kept.
 
     ClearDefaults is true when the target is a profile, profiles.defaults
     holds an image tstyles installed, and the entry is left with no image of
-    its own: its keys are stripped, or it never had a backgroundImage. Never
-    for the defaults target, whose own image is Strip's to decide.
+    its own: its keys are stripped, or it never had a backgroundImage. An
+    empty one it keeps is a backgroundImage of its own, so it is false then.
+    Never for the defaults target, whose own image is Strip's to decide.
 
     Pure: reads only, and never throws. -ResolvedTarget is
     Resolve-WTProfileTarget's result, so it is untyped, as on
@@ -1832,15 +1845,18 @@ function Get-WTResetBackgroundAction {
     $entry = $ResolvedTarget.Entry
     $shown = Get-WTShownBackground -Settings $Settings -ResolvedTarget $ResolvedTarget
     $own = @($script:TStylesBgFields | Where-Object { $null -ne $entry -and $entry.PSObject.Properties.Match($_).Count -gt 0 })
+    # The entry's own backgroundImage key, holding '', null or white space.
+    $ownEmpty = [bool](($own -ccontains 'backgroundImage') -and [string]::IsNullOrWhiteSpace([string]$entry.backgroundImage))
     $scheme = $null
     if ($null -ne $entry -and $entry.PSObject.Properties.Match('colorScheme').Count -gt 0) { $scheme = [string]$entry.colorScheme }
     $creator = Test-WTSchemeNameEqual -A $scheme -B $script:CreatorPreviewName
-    $strip = [bool]($shown.Managed -or [string]::IsNullOrWhiteSpace([string]$shown.Path) -or $creator)
+    $strip = [bool]($shown.Managed -or ([string]::IsNullOrWhiteSpace([string]$shown.Path) -and -not $ownEmpty) -or $creator)
+    $keptEmpty = [bool]((-not $strip) -and $ownEmpty)
     $kept = $null
-    if (-not $strip -and $own.Count -gt 0) { $kept = [string]$shown.Path }
+    if (-not $strip -and -not $ownEmpty -and $own.Count -gt 0) { $kept = [string]$shown.Path }
     $clear = [bool]((-not $ResolvedTarget.IsDefaults) -and $shown.DefaultsManaged -and
                     ($strip -or -not ($own -ccontains 'backgroundImage')))
-    return @{ Strip = $strip; Kept = $kept; ClearDefaults = $clear }
+    return @{ Strip = $strip; Kept = $kept; KeptEmpty = $keptEmpty; ClearDefaults = $clear }
 }
 
 function Merge-StyleIntoSettings {
