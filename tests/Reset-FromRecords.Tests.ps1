@@ -272,8 +272,18 @@ Describe 'reset answers from the tool''s own records' {
                     (@(Get-AvailableStyles | ForEach-Object { $_.Name }) -join '|') | Should -BeExactly 'Forest' -Because 'premise: the listing ignores case'
                     Reset-StyleDirect -Target 'PowerShell'
                     Should -Invoke Write-SettingsFile -Times 0 -Exactly
-                    $script:out -ccontains "  Your style 'Forest' hides the bundled 'forest': the two names differ only in case." | Should -BeTrue -Because (script:Get-Out)
+                    @($script:out | Where-Object { $_ -ceq "  Your style 'Forest' hides the bundled 'forest': the two names differ only in case." }).Count | Should -Be 1 -Because (script:Get-Out)
                     $script:out -ccontains "  The style 'Forest' differs from it only in case. If tstyles put it there, apply 'Forest' with -Target 'PowerShell', reset that profile, then delete the 'forest' scheme by hand." | Should -BeTrue
+                }
+                # Forest still hides the bundled forest, but no bundled folder is
+                # spelled FOREST, case included: Test-Path would answer yes for it
+                # on macOS and Windows, and the line would name a bundled 'FOREST'.
+                It 'refuses a profile on FOREST with no record, and names no bundled style it hides' {
+                    script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; colorScheme = 'FOREST'; opacity = 80 }) $null @('forest', 'Forest')
+                    Reset-StyleDirect -Target 'PowerShell'
+                    Should -Invoke Write-SettingsFile -Times 0 -Exactly
+                    $script:out -ccontains "  The style 'Forest' differs from it only in case. If tstyles put it there, apply 'Forest' with -Target 'PowerShell', then reset that profile." | Should -BeTrue -Because (script:Get-Out)
+                    @($script:out | Where-Object { $_ -ceq "  Your style 'Forest' hides the bundled 'FOREST': the two names differ only in case." }).Count | Should -Be 0
                 }
                 It 'resets it when forest was applied last, and keeps the scheme Forest' {
                     Set-CurrentStyleRecord -StyleName 'forest' -Kind 'WindowsTerminal'

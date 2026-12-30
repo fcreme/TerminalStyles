@@ -558,6 +558,9 @@ Describe 'Reset-StyleDirect compares scheme names exactly' {
             $script:out -ccontains "  Its colorScheme is '$Shown', which names no style tstyles lists, spelled exactly, case included." | Should -BeTrue
             $script:out -ccontains $Line | Should -BeTrue -Because ($script:out -join "`n")
             @($script:out | Where-Object { "$_".StartsWith("  The style 'forest' sets that colorScheme", [StringComparison]::Ordinal) }).Count | Should -Be 0
+            # No bundled folder is spelled like the colorScheme, case included,
+            # though Test-Path would answer yes for 'Forest' on macOS and Windows.
+            @($script:out | Where-Object { $_ -ceq "  Your style 'forest' hides the bundled '$Shown': the two names differ only in case." }).Count | Should -Be 0
         }
         # An apply before names compared exactly could leave a profile on a name
         # settings.json does not define, having written the scheme under
@@ -582,6 +585,7 @@ Describe 'Reset-StyleDirect compares scheme names exactly' {
             $script:out -ccontains $Line | Should -BeTrue -Because ($script:out -join "`n")
             $script:out -cnotcontains $Gone | Should -BeTrue
             @($script:out | Where-Object { "$_".Contains('by hand') }).Count | Should -Be 0
+            @($script:out | Where-Object { $_ -ceq "  Your style 'forest' hides the bundled 'FOREST': the two names differ only in case." }).Count | Should -Be 0
         }
         It 'names Ubuntu, on the scheme only when unfocused, after the look-alike line, and says nothing of deleting the scheme' {
             script:Write-CaseSettings -PsScheme 'Forest' -Ubuntu ([pscustomobject]@{ name = 'Ubuntu'; guid = '{u}'; colorScheme = 'Campbell'
@@ -598,6 +602,7 @@ Describe 'Reset-StyleDirect compares scheme names exactly' {
             $o -cnotcontains "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'PowerShell', reset that profile, do the same for Ubuntu, then delete the 'Forest' scheme by hand." | Should -BeTrue
             $o -cnotcontains "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'PowerShell', reset that profile, then do the same for Ubuntu." | Should -BeTrue
             @($o | Where-Object { $_.Contains('by hand') }).Count | Should -Be 0
+            @($o | Where-Object { $_ -ceq "  Your style 'forest' hides the bundled 'Forest': the two names differ only in case." }).Count | Should -Be 0
         }
         It 'leaves a profile with no name out of the -Target advice, and says to name it first' {
             # -Target reaches a profile by its name, or 'defaults'; a profile with no name has neither.
@@ -609,6 +614,7 @@ Describe 'Reset-StyleDirect compares scheme names exactly' {
             [System.IO.File]::ReadAllText($script:caseSettings) | Should -BeExactly $before
             $script:out -ccontains "  The style 'forest' differs from it only in case. If tstyles put it there, apply 'forest' with -Target 'PowerShell', reset that profile, do the same for any profile with no name (name it in settings.json first), then delete the 'Forest' scheme by hand." | Should -BeTrue -Because ($script:out -join "`n")
             @($script:out | Where-Object { "$_".Contains('(unnamed profile)') }).Count | Should -Be 0
+            @($script:out | Where-Object { $_ -ceq "  Your style 'forest' hides the bundled 'Forest': the two names differ only in case." }).Count | Should -Be 0
         }
         It 'strips the same profile on forest, the bundled style''s exact name (control)' {
             script:Write-CaseSettings -PsScheme 'forest'
