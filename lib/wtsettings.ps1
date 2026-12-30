@@ -1872,6 +1872,58 @@ function Get-WTResetBackgroundAction {
     return @{ Strip = $strip; Kept = $kept; KeptEmpty = $keptEmpty; ClearDefaults = $clear }
 }
 
+function Get-WTApplyBackgroundAction {
+    <#
+    .SYNOPSIS
+    What an apply does with a target's four background keys, and whether it
+    also clears the image tstyles put on profiles.defaults.
+
+    .DESCRIPTION
+    Returns @{ Action = 'apply'|'remove'|'skip'; ClearDefaults }.
+    Merge-StyleIntoSettings strips and writes by Action, and clears
+    profiles.defaults by ClearDefaults. Get-StyleDeletePlan asks it too, for
+    the RE-APPLY line it shows before asking (ReapplyMayClearDefaultsImage):
+    the rule exists once, so the listing and the merge cannot disagree.
+
+    -Shown is Get-WTShownBackground's answer for the target. -WritesImage
+    says an image is offered and theme.json has a backgroundImage to put it
+    in; -RemovalAsked says -BackgroundImage "" was given. The actions, in
+    this order:
+      apply  : -WritesImage. Strip all four, then write what theme.json
+               declares.
+      remove : -RemovalAsked, or the image the target shows is one tstyles
+               installed (Managed). Strip all four.
+      skip   : otherwise. Don't touch them.
+
+    ClearDefaults is true when the action strips and writes no image, a
+    'remove', and the image on profiles.defaults is one tstyles installed
+    (DefaultsManaged): stripping the entry alone would hand the profile back
+    to that inherited copy. An 'apply' writes the new image on the entry,
+    which shadows profiles.defaults, so clearing it there would only restyle
+    every other profile. Never for the defaults target, which inherits
+    nothing (Get-WTShownBackground), so its image is Action's to decide.
+
+    Pure: reads only, and never throws.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][hashtable]$Shown,
+        [bool]$WritesImage,
+        [bool]$RemovalAsked
+    )
+    $action = if ($WritesImage) { 'apply' }
+              elseif ($RemovalAsked) { 'remove' }
+              elseif ($Shown.Managed) { 'remove' }
+              else { 'skip' }
+    # An image of ours ends up on the entry -- shadowing profiles.defaults --
+    # exactly when the merge applies one: 'apply' needs the key that carries it.
+    $entryWillShadow = ($action -eq 'apply')
+    return @{
+        Action        = $action
+        ClearDefaults = [bool](($action -ne 'skip') -and $Shown.DefaultsManaged -and (-not $entryWillShadow))
+    }
+}
+
 function Merge-StyleIntoSettings {
     param(
         $Settings,
@@ -1970,7 +2022,8 @@ function Merge-StyleIntoSettings {
     # this is a question about the style in front of us, never a constant.
     $themeBgNames = @($picked.Fields.Keys | Where-Object { $_ -in $bgFields })
 
-    # Three actions for bg fields, decided in this order:
+    # Three actions for bg fields, decided in this order, by
+    # Get-WTApplyBackgroundAction:
     #   apply  : an image is offered and theme.json has a backgroundImage to
     #            put it in -- {{BACKGROUND_IMAGE}}, which takes it, or a literal
     #            local path, written in its place. Strip all four, then write
@@ -1995,13 +2048,10 @@ function Merge-StyleIntoSettings {
     # asked now, after Initialize-WTDefaultsEntry made its block.
     $shownFor = if ($TargetName -eq 'defaults') { Resolve-WTProfileTarget -Settings $Settings -TargetName 'defaults' } else { $resolved }
     $shown = Get-WTShownBackground -Settings $Settings -ResolvedTarget $shownFor
-    $bgAction = if ($offered -and ($themeBgNames -contains 'backgroundImage')) { 'apply' }
-                elseif ($BackgroundImageProvided -and [string]::IsNullOrEmpty($BackgroundImage)) { 'remove' }
-                elseif ($shown.Managed) { 'remove' }
-                else { 'skip' }
-    # An image of ours ends up on the entry -- shadowing profiles.defaults --
-    # exactly when the merge applies one: 'apply' needs the key that carries it.
-    $entryWillShadow = ($bgAction -eq 'apply')
+    $bg = Get-WTApplyBackgroundAction -Shown $shown `
+              -WritesImage ($offered -and ($themeBgNames -contains 'backgroundImage')) `
+              -RemovalAsked ($BackgroundImageProvided -and [string]::IsNullOrEmpty($BackgroundImage))
+    $bgAction = $bg.Action
     # An offered image theme.json did not take -- it has no backgroundImage,
     # or a literal path that is written instead -- goes on the caller's report
     # for its note (Write-StyleSettingsNote -BackgroundNotWritten). On a
@@ -2042,7 +2092,10 @@ function Merge-StyleIntoSettings {
         # backgroundImage now is when the profile shows an image of ours --
         # the inherited copy is exactly what the user keeps looking at, which
         # is the bleed this block exists to stop. The defaults block is looked
-        # up again here for the object to strip.
+        # up again here for the object to strip. Both guards are
+        # Get-WTApplyBackgroundAction's ClearDefaults, which
+        # Get-StyleDeletePlan asks too, for the RE-APPLY line that says the
+        # clear before it happens (ReapplyMayClearDefaultsImage).
         #
         # The clear reaches every profile inheriting the image, so it goes on
         # the caller's report (DefaultsBackgroundCleared), for every caller to
@@ -2050,7 +2103,7 @@ function Merge-StyleIntoSettings {
         # every apply, with no way for the merge to tell its caller. Set only
         # here: the guard needs a backgroundImage of ours on that block, and
         # the loop removes it, so the flag means profiles.defaults changed.
-        if ($shown.DefaultsManaged -and (-not $entryWillShadow)) {
+        if ($bg.ClearDefaults) {
             $inheritedEntry = (Resolve-WTProfileTarget -Settings $Settings -TargetName 'defaults').Entry
             foreach ($bgField in $bgFields) {
                 if ($inheritedEntry.PSObject.Properties.Match($bgField).Count -gt 0) {

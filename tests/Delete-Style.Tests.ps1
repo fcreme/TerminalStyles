@@ -1320,6 +1320,60 @@ Describe 'deleting a shadowing style that lives on profiles.defaults re-applies 
             @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" } | Where-Object { $_ -ceq $line }).Count | Should -Be 1
             Should -Invoke Find-WTSettingsPath -Times 1 -Exactly -Because 'the plan parses settings.json once, in Get-StyleDeleteHolder'
         }
+        # The guard table: the listing's ReapplyMayClearDefaultsImage and the
+        # merge's clear of the image on profiles.defaults are one rule,
+        # Get-WTApplyBackgroundAction's ClearDefaults. For each background the
+        # profile can show, and an image on profiles.defaults that is tstyles',
+        # the user's or none, the rule and the plan predict what
+        # Merge-StyleIntoSettings then does there, applying the bundled eva as
+        # the re-apply does: no -BackgroundImage, and no image of its own.
+        It 'predicts the merge''s clear of profiles.defaults: own <Own>, defaults <Defaults>' -ForEach @(
+            @{ Own = 'tstyles''';    Defaults = 'tstyles''';    Clear = $true }
+            @{ Own = 'tstyles''';    Defaults = 'the user''s'; Clear = $false }
+            @{ Own = 'tstyles''';    Defaults = 'none';        Clear = $false }
+            @{ Own = 'the user''s'; Defaults = 'tstyles''';    Clear = $false }
+            @{ Own = 'the user''s'; Defaults = 'the user''s'; Clear = $false }
+            @{ Own = 'the user''s'; Defaults = 'none';        Clear = $false }
+            @{ Own = 'empty';       Defaults = 'tstyles''';    Clear = $false }
+            @{ Own = 'empty';       Defaults = 'the user''s'; Clear = $false }
+            @{ Own = 'empty';       Defaults = 'none';        Clear = $false }
+            @{ Own = 'none';        Defaults = 'tstyles''';    Clear = $true }
+            @{ Own = 'none';        Defaults = 'the user''s'; Clear = $false }
+            @{ Own = 'none';        Defaults = 'none';        Clear = $false }
+        ) {
+            $theirs = if ([System.IO.Path]::DirectorySeparatorChar -eq '\') { 'C:\Users\me\Pictures\wallpaper.png' } else { '/Users/me/Pictures/wallpaper.png' }
+            $image = @{ "tstyles'" = (Join-Path $script:TStylesModuleRoot 'styles/forest/background.gif')
+                        "the user's" = $theirs; 'empty' = '' }
+            $ps = [ordered]@{ name = 'PS'; guid = '{x}'; colorScheme = 'eva' }
+            if ($Own -cne 'none') { $ps.backgroundImage = $image[$Own] }
+            # Not $defaults: names ignore case, so that is the row's Defaults.
+            $block = [ordered]@{ opacity = 90 }
+            if ($Defaults -ceq "tstyles'") { $block.backgroundImage = (Join-Path $script:TStylesModuleRoot 'styles/eva/background.gif') }
+            if ($Defaults -ceq "the user's") { $block.backgroundImage = $theirs }
+            [System.IO.File]::WriteAllText($script:fakeSettings, ([pscustomobject]@{ schemes = @([pscustomobject]@{ name = 'eva' })
+                profiles = [pscustomobject]@{ defaults = [pscustomobject]$block; list = @([pscustomobject]$ps) } } | ConvertTo-Json -Depth 10),
+                [System.Text.UTF8Encoding]::new($false))
+
+            $plan = Get-StyleDeletePlan -Name 'eva' -Target 'PS'
+            $plan.RevealDir | Should -Not -BeNullOrEmpty -Because 'the premise: the bundled eva is re-applied'
+            $plan.StyleHolder | Should -BeExactly 'entry' -Because 'the premise: the re-apply goes to PS, not to profiles.defaults'
+            $plan.ReapplyMayClearDefaultsImage | Should -Be $Clear
+
+            # The re-apply's merge, on the same file: the bundled eva takes no image.
+            $bundledEva = Join-Path (Join-Path $script:TStylesModuleRoot 'styles') 'eva'
+            [System.IO.File]::WriteAllText((Join-Path $bundledEva 'theme.json'), '{"colorScheme":"eva"}')
+            Mock Get-StyleBundledBackground { $null }
+            $s = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:fakeSettings))
+            $shown = Get-WTShownBackground -Settings $s -ResolvedTarget (Resolve-WTProfileTarget -Settings $s -TargetName 'PS')
+            (Get-WTApplyBackgroundAction -Shown $shown -WritesImage $false -RemovalAsked $false).ClearDefaults | Should -Be $Clear
+            $before = ConvertTo-CanonicalJson $s.profiles.defaults
+            $report = @{}
+            Merge-StyleIntoSettings -Settings $s -StyleDir $bundledEva -TargetName 'PS' -BackgroundImageProvided $false -Report $report | Out-Null
+            Should -Invoke Get-StyleBundledBackground -Times 1 -Exactly -Because 'the premise: the merge looked for an image to offer, and found none'
+            @($s.profiles.list | Where-Object { $_.name -ceq 'PS' })[0].colorScheme | Should -BeExactly 'eva' -Because 'the premise: the merge applied the style'
+            ((ConvertTo-CanonicalJson $s.profiles.defaults) -cne $before) | Should -Be $Clear
+            [bool]$report['DefaultsBackgroundCleared'] | Should -Be $Clear
+        }
     }
 }
 

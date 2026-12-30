@@ -528,18 +528,19 @@ function Get-StyleDeletePlan {
 
     # Whether a re-apply to a holder's target may clear the image tstyles put on
     # profiles.defaults (ReapplyMayClearDefaultsImage), for the RE-APPLY lines
-    # to say so before it happens. The merge clears it when the profile shows
-    # an image tstyles installed, the defaults block holds one, and the style
-    # writes no image of its own; that last the plan cannot know without a
-    # background lookup, which may fetch, so the line says "if". Read from the
-    # holder's own parse (Get-WTShownBackground, the merge's reader). Never for
+    # to say so before it happens. Asked of the rule Merge-StyleIntoSettings
+    # clears by (Get-WTApplyBackgroundAction's ClearDefaults), for the apply
+    # the re-apply runs: no -BackgroundImage, and a style that writes no image
+    # of its own, which the plan cannot know without a background lookup that
+    # may fetch, so the line says "if". Read from the holder's own parse
+    # (Get-WTShownBackground, the merge's reader). Never for
     # defaults itself, whose image a re-apply there changes as its direct
     # effect, nor for a target that was not found.
     $mayClearDefaultsImage = {
         param($Held)
         if ($null -eq $Held.Resolved -or -not $Held.Resolved.Ok -or $Held.Resolved.IsDefaults) { return $false }
         $shown = Get-WTShownBackground -Settings $Held.Settings -ResolvedTarget $Held.Resolved
-        return [bool]($shown.Managed -and $shown.DefaultsManaged)
+        return [bool](Get-WTApplyBackgroundAction -Shown $shown -WritesImage $false -RemovalAsked $false).ClearDefaults
     }
 
     # Where the style sits (Get-StyleDeleteHolder), and so where the reset or
