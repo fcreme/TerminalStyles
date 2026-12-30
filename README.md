@@ -14,7 +14,7 @@
 Press **Enter** to keep one or **Esc** to restore your previous look.
 Keep your existing prompt with `-KeepPrompt`, even if you use Starship or Oh My Posh.
 
-**[Try the browser demo](https://fcreme.github.io/TerminalStyles/#demo)** · [Install](#quick-start) · [Check terminal support](#what-changes-where)
+**[Try the browser demo](https://fcreme.github.io/TerminalStyles/#demo)** · [Compare and build themes](https://fcreme.github.io/TerminalStyles/studio/) · [Install](#quick-start) · [Check terminal support](#what-changes-where)
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/picker-demo.gif" width="720" alt="Arrowing through the style picker, each theme previewing live in the terminal">

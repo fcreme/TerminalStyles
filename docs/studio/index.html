@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Compare and build terminal themes · TerminalStyles</title>
+<meta name="description" content="Compare terminal palettes side by side, adjust ANSI colors, check text contrast and download a custom TerminalStyles theme.">
+<link rel="canonical" href="https://fcreme.github.io/TerminalStyles/studio/">
+<link rel="stylesheet" href="studio.css">
+<script defer src="palettes.js"></script>
+<script defer src="studio.js"></script>
+</head>
+<body>
+<header><a href="../"><b>tstyles</b> / Theme studio</a><a href="https://github.com/fcreme/TerminalStyles">☆ Star on GitHub</a></header>
+<main>
+<noscript>Enable JavaScript to edit themes or <a href="../#themes">browse the catalogue</a>.</noscript>
+<div class="row intro"><div><h1>Compare terminal themes</h1>
+<p>Pick two palettes. Edit theme B and watch the preview change.</p></div>
+<button id="share">Copy comparison link</button></div>
+<div id="message" role="status"></div>
+<input hidden id="url" aria-label="Comparison link" readonly>
+<div class="pair">
+<section id="reference"><div class="row"><label for="left">A · Reference</label><select id="left"></select></div></section>
+<section id="draft"><div class="row"><label for="right">B · Your theme</label><select id="right"></select></div></section>
+</div>
+<template id="sample">
+<div class="terminal">
+<div><strong class="green">dev</strong> <span class="brightBlue">~/workspace</span> <span class="purple">main</span></div>
+<div><b class="cursorColor">❯</b> git status --short</div>
+<div><b class="yellow"> M</b> src/palette.ts</div>
+<div><b class="brightGreen"> A</b> <span class="selection">themes/dawn.json</span></div>
+<div><b class="red"> D</b> old.css</div>
+<div><b class="cursorColor">❯</b> <span class="cursor"></span></div>
+<div class="strip"></div>
+</div>
+<div class="row stats"><span></span><a>Original palette →</a></div>
+</template>
+<section class="editor">
+<div class="row"><h2>Customize B</h2><button id="reset">Reset colors</button></div>
+<p>Choose a swatch or enter a six-digit hex value. Aim for at least 4.5:1 for regular text.</p>
+<div class="mini"><span><b>❯</b> git status <i>main</i></span><span id="ratio"></span></div>
+<div id="fields"></div>
+</section>
+<section class="export">
+<h2>Download your theme</h2>
+<p>These two JSON files set colors only. Your changes stay in this tab unless you download them or copy a link.</p>
+<div class="row files">
+<label for="name">Folder name</label><div class="name">my-<input id="name" maxlength="48" spellcheck="false" autocomplete="off" required pattern="[a-z0-9][a-z0-9\-]{0,47}"></div>
+<button id="scheme">↓ scheme.json</button><button id="theme">↓ theme.json</button>
+</div>
+<p id="error" role="alert"></p>
+<h3>Use it with <a href="../#install">TerminalStyles</a></h3>
+<p>Create a new folder named <code id="folder"></code> inside your styles directory. Choose an unused name to keep existing themes intact.</p>
+<ul>
+<li>Windows · <code>%LOCALAPPDATA%\TerminalStyles\styles</code></li>
+<li>macOS · <code>~/Library/Application Support/TerminalStyles/styles</code></li>
+<li>Linux · <code>~/.local/share/TerminalStyles/styles</code> or <code>$XDG_DATA_HOME/TerminalStyles/styles</code> if set</li>
+</ul>
+<p>Place both files in the new folder with the filenames above. Run <code id="run"></code> in PowerShell.</p>
+</section>
+</main>
+</body>
+</html>
