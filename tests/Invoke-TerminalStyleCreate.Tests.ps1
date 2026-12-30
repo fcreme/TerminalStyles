@@ -306,6 +306,72 @@ Describe 'Invoke-TerminalStyleCreate' {
             }
         }
 
+        Context 'the save after its profile changed while the creator was open' {
+            # The creator opens on a profile by name, as the picker does; the
+            # save applies after the put-back, and follows the profile by its
+            # guid the way the picker's Enter does (Resolve-WTSessionTarget).
+            # Another program edits settings.json while the name page is up:
+            # the edit lands as the style is saved, with the preview still in.
+            BeforeEach {
+                $script:savedWtId = $env:WT_PROFILE_ID
+                $env:WT_PROFILE_ID = '{z}'   # names no profile
+                $two = @(
+                    '{'
+                    '  // mine'
+                    '  "profiles": { "list": [ { "guid": "{a}", "name": "PowerShell", "colorScheme": "Campbell" }, { "guid": "{b}", "name": "Windows PowerShell", "colorScheme": "Campbell" } ] },'
+                    '  "schemes": [ { "name": "Campbell", "background": "#0C0C0C" } ]'
+                    '}'
+                ) -join "`n"
+                [System.IO.File]::WriteAllText($script:settings, $two, $script:enc)
+                $script:stylePath = Join-Path $script:TStylesDataRoot 'styles\probe'
+                $script:editAtSave = $null
+                Mock Save-CreatedStyle {
+                    $d = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:settings))
+                    & $script:editAtSave $d
+                    [System.IO.File]::WriteAllText($script:settings, ($d | ConvertTo-Json -Depth 100), $script:enc)
+                    [pscustomobject]@{ Status = 'saved'; Path = $script:stylePath; Reason = $null }
+                }
+                Mock Apply-StyleDirect {}
+                & $script:toNamePage
+                & $script:typeName 'probe'
+                & $script:queue @('Enter')
+                $script:notApplied = { @($script:out | Where-Object { $_.StartsWith("Created 'probe', but it could not be applied") }) }
+            }
+            AfterEach { $env:WT_PROFILE_ID = $script:savedWtId }
+
+            It 'applies to the profile it previewed, under the name it has now: <Case>' -ForEach @(
+                @{ Case = 'renamed'; Want = 'PS Core'
+                   Edit = { param($d) @($d.profiles.list | Where-Object { [string]$_.guid -eq '{a}' })[0].name = 'PS Core' } }
+                @{ Case = 'its name swapped with another profile''s'; Want = 'Windows PowerShell'
+                   Edit = { param($d) foreach ($p in @($d.profiles.list)) { if ([string]$p.guid -eq '{a}') { $p.name = 'Windows PowerShell' } else { $p.name = 'PowerShell' } } } }
+            ) {
+                $script:editAtSave = $Edit
+                Invoke-TerminalStyleCreate
+
+                Should -Invoke Save-CreatedStyle -Times 1 -Exactly
+                Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $StyleName -ceq 'probe' -and $Target -ceq $Want }
+                Should -Invoke Apply-StyleDirect -Times 1 -Exactly -Because 'never by the name the creator opened with, which another profile may carry now'
+                (& $script:said "Created 'probe' and applied it.") | Should -BeTrue
+                @(& $script:notApplied).Count | Should -Be 0
+            }
+
+            It 'applies nothing when the profile was removed, and says so once' {
+                $script:editAtSave = { param($d) $d.profiles.list = @(@($d.profiles.list) | Where-Object { [string]$_.guid -ne '{a}' }) }
+                Invoke-TerminalStyleCreate
+
+                Should -Invoke Save-CreatedStyle -Times 1 -Exactly
+                Should -Invoke Apply-StyleDirect -Times 0 -Exactly
+                (& $script:said 'and applied it') | Should -BeFalse
+                $line = "Created 'probe', but it could not be applied: the profile 'PowerShell' was removed, renamed or unnamed, " +
+                        "or its guid was changed or given to another profile, while the creator was open. It is saved in " +
+                        $script:stylePath + "; to apply it: tstyles probe"
+                $said = @(& $script:notApplied)
+                $said.Count | Should -Be 1 -Because ("what was said: " + ($script:out -join ' | '))
+                $said[0] | Should -BeExactly $line
+                Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { [string]$Object -ceq $line -and $ForegroundColor -eq 'Yellow' }
+            }
+        }
+
         Context 'wiring' {
             It "lists 'create' among the subcommands" {
                 $script:TStylesSubcommands | Should -Contain 'create'

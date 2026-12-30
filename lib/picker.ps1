@@ -329,13 +329,17 @@ function Get-StylePreviewJson {
     # Get-PickerViewport are: the picker body cannot be driven by a test, and a
     # decision that only exists inside it can only ever be asserted on its
     # source text.
+    #
+    # -Report goes to the merge as it is (Merge-StyleIntoSettings -Report):
+    # Enter's commit passes one, to say what of the style it did not write.
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][AllowEmptyString()][string]$OriginalJson,
         [Parameter(Mandatory)][string]$StyleDir,
         [string]$TargetName,
         [string]$BackgroundImage,
-        [bool]$BackgroundImageProvided
+        [bool]$BackgroundImageProvided,
+        [hashtable]$Report
     )
 
     if (-not (Get-StyleSettingsPayload -StyleDir $StyleDir).Ok) { return $null }
@@ -343,11 +347,118 @@ function Get-StylePreviewJson {
     $preview = ConvertFrom-JsoncText $OriginalJson
     $preview = Merge-StyleIntoSettings -Settings $preview -StyleDir $StyleDir `
                    -TargetName $TargetName -BackgroundImage $BackgroundImage `
-                   -BackgroundImageProvided $BackgroundImageProvided
+                   -BackgroundImageProvided $BackgroundImageProvided -Report $Report
     # Depth 100 (the JSON max), matching Write-SettingsFile: a user
     # settings.json nested deeper than 32 is silently stringified by
     # ConvertTo-Json, without warning on Windows PowerShell 5.1.
     return $preview | ConvertTo-Json -Depth 100
+}
+
+
+function Complete-PickerSettingsCommit {
+    # Enter's commit to settings.json: Complete-FilePreview, with the chosen
+    # style's merge as its -Merge. Returns Complete-FilePreview's result.
+    #
+    # Carved out of the picker for the reason Get-StylePreviewJson is: the
+    # picker body cannot be driven by a test (it returns when input or output
+    # is redirected, and its key reader is the one seam no test reaches), and
+    # what Enter writes after the file changed is a decision a test must drive.
+    #
+    # The merge resolves its target by name (Resolve-WTProfileTarget). In a
+    # file that changed while the picker was open, a profile renamed meanwhile
+    # was reached by nothing under its old name: Enter merged the style into
+    # no profile at all, wrote the file and said "Style applied". Its new name
+    # will not do on its own either, since it can reach a namesake. So the
+    # block below finds the profile the preview was written to again
+    # (Find-WTProfileAgain, the undo's own lookup, by its guid when it has
+    # one) and hands the merge the name that profile has now, once the
+    # merge's resolver, asked that name, picks the same profile. That resolver
+    # stays the only lookup that decides where the style goes; this one only
+    # refuses, with a reason for each case: the profile is not found again
+    # -- it was removed, renamed where it is found by its name, or its guid
+    # was changed, deleted or given to another profile too -- or is found
+    # with no name left (A); or a style applied by its name would land on
+    # another profile, one that shares the name, ignoring case, and wins the
+    # tie-break: after a rename (B), or under the name it had (C).
+    # 'defaults' is merged as it is.
+    #
+    # A throw becomes Complete-FilePreview's 'failed', with the message as its
+    # Reason, which the picker prints after "Could not write '<style>' into
+    # <path>: ". The commit writes nothing, the record stays for the put-back,
+    # and -BeforeChange is not called: it runs after the merge.
+    #
+    # The block runs in a child of Complete-FilePreview's scope, where $now,
+    # $base, $m and $out are taken, so its own variables ($asFound, $asNow,
+    # $again, $name and the rest) are named apart from those. It reads this
+    # function's parameters through that scope, and $report too, which no
+    # variable of Complete-FilePreview's may share a name with.
+    #
+    # .Report, added to the result, is the hashtable the merge filled
+    # (Merge-StyleIntoSettings -Report): BackgroundNotWritten names an offered
+    # image theme.json did not take, and DefaultsBackgroundCleared says the
+    # merge cleared the image tstyles put on profiles.defaults. It is @{} when
+    # neither happened, and when the merge never ran: a refusal in the block
+    # throws before it.
+    [CmdletBinding()]
+    param(
+        [AllowNull()]$Session,
+        [scriptblock]$BeforeChange,
+        [Parameter(Mandatory)][string]$StyleDir,
+        [Parameter(Mandatory)][string]$TargetName,
+        [AllowEmptyString()][string]$BackgroundImage,
+        [bool]$BackgroundImageProvided
+    )
+
+    $report = @{}
+    $result = Complete-FilePreview -Session $Session -BeforeChange $BeforeChange -Merge {
+        param($b)
+        $name = $TargetName
+        if ($TargetName -ne 'defaults') {
+            # The file as found may hold comments, which 5.1's ConvertFrom-Json rejects.
+            $asFound = ConvertFrom-JsoncText $Session.OriginalText
+            $asNow = ConvertFrom-JsoncText $b
+            # The profile by its guid, by the name it has now, or the reason
+            # not to: the one rule the tuner's and the creator's saves use too.
+            $goTo = Resolve-WTSessionTarget -Original $asFound -Current $asNow -TargetName $TargetName -By picker
+            if ($goTo.Reason) { throw $goTo.Reason }
+            $name = $goTo.Name
+        }
+        Get-StylePreviewJson -OriginalJson $b -StyleDir $StyleDir -TargetName $name `
+            -BackgroundImage $BackgroundImage -BackgroundImageProvided $BackgroundImageProvided -Report $report
+    }
+    $result.Report = $report
+    return $result
+}
+
+
+function Write-PickerCommitSettingsNote {
+    # What the picker says below its screen clear, after Enter, about what of
+    # the chosen style settings.json did not get: Write-StyleSettingsNote, the
+    # printer `tstyles <name>` and apply.ps1 use, with the offered image the
+    # commit's merge left out (Complete-PickerSettingsCommit's .Report). Then,
+    # when that merge cleared the image tstyles put on profiles.defaults, the
+    # printer every apply and reset share for it
+    # (Write-WTDefaultsBackgroundClearedNote). Captured and replayed only to
+    # know whether to close it with a blank line. Carved out of the picker
+    # body, which no test can drive, so a test can drive what Enter prints.
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$StyleName,
+        [Parameter(Mandatory)]$Payload,
+        [AllowNull()][hashtable]$Report
+    )
+    $notWritten = $null
+    $cleared = $false
+    if ($null -ne $Report) {
+        $notWritten = $Report['BackgroundNotWritten']
+        $cleared = [bool]$Report['DefaultsBackgroundCleared']
+    }
+    $note = @(Write-StyleSettingsNote -StyleName $StyleName -Payload $Payload -BackgroundNotWritten $notWritten 6>&1)
+    if ($cleared) { $note += @(Write-WTDefaultsBackgroundClearedNote 6>&1) }
+    if ($note.Count -gt 0) {
+        Write-HostRecord -Record $note
+        Write-Host ""
+    }
 }
 
 

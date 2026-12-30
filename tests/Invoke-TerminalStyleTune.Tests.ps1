@@ -62,6 +62,54 @@ Describe 'Invoke-TerminalStyleTune guards' {
     }
 }
 
+Describe 'Invoke-TerminalStyleTune on a name typed in another case' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            # The three roots, as 'outside Windows Terminal' below sets them:
+            # the style written here is the only one the tuner can find.
+            # Restored, because InModuleScope shares module state with every
+            # other file in the run.
+            $script:savedTuneData    = $script:TStylesDataRoot
+            $script:savedTuneModule  = $script:TStylesModuleRoot
+            $script:savedTuneCurrent = $script:TStylesCurrent
+            $root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            $script:TStylesDataRoot   = Join-Path $root 'data'
+            $script:TStylesModuleRoot = Join-Path $root 'module'
+            $script:TStylesCurrent    = Join-Path $script:TStylesDataRoot 'current-style.ps1'
+            $mine = Join-Path (Join-Path $script:TStylesDataRoot 'styles') 'Mine'
+            [void][System.IO.Directory]::CreateDirectory($mine)
+            [System.IO.File]::WriteAllText((Join-Path $mine 'scheme.json'), '{"name":"Mine"}', [System.Text.UTF8Encoding]::new($false))
+            Mock Get-TerminalKind { 'WindowsTerminal' }
+            Mock Get-StyleUnreadableFile { $null }
+            Mock Find-WTSettingsPath { $null }
+            Mock Write-Error { }
+        }
+        AfterEach {
+            $script:TStylesDataRoot   = $script:savedTuneData
+            $script:TStylesModuleRoot = $script:savedTuneModule
+            $script:TStylesCurrent    = $script:savedTuneCurrent
+        }
+        It 'opens Mine for tstyles tune MINE' {
+            Invoke-TerminalStyleTune -StyleName 'MINE'
+            Should -Invoke Get-StyleUnreadableFile -Times 1 -Exactly -ParameterFilter {
+                [System.IO.Path]::GetFileName($StyleDir) -ceq 'Mine' }
+            Should -Invoke Get-TerminalKind -Times 1 -Exactly
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+            Should -Invoke Write-Error -Times 0 -Exactly
+        }
+        It 'opens Mine when the record names it MINE' {
+            Mock Get-CurrentStyleName { 'MINE' }
+            Invoke-TerminalStyleTune
+            Should -Invoke Get-CurrentStyleName -Times 1 -Exactly
+            Should -Invoke Get-StyleUnreadableFile -Times 1 -Exactly -ParameterFilter {
+                [System.IO.Path]::GetFileName($StyleDir) -ceq 'Mine' }
+            Should -Invoke Get-TerminalKind -Times 1 -Exactly
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+            Should -Invoke Write-Error -Times 0 -Exactly
+        }
+    }
+}
+
 Describe 'Invoke-TerminalStyleTune outside Windows Terminal' {
     InModuleScope TerminalStyles {
         BeforeEach {
@@ -274,12 +322,16 @@ Describe 'the tuner only skips its revert when the style really went on' {
 
         It 'gates $applied on the filtered count, not on any error at all' {
             # Pins the shape in the source: a bare `-not $applyErr` would flip
-            # the incidental case above and silently revert good applies.
+            # the incidental case above and silently revert good applies. The
+            # save's apply is Complete-TuneSave's, carved out of the tuner so a
+            # test can drive it (the Describe on it below), so the filter is there.
+            $save = (Get-Command Complete-TuneSave).ScriptBlock.ToString()
+            $save | Should -Match "CategoryInfo\.Activity\s+-eq\s+'Write-Error'"
             $fn = (Get-Command Invoke-TerminalStyleTune).ScriptBlock.ToString()
-            $fn | Should -Match "CategoryInfo\.Activity\s+-eq\s+'Write-Error'"
             # (?m) so $ anchors per line, not just at end-of-string -- without it
             # this assertion would pass no matter what the body contained.
             $fn | Should -Not -Match '(?m)^\s*\$applied\s*=\s*\$true\s*$'
+            $save | Should -Not -Match '(?m)^\s*\$Result\.Applied\s*=\s*\$true\s*$'
         }
     }
 }
@@ -320,6 +372,58 @@ Describe "the tuner asks the plan's question and hands the save that plan" {
         $loops.Count | Should -Be 1
         @($loops[0].FindAll({ param($n) $n -is [System.Management.Automation.Language.ContinueStatementAst] }, $true)).Count |
             Should -BeGreaterOrEqual 2
+    }
+}
+
+Describe 'the tuner carries the listed spelling into Overwrite and Save As' {
+    # Both saves sit past the console guards, where CI cannot go. $StyleName is
+    # reassigned before the folder lookup, so Overwrite (:1612, :1615) saves
+    # under it; the Save As candidate is resolved after the name rule and
+    # before the plan.
+    BeforeAll {
+        $script:tuneAst = InModuleScope TerminalStyles { (Get-Command Invoke-TerminalStyleTune).ScriptBlock.Ast }
+        $script:tuneCalls = @($script:tuneAst.FindAll({ param($n)
+            $n -is [System.Management.Automation.Language.CommandAst] }, $true))
+        function script:Get-TuneCall([string]$Command) {
+            @($script:tuneCalls | Where-Object { $_.GetCommandName() -ceq $Command })
+        }
+        function script:Get-AssignedTo($Call) {
+            $a = $Call.Parent.Parent
+            if ($a -is [System.Management.Automation.Language.AssignmentStatementAst]) { $a.Left.Extent.Text } else { '' }
+        }
+        function script:Get-Enclosing($Node, [type]$Type) {
+            $p = $Node.Parent
+            while ($p -and $p -isnot $Type) { $p = $p.Parent }
+            $p
+        }
+    }
+    It 'resolves twice: into $StyleName, then into $candidate' {
+        (@(script:Get-TuneCall 'Resolve-TypedStyleName' | ForEach-Object { script:Get-AssignedTo $_ }) -join ',') |
+            Should -BeExactly '$StyleName,$candidate'
+    }
+    It 'reassigns $StyleName after the recorded-name default and before Get-StyleDir' {
+        $resolve  = @(script:Get-TuneCall 'Resolve-TypedStyleName')[0]
+        $recorded = @(script:Get-TuneCall 'Get-CurrentStyleName')
+        $lookup   = @(script:Get-TuneCall 'Get-StyleDir')
+        $recorded.Count | Should -Be 1
+        $lookup.Count   | Should -Be 1
+        $default = script:Get-Enclosing $recorded[0] ([System.Management.Automation.Language.IfStatementAst])
+        $default | Should -Not -BeNullOrEmpty
+        $resolve.Extent.StartOffset | Should -BeGreaterThan $default.Extent.EndOffset -Because 'a typed name is resolved too'
+        $resolve.Extent.EndOffset   | Should -BeLessThan $lookup[0].Extent.StartOffset
+    }
+    It 'resolves the Save As candidate after the name rule and before the plan, in the loop that asks' {
+        $resolve = @(script:Get-TuneCall 'Resolve-TypedStyleName')[1]
+        $rule    = @(script:Get-TuneCall 'Test-StyleNameValid')
+        $plan    = @(script:Get-TuneCall 'Get-TuneSavePlan')
+        $rule.Count | Should -Be 1
+        $plan.Count | Should -Be 1
+        $resolve.Extent.StartOffset | Should -BeGreaterThan $rule[0].Extent.EndOffset
+        $resolve.Extent.EndOffset   | Should -BeLessThan $plan[0].Extent.StartOffset
+        $loop = script:Get-Enclosing $plan[0] ([System.Management.Automation.Language.WhileStatementAst])
+        $loop | Should -Not -BeNullOrEmpty
+        [object]::ReferenceEquals((script:Get-Enclosing $resolve ([System.Management.Automation.Language.WhileStatementAst])), $loop) |
+            Should -BeTrue
     }
 }
 
@@ -410,6 +514,130 @@ Describe 'cancelling the tuner puts the terminal back' {
                 $p = $p.Parent
             }
             $guarded | Should -BeTrue
+        }
+    }
+}
+
+Describe "the tuner's save follows its profile by guid (Complete-TuneSave)" {
+    # The tuner opens on a profile by name, as the picker does, and its save
+    # applies after the put-back (Restore-FilePreview -End). The key loop
+    # cannot run here, so this drives Complete-TuneSave, the part of the save
+    # that comes after the put-back: a session on a file another program
+    # edited meanwhile, and the apply mocked. The profile is followed by its
+    # guid the way the picker's Enter follows it (Resolve-WTSessionTarget).
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:savedTuneData = $script:TStylesDataRoot
+            $script:savedTuneCurrent = $script:TStylesCurrent
+            $script:savedWtId = $env:WT_PROFILE_ID
+            $env:WT_PROFILE_ID = '{z}'   # names no profile
+            $sand = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            $script:TStylesDataRoot = Join-Path $sand 'data'
+            $script:TStylesCurrent = Join-Path $script:TStylesDataRoot 'current-style.ps1'
+            [void][System.IO.Directory]::CreateDirectory($script:TStylesDataRoot)
+            $script:f = Join-Path $sand 'settings.json'
+            $script:savedAt = Join-Path (Join-Path $script:TStylesDataRoot 'styles') 'probe'
+            Mock Find-WTSettingsPath { $script:f }
+            Mock Apply-StyleDirect {}
+            Mock Remove-FilePreviewRecord {}
+            $script:out = [System.Collections.Generic.List[string]]::new()
+            Mock Write-Host { $script:out.Add([string]$Object) }
+            # The tuner's session on PowerShell, as it sets one up; then the edit.
+            $script:openAndEdit = {
+                param([string]$List, [scriptblock]$Edit)
+                [System.IO.File]::WriteAllText($script:f, '{"profiles":{"list":[' + $List + ']},"schemes":[{"name":"Campbell","background":"#0C0C0C"}]}')
+                $s = New-FilePreviewSession -Kind WindowsTerminal -Path $script:f -By tuner
+                $s.TargetName = 'PowerShell'
+                $d = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:f))
+                & $Edit $d
+                [System.IO.File]::WriteAllText($script:f, ($d | ConvertTo-Json -Depth 100))
+                $s
+            }
+            $script:notApplied = { @($script:out | Where-Object { $_.StartsWith("Saved 'probe', but it could not be applied") }) }
+            $script:ps  = '{"guid":"{a}","name":"PowerShell","colorScheme":"Campbell"}'
+            $script:wps = '{"guid":"{b}","name":"Windows PowerShell","colorScheme":"Campbell"}'
+        }
+        AfterEach {
+            $env:WT_PROFILE_ID = $script:savedWtId
+            $script:TStylesDataRoot = $script:savedTuneData
+            $script:TStylesCurrent = $script:savedTuneCurrent
+        }
+
+        $ps  = '{"guid":"{a}","name":"PowerShell","colorScheme":"Campbell"}'   # row data, read at discovery
+        $wps = '{"guid":"{b}","name":"Windows PowerShell","colorScheme":"Campbell"}'
+
+        It 'applies to the profile it previewed, under the name it has now: <Case>' -ForEach @(
+            @{ Case = 'unchanged'; List = $ps; Want = 'PowerShell'; Edit = { param($d) } }
+            @{ Case = 'renamed'; List = $ps; Want = 'PS Core'
+               Edit = { param($d) @($d.profiles.list)[0].name = 'PS Core' } }
+            @{ Case = 'its name swapped with another profile''s'; List = "$ps,$wps"; Want = 'Windows PowerShell'
+               Edit = { param($d) foreach ($p in @($d.profiles.list)) { if ([string]$p.guid -eq '{a}') { $p.name = 'Windows PowerShell' } else { $p.name = 'PowerShell' } } } }
+        ) {
+            $s = & $script:openAndEdit $List $Edit
+            $script:sid = $s.Id
+            $r = @{}
+            Complete-TuneSave -Session $s -StyleName 'probe' -SavedPath $script:savedAt -Result $r
+
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $StyleName -ceq 'probe' -and $Target -ceq $Want }
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -Because 'never by the name the tuner opened with, which another profile may carry now'
+            $r.Applied | Should -BeTrue
+            Should -Invoke Remove-FilePreviewRecord -Times 1 -Exactly -ParameterFilter { $Path -ceq $script:f -and $SessionId -ceq $script:sid }
+            @(& $script:notApplied).Count | Should -Be 0
+        }
+
+        It 'applies nothing when the profile was removed, and says so once' {
+            $s = & $script:openAndEdit "$($script:ps),$($script:wps)" { param($d) $d.profiles.list = @(@($d.profiles.list) | Where-Object { [string]$_.guid -ne '{a}' }) }
+            $r = @{}
+            Complete-TuneSave -Session $s -StyleName 'probe' -SavedPath $script:savedAt -Result $r
+
+            Should -Invoke Apply-StyleDirect -Times 0 -Exactly
+            $r.Applied | Should -BeFalse -Because "the tuner's finally reverts its preview when nothing went on"
+            Should -Invoke Remove-FilePreviewRecord -Times 0 -Exactly
+            $line = "Saved 'probe', but it could not be applied: the profile 'PowerShell' was removed, renamed or unnamed, " +
+                    "or its guid was changed or given to another profile, while the tuner was open. It is saved in " +
+                    $script:savedAt + "; to apply it: tstyles probe"
+            $said = @(& $script:notApplied)
+            $said.Count | Should -Be 1 -Because ("what was said: " + ($script:out -join ' | '))
+            $said[0] | Should -BeExactly $line
+            Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { [string]$Object -ceq $line -and $ForegroundColor -eq 'Yellow' }
+        }
+
+        It 'says the style is saved when the apply gives up, as the creator does' {
+            Mock Apply-StyleDirect { Write-Error 'apply went wrong' }
+            $s = & $script:openAndEdit $script:ps { param($d) }
+            $r = @{}
+            Complete-TuneSave -Session $s -StyleName 'probe' -SavedPath $script:savedAt -Result $r -ErrorAction SilentlyContinue
+
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $Target -ceq 'PowerShell' }
+            $r.Applied | Should -BeFalse
+            Should -Invoke Remove-FilePreviewRecord -Times 0 -Exactly
+            $line = "Saved 'probe', but it could not be applied. It is saved in " + $script:savedAt + "; to apply it: tstyles probe"
+            $said = @(& $script:notApplied)
+            $said.Count | Should -Be 1 -Because ("what was said: " + ($script:out -join ' | '))
+            $said[0] | Should -BeExactly $line
+        }
+
+        It 'counts incidental noise from the apply as applied' {
+            # The Copy-Item/Remove-Item that install current-style.ps1 run after
+            # the style is on: their noise is not Apply-StyleDirect giving up.
+            Mock Apply-StyleDirect { Copy-Item -LiteralPath (Join-Path $TestDrive 'definitely-not-here.txt') -Destination (Join-Path $TestDrive 'dest.txt') }
+            $s = & $script:openAndEdit $script:ps { param($d) }
+            $r = @{}
+            Complete-TuneSave -Session $s -StyleName 'probe' -SavedPath $script:savedAt -Result $r -ErrorAction SilentlyContinue
+
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly
+            $r.Applied | Should -BeTrue
+            @(& $script:notApplied).Count | Should -Be 0
+        }
+
+        It 'applies with no -Target off Windows Terminal, where there is no session' {
+            $r = @{}
+            Complete-TuneSave -Session $null -StyleName 'probe' -SavedPath $script:savedAt -Result $r
+
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter {
+                $StyleName -ceq 'probe' -and -not $PSBoundParameters.ContainsKey('Target') -and [string]::IsNullOrEmpty($Target) }
+            $r.Applied | Should -BeTrue
+            Should -Invoke Remove-FilePreviewRecord -Times 0 -Exactly
         }
     }
 }

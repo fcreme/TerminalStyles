@@ -393,8 +393,13 @@ function Get-StyleDeleteHolder {
     # style's, as Reset-StyleDirect clears a record by it. A copy of eva with
     # only its colours changed writes eva's scheme; widening the ownership list
     # with it would let a hand-set 'Campbell' be called ours.
+    #
+    # Settings and Resolved are what the answer was read from: settings.json as
+    # parsed, and Resolve-WTProfileTarget's result for the target, so the plan
+    # can ask more of the same read without parsing the file again. Both are
+    # $null on 'unknown'.
     param([string]$Target, [Parameter(Mandatory)][string]$StyleName, [string]$ThemeScheme)
-    $unknown = [pscustomobject]@{ Holder = 'unknown'; Target = $Target }
+    $unknown = [pscustomobject]@{ Holder = 'unknown'; Target = $Target; Settings = $null; Resolved = $null }
     try {
         $path = Find-WTSettingsPath -ErrorAction SilentlyContinue
         if (-not $path) { return $unknown }
@@ -407,14 +412,17 @@ function Get-StyleDeleteHolder {
         $styleNames = @(@($StyleName, $ThemeScheme) | Where-Object { $_ })
         # DefaultsScheme is set only when it is ours; EntryScheme is ours when
         # the holder is the entry, which for the target defaults is defaults.
-        $holder = if ($held.Holder -eq 'entry' -and $styleNames -contains $held.EntryScheme) {
+        # Whether it is THIS style's is asked exactly, as Windows Terminal keys
+        # schemes (Test-WTSchemeNameEqual): a folder 'Mine' makes the scheme
+        # 'Mine' ours, but it is not the style 'mine'.
+        $holder = if ($held.Holder -eq 'entry' -and @($styleNames | Where-Object { Test-WTSchemeNameEqual -A $_ -B $held.EntryScheme }).Count -gt 0) {
             if ($resolved.IsDefaults) { 'defaults' } else { 'entry' }
-        } elseif ($styleNames -contains $held.DefaultsScheme) {
+        } elseif (@($styleNames | Where-Object { Test-WTSchemeNameEqual -A $_ -B $held.DefaultsScheme }).Count -gt 0) {
             'defaults'
         } else {
             'neither'
         }
-        return [pscustomobject]@{ Holder = $holder; Target = $Target }
+        return [pscustomobject]@{ Holder = $holder; Target = $Target; Settings = $settings; Resolved = $resolved }
     } catch { return $unknown }
 }
 
@@ -431,6 +439,13 @@ function Get-StyleDeletePlan {
     [CmdletBinding()]
     param([AllowEmptyString()][AllowNull()][string]$Name, $Claim = '__unset__', $RootsAreOne = $null, [string]$Target)
 
+    # The name it is listed by, as `tstyles <name>` takes it
+    # (Resolve-TypedStyleName): the folder, the trash folder's name and every
+    # line the delete prints follow it. A name no style is listed under is kept
+    # as typed, and an empty one empty, so the checks below answer both as
+    # before.
+    $Name = Resolve-TypedStyleName -Name $Name
+
     $plan = [pscustomobject]@{
         Ok = $false; Reason = $null; Name = $Name; Dir = $null; Origin = $null
         IsLink = $false; RevealDir = $null; WasActive = $false; SchemeName = $null
@@ -438,6 +453,8 @@ function Get-StyleDeletePlan {
         StyleHolder = $null; StyleTarget = $null; LoadsPrompt = $false; ResetTarget = $Target
         Children = @(); BackgroundChildren = @(); KeptCache = $null; KeptProfile = $null
         ReapplyChild = $null; ReapplyTarget = $Target; ReapplyKeepPrompt = $false
+        ReapplyMayClearDefaultsImage = $false
+        ResetKeepsBackground = $null; ResetKeepsEmptyBackground = $false; ResetClearsDefaultsImage = $false
         TrashPath = $null; Consequence = $null; SweepTargets = @()
         ErasesOwnCopy = $false
     }
@@ -480,9 +497,15 @@ function Get-StyleDeletePlan {
     # afterwards, and in opposite directions depending on whether the name
     # survives.
     # The same read feeds ReapplyChild below, which asks whether the style in use
-    # is a tuned child of this one.
+    # is a tuned child of this one. Resolved as the name is: an older apply.ps1
+    # or tuner save recorded the name as it was typed, 'MINE' for the folder
+    # 'Mine', and where the file system ignores case that record still answers.
     $current = $null
-    try { $current = Get-CurrentStyleName; $plan.WasActive = ($current -eq $Name) } catch { }
+    try {
+        $current = Get-CurrentStyleName
+        if ($current) { $current = Resolve-TypedStyleName -Name $current }
+        $plan.WasActive = ($current -eq $Name)
+    } catch { }
 
     # The colorScheme this style's theme.json sets, read now for the same reason:
     # after the move there is no folder to read it from. It is the reset's proof
@@ -503,6 +526,23 @@ function Get-StyleDeletePlan {
         }
     } catch { }
 
+    # Whether a re-apply to a holder's target may clear the image tstyles put on
+    # profiles.defaults (ReapplyMayClearDefaultsImage), for the RE-APPLY lines
+    # to say so before it happens. Asked of the rule Merge-StyleIntoSettings
+    # clears by (Get-WTApplyBackgroundAction's ClearDefaults), for the apply
+    # the re-apply runs: no -BackgroundImage, and a style that writes no image
+    # of its own, which the plan cannot know without a background lookup that
+    # may fetch, so the line says "if". Read from the holder's own parse
+    # (Get-WTShownBackground, the merge's reader). Never for
+    # defaults itself, whose image a re-apply there changes as its direct
+    # effect, nor for a target that was not found.
+    $mayClearDefaultsImage = {
+        param($Held)
+        if ($null -eq $Held.Resolved -or -not $Held.Resolved.Ok -or $Held.Resolved.IsDefaults) { return $false }
+        $shown = Get-WTShownBackground -Settings $Held.Settings -ResolvedTarget $Held.Resolved
+        return [bool](Get-WTApplyBackgroundAction -Shown $shown -WritesImage $false -RemovalAsked $false).ClearDefaults
+    }
+
     # Where the style sits (Get-StyleDeleteHolder), and so where the reset or
     # the re-apply goes: profiles.defaults when that holds it, else the target
     # as given. Windows Terminal only, and not per-tab; $null elsewhere.
@@ -512,6 +552,31 @@ function Get-StyleDeletePlan {
         $plan.StyleTarget = $held.Target
         $plan.LoadsPrompt = [System.IO.File]::Exists($script:TStylesCurrent)
         if ($plan.StyleHolder -eq 'defaults') { $plan.ResetTarget = 'defaults' }
+        # The bundled style goes back on the target itself; held on defaults,
+        # it goes back on defaults.
+        if ($plan.RevealDir -and $plan.StyleHolder -ne 'defaults') {
+            $plan.ReapplyMayClearDefaultsImage = & $mayClearDefaultsImage $held
+        }
+        # What the reset will do with the background of the target it goes to,
+        # for the RESET line to say before it asks: the image that profile
+        # shows stays when tstyles did not install it (ResetKeepsBackground),
+        # an empty backgroundImage of its own stays (ResetKeepsEmptyBackground),
+        # and the image tstyles put on profiles.defaults goes with a profile
+        # left with no image of its own (ResetClearsDefaultsImage). Asked of
+        # the reset's own rule (Get-WTResetBackgroundAction), on the holder's
+        # parse. Only where a RESET line is printed: a shadow's name survives,
+        # so it is re-applied instead. The entry's target is the one the reset
+        # goes to: -Target as given, or the profile it picks without one,
+        # which is the one the holder worked out.
+        if (-not $plan.RevealDir -and $plan.StyleHolder -in @('entry', 'defaults')) {
+            $resetFor = if ($plan.StyleHolder -eq 'defaults') {
+                Resolve-WTProfileTarget -Settings $held.Settings -TargetName 'defaults'
+            } else { $held.Resolved }
+            $resetBg = Get-WTResetBackgroundAction -Settings $held.Settings -ResolvedTarget $resetFor
+            $plan.ResetKeepsBackground = $resetBg.Kept
+            $plan.ResetKeepsEmptyBackground = [bool]$resetBg.KeptEmpty
+            $plan.ResetClearsDefaultsImage = $resetBg.ClearDefaults
+        }
     }
 
     # After RevealDir on purpose: what a tuned child keeps depends on whether
@@ -537,6 +602,9 @@ function Get-StyleDeletePlan {
             $childHeld = Get-StyleDeleteHolder -Target $Target -StyleName $current -ThemeScheme $childScheme
             $reapply = $childHeld.Holder -in @('entry', 'defaults')
             if ($childHeld.Holder -eq 'defaults') { $plan.ReapplyTarget = 'defaults' }
+            # WasActive and ReapplyChild never both hold (the deleted style is
+            # not its own child), so the one flag serves both RE-APPLY lines.
+            if ($childHeld.Holder -eq 'entry') { $plan.ReapplyMayClearDefaultsImage = & $mayClearDefaultsImage $childHeld }
         }
         if ($reapply) {
             $plan.ReapplyChild = $current
@@ -702,6 +770,23 @@ function Show-StyleDeletePlan {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Plan)
 
+    # The clear of the image tstyles put on profiles.defaults, named before it
+    # happens: a re-apply that writes no image of its own takes it off every
+    # profile inheriting it (ReapplyMayClearDefaultsImage), and so does the
+    # reset of a profile it leaves with no image of its own
+    # (ResetClearsDefaultsImage); both say so after. One string for both lines.
+    $clearsDefaultsImage = 'the background image tstyles put on profiles.defaults is cleared too, and every profile inheriting it loses it'
+    # A background the reset keeps means it does not leave the profile at its
+    # unstyled default, so that line says what it does, and what stays: an
+    # image tstyles did not install (ResetKeepsBackground), or an empty
+    # backgroundImage, which names no image (ResetKeepsEmptyBackground). The
+    # two cannot both hold.
+    $resetKeeps = $null
+    if ($Plan.ResetKeepsBackground) { $resetKeeps = 'its background image stays: tstyles did not install it' }
+    elseif ($Plan.ResetKeepsEmptyBackground) { $resetKeeps = 'its empty backgroundImage stays: it is not an image tstyles installed' }
+    $reapplyClause = ''
+    if ($Plan.ReapplyMayClearDefaultsImage) { $reapplyClause = '; if it writes no image of its own, ' + $clearsDefaultsImage }
+
     Write-Host ""
     Write-Host "This will delete your style '$($Plan.Name)':" -ForegroundColor Yellow
     Write-Host "  - MOVE $($Plan.Dir)" -ForegroundColor Yellow
@@ -716,6 +801,8 @@ function Show-StyleDeletePlan {
     if ($Plan.WasActive) {
         if ($Plan.StyleHolder -eq 'defaults' -and $Plan.RevealDir) {
             Write-Host "  - RE-APPLY the bundled '$($Plan.Name)' to profiles.defaults now, because yours is the active style there" -ForegroundColor Yellow
+        } elseif ($Plan.StyleHolder -eq 'defaults' -and $resetKeeps) {
+            Write-Host ("  - RESET profiles.defaults to take the style off it, because '$($Plan.Name)' is active there -- every profile inheriting it loses the style; " + $resetKeeps) -ForegroundColor Yellow
         } elseif ($Plan.StyleHolder -eq 'defaults') {
             Write-Host "  - RESET profiles.defaults to its unstyled default, because '$($Plan.Name)' is active there -- every profile inheriting it loses the style" -ForegroundColor Yellow
         } elseif ($Plan.StyleHolder -eq 'neither' -and -not $Plan.RevealDir) {
@@ -732,7 +819,11 @@ function Show-StyleDeletePlan {
         } elseif ($Plan.PerTab) {
             Write-Host "  - RESET this WezTerm tab to your own look, and new tabs open unstyled, because '$($Plan.Name)' is the style here" -ForegroundColor Yellow
         } elseif ($Plan.RevealDir) {
-            Write-Host "  - RE-APPLY the bundled '$($Plan.Name)' now, because yours is the active style" -ForegroundColor Yellow
+            Write-Host ("  - RE-APPLY the bundled '$($Plan.Name)' now, because yours is the active style" + $reapplyClause) -ForegroundColor Yellow
+        } elseif ($resetKeeps) {
+            Write-Host ("  - RESET the terminal to take the style off it, because '$($Plan.Name)' is active; " + $resetKeeps) -ForegroundColor Yellow
+        } elseif ($Plan.ResetClearsDefaultsImage) {
+            Write-Host ("  - RESET the terminal to its unstyled default, because '$($Plan.Name)' is active; " + $clearsDefaultsImage) -ForegroundColor Yellow
         } else {
             Write-Host "  - RESET the terminal to its unstyled default, because '$($Plan.Name)' is active" -ForegroundColor Yellow
         }
@@ -774,7 +865,7 @@ function Show-StyleDeletePlan {
         if ($Plan.PerTab) {
             Write-Host ("  - UPDATE WezTerm's tab module now, because '{0}' is this tab's style and its background changes" -f $Plan.ReapplyChild) -ForegroundColor Yellow
         } else {
-            Write-Host ("  - RE-APPLY '{0}' now, because it is the style in use and its background changes" -f $Plan.ReapplyChild) -ForegroundColor Yellow
+            Write-Host (("  - RE-APPLY '{0}' now, because it is the style in use and its background changes" -f $Plan.ReapplyChild) + $reapplyClause) -ForegroundColor Yellow
         }
     }
 
@@ -1149,12 +1240,12 @@ function Invoke-TerminalStyleDelete {
         switch ($plan.Reason) {
             'noname'  { Show-DeletableStyleList; return }
             'notfound' {
-                Write-Host "Unknown style: '$Name'" -ForegroundColor Yellow
+                Write-Host "Unknown style: '$($plan.Name)'" -ForegroundColor Yellow
                 Write-Host "  tstyles delete     lists the styles you can delete" -ForegroundColor DarkGray
                 return
             }
             'bundled' {
-                Write-Host "'$Name' is a bundled style -- it came with TerminalStyles, so there is nothing of yours to delete." -ForegroundColor Yellow
+                Write-Host "'$($plan.Name)' is a bundled style -- it came with TerminalStyles, so there is nothing of yours to delete." -ForegroundColor Yellow
                 Write-Host "  To stop using it: tstyles reset" -ForegroundColor DarkGray
                 return
             }
@@ -1163,17 +1254,17 @@ function Invoke-TerminalStyleDelete {
                 # whether this style is the user's. Refusing is the only honest
                 # answer -- deleting a bundled style here is unrecoverable
                 # short of a reinstall.
-                Write-Host "Cannot tell whether '$Name' is yours or came with TerminalStyles." -ForegroundColor Yellow
+                Write-Host "Cannot tell whether '$($plan.Name)' is yours or came with TerminalStyles." -ForegroundColor Yellow
                 Write-Host "  The install record ($(Join-Path $script:TStylesDataRoot '.installed-files')) is missing or unreadable," -ForegroundColor DarkGray
-                Write-Host "  and '$Name' carries no tune.json. Refusing rather than guessing." -ForegroundColor DarkGray
+                Write-Host "  and '$($plan.Name)' carries no tune.json. Refusing rather than guessing." -ForegroundColor DarkGray
                 Write-Host "  Move the folder by hand if you are sure: $($plan.Dir)" -ForegroundColor DarkGray
                 return
             }
             'outside' {
-                Write-Host "'$Name' does not live in your styles directory -- refusing to touch it." -ForegroundColor Yellow
+                Write-Host "'$($plan.Name)' does not live in your styles directory -- refusing to touch it." -ForegroundColor Yellow
                 return
             }
-            default { Write-Host "Cannot delete '$Name'." -ForegroundColor Yellow; return }
+            default { Write-Host "Cannot delete '$($plan.Name)'." -ForegroundColor Yellow; return }
         }
     }
 

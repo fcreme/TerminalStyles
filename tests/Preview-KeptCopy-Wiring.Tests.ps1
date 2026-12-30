@@ -72,9 +72,18 @@ Describe 'opening a preview owner takes no copy of settings.json' {
     }
 
     It '<Name> takes the first copy from the file its session found, at its save, before the preview comes out' -ForEach @(
-        @{ Name = 'Invoke-TerminalStyleTune';   Session = '$settingsSession'; Saves = 'Save-TunedStyle' }
-        @{ Name = 'Invoke-TerminalStyleCreate'; Session = '$session';         Saves = 'Save-CreatedStyle' }
+        # The tuner's apply is Complete-TuneSave's (lib/tune.ps1), carved out so
+        # a test can drive it; it applies, and takes no copy and puts nothing back.
+        @{ Name = 'Invoke-TerminalStyleTune';   Session = '$settingsSession'; Saves = 'Save-TunedStyle';   Applies = 'Complete-TuneSave' }
+        @{ Name = 'Invoke-TerminalStyleCreate'; Session = '$session';         Saves = 'Save-CreatedStyle'; Applies = 'Apply-StyleDirect' }
     ) {
+        if ($Applies -ne 'Apply-StyleDirect') {
+            $helper = & $script:astOf $Applies
+            @(& $script:callsTo $helper 'Apply-StyleDirect').Count | Should -BeGreaterThan 0
+            @(& $script:callsTo $helper 'Save-WTSettingsSessionKeptCopy').Count | Should -Be 0
+            @(& $script:callsTo $helper 'Restore-FilePreview').Count | Should -Be 0
+            @(& $script:callsTo $helper 'Clear-Host').Count | Should -Be 0
+        }
         $ast = & $script:astOf $Name
         $at = { param($n) $n.Extent.StartOffset }
         $takes = @(& $script:callsTo $ast 'Save-WTSettingsSessionKeptCopy')
@@ -88,7 +97,7 @@ Describe 'opening a preview owner takes no copy of settings.json' {
         $ends = @(& $script:callsTo $ast 'Restore-FilePreview' | Where-Object {
             $_.Extent.Text -match '\s-End\b' -and (& $script:argOf $_ 'Session').Extent.Text -eq $Session -and (& $at $_) -gt $take } |
             Sort-Object { & $at $_ })
-        $applies = @(& $script:callsTo $ast 'Apply-StyleDirect' | Where-Object { (& $at $_) -gt $take } | Sort-Object { & $at $_ })
+        $applies = @(& $script:callsTo $ast $Applies | Where-Object { (& $at $_) -gt $take } | Sort-Object { & $at $_ })
         $ends.Count | Should -BeGreaterThan 0
         $applies.Count | Should -BeGreaterThan 0
         (& $at $ends[0]) | Should -BeLessThan (& $at $applies[0])
@@ -123,12 +132,17 @@ Describe "the picker's Enter backs up the file it found" {
     }
 
     It 'both commits of its settings.json session are handed the hook' {
-        $script:sessionCommits.Count | Should -Be 2 -Because 'Enter, and the finally after an error between Enter and the commit'
-        foreach ($c in $script:sessionCommits) {
+        $enter = @(& $script:callsTo $script:pickerAst 'Complete-PickerSettingsCommit' | Where-Object {
+            $s = & $script:argOf $_ 'Session'; $s -and $s.Extent.Text -eq '$settingsSession' })
+        $enter.Count | Should -Be 1 -Because 'Enter commits through the lib function its tests drive'
+        $script:sessionCommits.Count | Should -Be 1 -Because 'the finally after an error between Enter and the commit'
+        foreach ($c in @($script:sessionCommits) + $enter) {
             $hook = & $script:argOf $c 'BeforeChange'
             $hook | Should -Not -BeNullOrEmpty -Because $c.Extent.Text
             $hook.Extent.Text | Should -BeExactly '$backupFoundFile' -Because $c.Extent.Text
         }
+        $want = [ordered]@{ StyleDir = '$pickedDir'; TargetName = '$Target'; BackgroundImage = '$BackgroundImage'; BackgroundImageProvided = '$bgProvided' }
+        foreach ($k in $want.Keys) { (& $script:argOf $enter[0] $k).Extent.Text | Should -BeExactly $want[$k] -Because $k }
     }
 
     It 'the hook, run through a commit, rolls .bak and takes the first copy from the file as found, byte for byte' {

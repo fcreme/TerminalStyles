@@ -124,6 +124,11 @@ Describe 'apply.ps1 routes the merge through the module' {
         $src | Should -Match '-BackgroundImageProvided\s+\$bgProvided'
         $src | Should -Match '\$bgProvided\s*=\s*\$PSBoundParameters\.ContainsKey\('
     }
+
+    It 'asks the library what its background prompt says' {
+        # gap1-3-6: the hint said "blank = no background" while a blank answer kept the user's image.
+        @($script:applyAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-WTBackgroundPromptHint' }, $true)).Count | Should -Be 1
+    }
 }
 
 Describe 'apply.ps1 still loads standalone' {

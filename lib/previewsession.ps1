@@ -250,9 +250,16 @@ function Restore-FilePreview {
       none      nothing of the session's is in the file; nothing written
       restored  the file still held the preview, so the bytes it found went back
       merged    the file changed (Windows Terminal): the preview's keys were
-                taken out of it as it is now, and Kept names a key changed again
+                taken out of it as it is now; Kept names a key changed again,
+                and Worn a scheme the preview added that a profile wears now,
+                which stayed. Worn is on every result, @() unless the undo
+                kept a scheme. Lost is the undo's too, on every result: the
+                profile the preview was written to, when the undo did not
+                find it again, else $null.
       left      another tstyles command took the session over, or (WezTerm)
-                another writer rewrote the module, which wins
+                another writer rewrote the module, which wins; or (Windows
+                Terminal) the undo took nothing of the preview out, as when
+                Lost.Shared names two or more profiles
       failed    nothing could be put back; the record and copy stay for the
                 next command. Arm says which step failed.
     -End drops the record and the copy, but only if the record names this
@@ -263,7 +270,7 @@ function Restore-FilePreview {
         [AllowNull()][hashtable]$Session,
         [switch]$End
     )
-    $out = @{ Event = 'restore'; Status = 'none'; Kind = $null; By = $null; Path = $null; Kept = @(); Reason = $null; Arm = $null }
+    $out = @{ Event = 'restore'; Status = 'none'; Kind = $null; By = $null; Path = $null; Kept = @(); Worn = @(); Lost = $null; Reason = $null; Arm = $null }
     if (-not $Session) { return $out }
     $out.Kind = $Session.Kind; $out.By = $Session.By; $out.Path = $Session.Path
 
@@ -303,6 +310,8 @@ function Restore-FilePreview {
                 $out.Status = 'left'
             }
             $out.Kept = @($u.Kept)
+            $out.Worn = @($u.Worn)
+            $out.Lost = $u.Lost
         } else {
             $out.Status = 'left'
         }
@@ -553,6 +562,34 @@ function Show-FilePreviewResult {
     if ($Result.Event -eq 'commit' -and $Result.Recovered) { Show-FilePreviewResult -Result $Result.Recovered }
     $by = if ($Result.By) { $Result.By } else { 'picker' }
     $wez = ($Result.Kind -eq 'WezTerm')
+    # One line per scheme the undo kept because a profile wears it. The
+    # scheme's name and its wearers' come from the user's file, so both are
+    # printed visible. A result without Worn gives @($null): filtered.
+    $sayWorn = {
+        foreach ($w in @($Result.Worn | Where-Object { $null -ne $_ })) {
+            $wearers = @($w.By | ForEach-Object { ConvertTo-VisibleText -Text ([string]$_) -SingleLine })
+            $verb = if ($wearers.Count -eq 1) { 'uses' } else { 'use' }
+            Write-Host ("  Kept the colour scheme '" + (ConvertTo-VisibleText -Text ([string]$w.Scheme) -SingleLine) +
+                        "' the preview added: " + ($wearers -join ', ') + ' ' + $verb + ' it now.') -ForegroundColor DarkGray
+        }
+    }
+    # The profile the preview was written to, when the undo did not find it
+    # again (Lost): that profile keeps what the preview set, and the status
+    # line above it does not say so. Its names come from the user's file, so
+    # they are printed visible. Said after the status line(s), before the
+    # Kept and Worn lines.
+    $sayLost = {
+        $gone = $Result.Lost
+        if ($null -eq $gone) { return }
+        $carriers = @($gone.Shared | Where-Object { $null -ne $_ } | ForEach-Object { ConvertTo-VisibleText -Text ([string]$_) -SingleLine })
+        if ($carriers.Count -gt 0) {
+            Write-Host ('  ' + ($carriers -join ', ') + ' now carry the guid of the profile the preview was written to,' +
+                        ' so the preview was left on whichever of them that is.') -ForegroundColor Yellow
+        } else {
+            Write-Host ('  ' + (ConvertTo-VisibleText -Text ([string]$gone.Name) -SingleLine) +
+                        ', the profile the preview was written to, was not found again, so nothing was taken off it.') -ForegroundColor Yellow
+        }
+    }
     switch ("$($Result.Event)/$($Result.Status)") {
         'recover/restored' {
             if ($wez) {
@@ -577,15 +614,19 @@ function Show-FilePreviewResult {
         'restore/merged' {
             Write-Host ("  settings.json changed while the {0} was open, so the preview was taken back out of it" -f $by) -ForegroundColor Yellow
             Write-Host "  instead of the file being put back as it was. The change is kept." -ForegroundColor Yellow
+            & $sayLost
             if (@($Result.Kept).Count -gt 0) {
                 Write-Host ("  Left {0} as the file has them now: they changed after the preview wrote them." -f (@($Result.Kept) -join ', ')) -ForegroundColor DarkGray
             }
+            & $sayWorn
         }
         'restore/left' {
             if ($wez) {
                 Write-Host "  WezTerm's module changed while the picker was open, so it was left as it is now." -ForegroundColor Yellow
             } else {
                 Write-Host ("  settings.json changed while the {0} was open, so it was left as it is now." -f $by) -ForegroundColor Yellow
+                & $sayLost
+                & $sayWorn
             }
         }
         'restore/failed' {

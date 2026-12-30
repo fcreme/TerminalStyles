@@ -102,6 +102,19 @@ Describe 'submission' {
                 $p | Where-Object { $_ -like 'red (*) is 1.00:1 on background*more than 3:1.' } | Should -Not -BeNullOrEmpty
             }
 
+            It 'refuses a scheme.json name and a colorScheme that only look like the style''s name' {
+                $dir = New-TestCreatedStyle
+                $shy = 'sun' + [char]0x00AD + 'set'
+                ($shy -ceq 'sunset') | Should -BeTrue -Because 'premise: -ceq ignores a soft hyphen'
+                $s = Get-Content -Raw -LiteralPath (Join-Path $dir 'scheme.json') | ConvertFrom-Json; $s.name = $shy
+                [System.IO.File]::WriteAllText((Join-Path $dir 'scheme.json'), ($s | ConvertTo-Json), $script:utf8)
+                $t = Get-Content -Raw -LiteralPath (Join-Path $dir 'theme.json') | ConvertFrom-Json; $t.colorScheme = $shy
+                [System.IO.File]::WriteAllText((Join-Path $dir 'theme.json'), ($t | ConvertTo-Json -Depth 4), $script:utf8)
+                $p = @(Get-StyleSubmissionProblems -StyleDir $dir)
+                $p -ccontains "scheme.json's name must be 'sunset', the style's name." | Should -BeTrue
+                $p -ccontains "theme.json's 'colorScheme' is not a value Windows Terminal takes there (it must be 'sunset')." | Should -BeTrue
+            }
+
             It 'needs prompt.sh, with or without profile.ps1' {
                 $dir = New-TestCreatedStyle
                 Remove-Item -LiteralPath (Join-Path $dir 'prompt.sh')
@@ -359,6 +372,40 @@ Describe 'submission' {
                 $script:out | Should -Contain "  No style named 'no-such-style'. Nothing was submitted."
                 Invoke-TerminalStyleSubmit -OpenUrl $script:open
                 $script:out[$script:out.Count - 1] | Should -BeLike '  Usage: tstyles submit <name>*'
+            }
+
+            It 'takes MINE as the style Mine: no name problem, and Mine.zip' {
+                New-TestCreatedStyle -Name 'Mine' | Out-Null
+                $answers = [System.Collections.Generic.Queue[string]]::new([string[]]@('', 'y'))
+                Invoke-TerminalStyleSubmit -Name 'MINE' -ReadLine { param($p) $answers.Dequeue() } -OpenUrl $script:open
+                @($script:out | Where-Object { $_ -clike '*cannot be submitted yet*' }).Count | Should -Be 0 -Because ($script:out -join "`n")
+                $zip = Join-Path (Join-Path $script:TStylesDataRoot 'submissions') 'Mine.zip'
+                @($script:out | Where-Object { $_ -ceq "  Packed 'Mine' into $zip" }).Count | Should -Be 1
+                (@([System.IO.Directory]::GetFiles((Join-Path $script:TStylesDataRoot 'submissions')) |
+                    ForEach-Object { [System.IO.Path]::GetFileName($_) }) -join ',') | Should -BeExactly 'Mine.zip'
+                $script:opened.Count | Should -Be 1
+                $script:opened[0] | Should -BeLikeExactly '*&style-name=Mine&*'
+                Should -Invoke Get-StyleOrigin -Times 1 -Exactly -ParameterFilter { $Name -ceq 'Mine' }
+            }
+            It 'lints MINE under the name Mine' {
+                New-TestCreatedStyle -Name 'Mine' | Out-Null
+                Mock Get-StyleSubmissionProblems { @('held') }
+                Invoke-TerminalStyleSubmit -Name 'MINE' -ReadLine { throw 'asked' } -OpenUrl $script:open
+                Should -Invoke Get-StyleSubmissionProblems -Times 1 -Exactly -ParameterFilter { $Name -ceq 'Mine' }
+                @($script:out | Where-Object { $_ -ceq "  'Mine' cannot be submitted yet:" }).Count | Should -Be 1
+                $script:opened.Count | Should -Be 0
+            }
+            It 'names Mine when it refuses MINE as <Origin>' -ForEach @(
+                @{ Origin = 'bundled'; Line = "  'Mine' is already in the catalogue. Nothing was submitted." }
+                @{ Origin = 'shadow';  Line = "  Your 'Mine' uses a bundled style's name, and the catalogue needs a name of its own. Make it again under a new name with: tstyles create" }
+            ) {
+                New-TestCreatedStyle -Name 'Mine' | Out-Null
+                $script:origin = $Origin
+                Mock Get-StyleOrigin { $script:origin }
+                Invoke-TerminalStyleSubmit -Name 'MINE' -ReadLine { throw 'asked' } -OpenUrl $script:open
+                @($script:out | Where-Object { $_ -ceq $Line }).Count | Should -Be 1
+                Should -Invoke Get-StyleOrigin -Times 1 -Exactly -ParameterFilter { $Name -ceq 'Mine' }
+                $script:opened.Count | Should -Be 0
             }
         }
 

@@ -18,13 +18,31 @@ To override the bundled image with your own:
 tstyles -BackgroundImage "C:\Users\me\Pictures\moody.gif"
 ```
 
-To disable backgrounds for this style:
+To remove the background instead:
 
 ```powershell
 tstyles -BackgroundImage ""
 ```
 
+The empty string removes the profile's own image, and one TerminalStyles
+put on `profiles.defaults`; an image you set on `profiles.defaults` still
+shows. With `-Target defaults` it removes the image there, whoever set it.
+
 Switching to a style that has no bundled image clears the previous
-style's background rather than leaving it showing through. A background
-**you** set — your own image, or Windows Terminal's `desktopWallpaper` —
-is never touched: only images TerminalStyles itself installed are cleared.
+style's background rather than leaving it showing through. A style that
+writes an image of its own replaces yours while it is applied, and
+`tstyles reset` does not bring yours back; the first copy of
+`settings.json` tstyles kept, `settings.json.bak-<timestamp>`, may still
+have it (see [Recovering from a bad write to `settings.json`](Scripting-and-Recovery.md#recovering-from-a-bad-write-to-settingsjson)).
+A style that writes no image leaves an image **you** set — your own
+picture, or Windows Terminal's `desktopWallpaper` — where it is. So does
+`tstyles reset`, unless a `tstyles create` preview left it there. Reset
+also keeps an empty `backgroundImage` on the profile, which shows no image
+and hides any the profile would inherit from `profiles.defaults`: it is
+not an image TerminalStyles installed. An image you give with
+`-BackgroundImage <path>` from outside TerminalStyles' own folders counts
+as yours: resetting the target you gave it to keeps it, with the opacity,
+stretch mode and alignment the style wrote, and names it. One under those
+folders, such as the GIF a style downloads into TerminalStyles' cache or a
+style's own `background.*`, counts as TerminalStyles', and reset removes
+it.

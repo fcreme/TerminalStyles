@@ -31,7 +31,7 @@ function Get-SubmittedThemeProblems {
     Why a submitted theme.json could not ship, as plain sentences.
 
     .DESCRIPTION
-    An apply writes only the theme.json keys tstyles reset takes back
+    An apply writes only the theme.json keys tstyles reset knows
     (Select-StyleThemeFields) and skips the rest, but a submitted style ships
     to everyone, including users of a release that still copied every key
     onto the profile as it is, where "commandline" runs a program for
@@ -52,7 +52,7 @@ function Get-SubmittedThemeProblems {
     $isText = { param($v, [int]$max) ($v -is [string]) -and $v.Length -le $max -and ((ConvertTo-VisibleText -Text $v -SingleLine) -ceq $v) }
     $isNum = { param($v) ($v -is [int]) -or ($v -is [long]) -or ($v -is [double]) -or ($v -is [decimal]) }
     $checks = [ordered]@{
-        colorScheme                        = { param($v) ($v -is [string]) -and ($v -ceq $Name) }
+        colorScheme                        = { param($v) ($v -is [string]) -and (Test-WTSchemeNameEqual -A $v -B $Name) }
         tabTitle                           = { param($v) & $isText $v 64 }
         tabColor                           = { param($v) ($v -is [string]) -and ($v -match '^#[0-9a-fA-F]{6}$') }
         cursorShape                        = { param($v) @('bar', 'vintage', 'underscore', 'filledBox', 'emptyBox', 'doubleUnderscore') -ccontains $v }
@@ -255,7 +255,7 @@ function Get-StyleSubmissionProblems {
             if ($missing.Count) { $p.Add("scheme.json is missing: $($missing -join ', ').") }
             $bad = @($slots | Where-Object { $scheme.PSObject.Properties[$_] -and ("$($scheme.$_)" -notmatch '^#[0-9a-fA-F]{6}$') })
             if ($bad.Count) { $p.Add("scheme.json colours must be #rrggbb: $($bad -join ', ').") }
-            if ("$($scheme.name)" -cne $Name) { $p.Add("scheme.json's name must be '$Name', the style's name.") }
+            if (-not (Test-WTSchemeNameEqual -A "$($scheme.name)" -B $Name)) { $p.Add("scheme.json's name must be '$Name', the style's name.") }
             # The picker's hint line is dimmed from the foreground and must
             # still read on the background (Picker-HintContrast.Tests.ps1).
             $hint = $null
@@ -519,6 +519,11 @@ function Invoke-TerminalStyleSubmit {
         Write-Host "  Usage: tstyles submit <name>   (one of your own styles; see tstyles help submit)" -ForegroundColor Yellow
         return
     }
+    # The name it is listed by, as `tstyles <name>` takes it
+    # (Resolve-TypedStyleName): the check holds scheme.json's name and the
+    # colorScheme to it, and the zip, the form and the lines below name it. A
+    # name no style is listed under stays as typed, and is answered just below.
+    $Name = Resolve-TypedStyleName -Name $Name
     $dir = Get-StyleDir -StyleName $Name
     if (-not $dir) {
         Write-Host "  No style named '$Name'. Nothing was submitted." -ForegroundColor Yellow

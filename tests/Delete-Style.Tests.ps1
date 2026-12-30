@@ -216,6 +216,48 @@ Describe 'Get-StyleDeletePlan decides before anything is touched' {
     }
 }
 
+Describe 'delete takes a style under the name it is listed by' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:savedData    = $script:TStylesDataRoot
+            $script:savedModule  = $script:TStylesModuleRoot
+            $script:savedCurrent = $script:TStylesCurrent
+            $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n'))
+            $script:TStylesDataRoot   = $script:root
+            $script:TStylesModuleRoot = $script:root
+            $script:TStylesCurrent    = Join-Path $script:root 'current-style.ps1'
+            # Only eva and Mine: kept beside 'mine', 'Mine' would land in the
+            # folder 'mine' where the file system ignores case.
+            script:New-Style $script:root 'eva'  | Out-Null
+            script:New-Style $script:root 'Mine' -Tuned | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $script:root '.installed-files'), "styles/eva`n")
+        }
+        AfterEach {
+            $script:TStylesDataRoot   = $script:savedData
+            $script:TStylesModuleRoot = $script:savedModule
+            $script:TStylesCurrent    = $script:savedCurrent
+        }
+
+        It 'plans MINE as the style Mine' {
+            $plan = Get-StyleDeletePlan -Name 'MINE'
+            $plan.Ok | Should -BeTrue
+            $plan.Name | Should -BeExactly 'Mine'
+            [System.IO.Path]::GetFileName($plan.Dir) | Should -BeExactly 'Mine'
+            [System.IO.Path]::GetFileName($plan.TrashPath) | Should -BeLikeExactly 'Mine-*'
+            $plan.Consequence | Should -BeExactly "moves 'Mine' aside; nothing else provides that name"
+            $lines = @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" })
+            @($lines | Where-Object { $_ -ceq "This will delete your style 'Mine':" }).Count | Should -Be 1
+        }
+        It 'refuses EVA under the name eva' {
+            Mock Confirm-Action { $false }
+            $lines = @(Invoke-TerminalStyleDelete -Name 'EVA' 6>&1 | ForEach-Object { "$_" })
+            @($lines | Where-Object { $_ -ceq "'eva' is a bundled style -- it came with TerminalStyles, so there is nothing of yours to delete." }).Count |
+                Should -Be 1
+            Should -Invoke Confirm-Action -Times 0 -Exactly
+        }
+    }
+}
+
 Describe 'deleting moves the style aside rather than erasing it' {
     InModuleScope TerminalStyles {
         BeforeEach {
@@ -845,10 +887,10 @@ Describe 'deleting the active style performs the reset the prompt itemised' {
         }
 
         It 'does not call the style it just deleted one this tool never wrote' {
-            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String
+            $out = Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | Out-String -Width 500
 
             $out | Should -Match 'Deleted mine\.'
-            $out | Should -Not -Match 'not a style this tool wrote'
+            $out.Contains('names no style tstyles lists') | Should -BeFalse
             $out | Should -Not -Match 'nothing was changed'
         }
 
@@ -929,6 +971,161 @@ Describe 'deleting the active style that lives on profiles.defaults resets profi
     }
 }
 
+# The RESET line is the consent the delete asks for, so it says what the reset
+# it runs will keep of a background and what it clears with the profile. The
+# plan reads both from the helper the reset itself asks
+# (Get-WTResetBackgroundAction), on the parse it already made.
+Describe 'the delete listing says what the reset keeps of a background, and what it clears' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            script:Initialize-ActiveStyleFixture
+
+            Mock Get-TerminalKind             { 'WindowsTerminal' }
+            Mock Find-WTSettingsPath          { $script:fakeSettings }
+            Mock Get-CurrentWTProfileName     { 'PS' }
+            Mock Show-UpdateNoticeIfAvailable {}
+            Mock Confirm-Action               { $false }
+
+            # Shaped for the engine running the test, as at
+            # Reset-StyleDirect.Tests.ps1:417-419.
+            $script:theirs = if ([System.IO.Path]::DirectorySeparatorChar -eq '\') {
+                                 'C:\Users\me\Pictures\wallpaper.png'
+                             } else { '/Users/me/Pictures/wallpaper.png' }
+            # The fixture's root is both the module root and the data root.
+            $script:ours = Join-Path $script:root 'styles/eva/background.gif'
+
+            # -Image '' is given too: an own empty backgroundImage.
+            function script:Set-PSBackground([string]$Image, [string]$DefaultsImage) {
+                $s = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)))
+                if ($PSBoundParameters.ContainsKey('Image')) {
+                    $ps = @($s.profiles.list | Where-Object { [string]$_.name -ceq 'PS' })[0]
+                    $ps | Add-Member -NotePropertyName backgroundImage -NotePropertyValue $Image -Force
+                    $ps | Add-Member -NotePropertyName backgroundImageOpacity -NotePropertyValue 0.3 -Force
+                    $ps | Add-Member -NotePropertyName backgroundImageStretchMode -NotePropertyValue 'fill' -Force
+                }
+                if ($DefaultsImage) {
+                    $s.profiles | Add-Member -NotePropertyName defaults -Force -NotePropertyValue (
+                        [pscustomobject]@{ backgroundImage = $DefaultsImage; backgroundImageOpacity = 0.35 })
+                }
+                [System.IO.File]::WriteAllText($script:fakeSettings, ($s | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+            }
+        }
+        AfterEach { script:Restore-ActiveStyleFixture }
+
+        It 'plans to keep an image tstyles did not install, and its RESET line says it stays' {
+            script:Set-PSBackground -Image $script:theirs -DefaultsImage $script:ours
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.WasActive | Should -BeTrue -Because 'otherwise no RESET line is printed and this measures nothing'
+            $plan.StyleHolder | Should -BeExactly 'entry'
+            $plan.ResetKeepsBackground | Should -BeExactly $script:theirs
+            $plan.ResetClearsDefaultsImage | Should -BeFalse
+            $lines = @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" })
+            @($lines | Where-Object { $_ -ceq "  - RESET the terminal to take the style off it, because 'mine' is active; its background image stays: tstyles did not install it" }).Count | Should -Be 1
+            @($lines | Where-Object { $_ -ceq "  - RESET the terminal to its unstyled default, because 'mine' is active" }).Count | Should -Be 0
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly -Because 'the plan parses settings.json once, in Get-StyleDeleteHolder'
+        }
+        It 'plans to clear the image tstyles put on profiles.defaults off a profile left with none, and says so' {
+            script:Set-PSBackground -DefaultsImage $script:ours
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.StyleHolder | Should -BeExactly 'entry'
+            $plan.ResetClearsDefaultsImage | Should -BeTrue
+            $plan.ResetKeepsBackground | Should -BeNullOrEmpty
+            @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" } | Where-Object { $_ -ceq "  - RESET the terminal to its unstyled default, because 'mine' is active; the background image tstyles put on profiles.defaults is cleared too, and every profile inheriting it loses it" }).Count | Should -Be 1
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+        }
+        It 'then keeps that image when the delete runs, as its listing said' {
+            script:Set-PSBackground -Image $script:theirs
+            Mock Confirm-Action { $true }
+            Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' 6>&1 | Out-Null
+            $ps = @((ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:fakeSettings, [System.Text.UTF8Encoding]::new($false)))).profiles.list)[0]
+            $ps.backgroundImage | Should -BeExactly $script:theirs
+            $ps.backgroundImageOpacity | Should -Be 0.3
+            $ps.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
+            $ps.PSObject.Properties.Match('opacity').Count | Should -Be 0
+            Should -Invoke Confirm-Action -Times 1 -Exactly
+            Should -Invoke Find-WTSettingsPath -Times 2 -Exactly
+        }
+        It 'plans to keep an image the user set on profiles.defaults, and its RESET profiles.defaults line says it stays' {
+            $obj = [pscustomobject]@{
+                schemes  = @([pscustomobject]@{ name = 'mine' })
+                profiles = [pscustomobject]@{
+                    defaults = [pscustomobject]@{ colorScheme = 'mine'; backgroundImage = $script:theirs; backgroundImageOpacity = 0.3 }
+                    list     = @([pscustomobject]@{ name = 'PS'; guid = '{x}' })
+                }
+            }
+            [System.IO.File]::WriteAllText($script:fakeSettings, ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.WasActive | Should -BeTrue -Because 'otherwise no RESET line is printed and this measures nothing'
+            $plan.StyleHolder | Should -BeExactly 'defaults'
+            $plan.ResetKeepsBackground | Should -BeExactly $script:theirs
+            $plan.ResetClearsDefaultsImage | Should -BeFalse
+            $lines = @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" })
+            @($lines | Where-Object { $_ -ceq "  - RESET profiles.defaults to take the style off it, because 'mine' is active there -- every profile inheriting it loses the style; its background image stays: tstyles did not install it" }).Count | Should -Be 1
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+            Should -Invoke Confirm-Action -Times 0 -Exactly -Because 'a delete plan only lists; it never asks'
+        }
+        It 'plans to keep an empty backgroundImage of the profile''s own, and its RESET line says it stays' {
+            script:Set-PSBackground -Image '' -DefaultsImage $script:ours
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.WasActive | Should -BeTrue -Because 'otherwise no RESET line is printed and this measures nothing'
+            $plan.StyleHolder | Should -BeExactly 'entry'
+            $plan.ResetKeepsEmptyBackground | Should -Be $true
+            $plan.ResetKeepsBackground | Should -Be $null
+            $plan.ResetClearsDefaultsImage | Should -Be $false
+            $lines = @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" })
+            @($lines | Where-Object { $_ -ceq "  - RESET the terminal to take the style off it, because 'mine' is active; its empty backgroundImage stays: it is not an image tstyles installed" }).Count | Should -Be 1
+            @($lines | Where-Object { $_.StartsWith('  - RESET', [StringComparison]::Ordinal) }).Count | Should -Be 1
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+            Should -Invoke Confirm-Action -Times 0 -Exactly -Because 'a delete plan only lists; it never asks'
+        }
+        It 'plans to keep an empty backgroundImage on profiles.defaults, and its RESET profiles.defaults line says it stays' {
+            $obj = [pscustomobject]@{
+                schemes  = @([pscustomobject]@{ name = 'mine' })
+                profiles = [pscustomobject]@{
+                    defaults = [pscustomobject]@{ colorScheme = 'mine'; backgroundImage = ''; backgroundImageOpacity = 0.3 }
+                    list     = @([pscustomobject]@{ name = 'PS'; guid = '{x}' })
+                }
+            }
+            [System.IO.File]::WriteAllText($script:fakeSettings, ($obj | ConvertTo-Json -Depth 32), [System.Text.UTF8Encoding]::new($false))
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.WasActive | Should -BeTrue -Because 'otherwise no RESET line is printed and this measures nothing'
+            $plan.StyleHolder | Should -BeExactly 'defaults'
+            $plan.ResetKeepsEmptyBackground | Should -Be $true
+            $plan.ResetKeepsBackground | Should -Be $null
+            $plan.ResetClearsDefaultsImage | Should -Be $false
+            $lines = @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" })
+            @($lines | Where-Object { $_ -ceq "  - RESET profiles.defaults to take the style off it, because 'mine' is active there -- every profile inheriting it loses the style; its empty backgroundImage stays: it is not an image tstyles installed" }).Count | Should -Be 1
+            @($lines | Where-Object { $_.StartsWith('  - RESET', [StringComparison]::Ordinal) }).Count | Should -Be 1
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+            Should -Invoke Confirm-Action -Times 0 -Exactly -Because 'a delete plan only lists; it never asks'
+        }
+    }
+}
+
+Describe 'delete asks which profile holds the style by the exact scheme name' {
+    InModuleScope TerminalStyles {
+        BeforeEach {
+            $script:savedData = $script:TStylesDataRoot; $script:savedModule = $script:TStylesModuleRoot; $script:savedCurrent = $script:TStylesCurrent
+            $script:root = Join-Path $TestDrive ([guid]::NewGuid().ToString('n')); New-Item -ItemType Directory -Path $script:root -Force | Out-Null
+            $script:TStylesDataRoot = $script:root; $script:TStylesModuleRoot = $script:root
+            $script:TStylesCurrent = Join-Path $script:root 'current-style.ps1'
+            $script:fakeSettings = Join-Path $script:root 'settings.json'
+            [System.IO.File]::WriteAllText($script:fakeSettings, '{"profiles":{"list":[{"name":"PowerShell","guid":"{p}","colorScheme":"Mine"}]},"schemes":[{"name":"Mine"}]}')
+            Mock Find-WTSettingsPath { $script:fakeSettings }
+        }
+        AfterEach { script:Restore-ActiveStyleFixture }
+        It '-StyleName <StyleName> over a profile on Mine is <Want><Note>' -ForEach @(
+            @{ StyleName = 'mine'; Folder = '';     Want = 'neither'; Note = '' }
+            @{ StyleName = 'Mine'; Folder = '';     Want = 'entry';   Note = ' (control)' }
+            @{ StyleName = 'mine'; Folder = 'Mine'; Want = 'neither'; Note = ' though a folder Mine makes the scheme ours (:410)' }
+        ) {
+            if ($Folder) { script:New-Style $script:root $Folder | Out-Null }
+            (Get-StyleDeleteHolder -StyleName $StyleName -ThemeScheme 'mine' -Target 'PowerShell').Holder | Should -BeExactly $Want
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+        }
+    }
+}
+
 # The plan asks the REAL finder, which reports through Write-Error: a mock that
 # returns $null silently cannot show that the plan stays quiet.
 Describe 'planning a delete says nothing when settings.json cannot be found' {
@@ -985,7 +1182,7 @@ Describe 'a delete that leaves a style on profiles.defaults points only at a com
             $p | Should -Not -BeNullOrEmpty
             $p.PSObject.Properties.Match('colorScheme').Count | Should -Be 0
             $after.profiles.defaults.colorScheme | Should -Be 'Mine Scheme'
-            $out | Should -Match 'remove colorScheme, and anything else the style set, from'
+            $out.Contains('No style tstyles lists has that name, spelled exactly, case included, so remove colorScheme, and anything else the style set, from profiles.defaults in settings.json by hand.') | Should -BeTrue -Because $out
             $out | Should -Not -Match 'tstyles reset -Target defaults'
         }
         It 'gives the command when the record outlives the delete and vouches for the name' {
@@ -1100,6 +1297,82 @@ Describe 'deleting a shadowing style that lives on profiles.defaults re-applies 
             $out | Should -Not -Match 'No profile is reset'
             Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $StyleName -eq 'eva' -and $Target -eq 'PS' }
             Test-Path -LiteralPath $script:TStylesCurrent | Should -BeTrue
+        }
+        It '<Name>' -ForEach @(
+            @{ Name = 'says the bundled re-apply may clear the image tstyles put on profiles.defaults'; Own = $false; Clause = $true }
+            @{ Name = 'says nothing of profiles.defaults over an image of the user''s own';             Own = $true;  Clause = $false }
+        ) {
+            # Not $clause: names ignore case, so that is the row's Clause.
+            $clauseText = '; if it writes no image of its own, the background image tstyles put on profiles.defaults is cleared too, and every profile inheriting it loses it'
+            $theirs = if ([System.IO.Path]::DirectorySeparatorChar -eq '\') {
+                          'C:\Users\me\Pictures\wallpaper.png'
+                      } else { '/Users/me/Pictures/wallpaper.png' }
+            $ps = [ordered]@{ name = 'PS'; guid = '{x}'; colorScheme = 'eva' }
+            if ($Own) { $ps.backgroundImage = $theirs }
+            $defaults = [pscustomobject]@{ backgroundImage = (Join-Path $script:TStylesModuleRoot 'styles/eva/background.gif') }
+            [System.IO.File]::WriteAllText($script:fakeSettings, ([pscustomobject]@{ schemes = @([pscustomobject]@{ name = 'eva' })
+                profiles = [pscustomobject]@{ defaults = $defaults; list = @([pscustomobject]$ps) } } | ConvertTo-Json -Depth 10),
+                [System.Text.UTF8Encoding]::new($false))
+            $plan = Get-StyleDeletePlan -Name 'eva' -Target 'PS'
+            $plan.StyleHolder | Should -BeExactly 'entry' -Because 'the RE-APPLY line at 735, not the one to profiles.defaults'
+            $plan.ReapplyMayClearDefaultsImage | Should -Be $Clause
+            $line = "  - RE-APPLY the bundled 'eva' now, because yours is the active style" + @('', $clauseText)[[int]$Clause]
+            @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" } | Where-Object { $_ -ceq $line }).Count | Should -Be 1
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly -Because 'the plan parses settings.json once, in Get-StyleDeleteHolder'
+        }
+        # The guard table: the listing's ReapplyMayClearDefaultsImage and the
+        # merge's clear of the image on profiles.defaults are one rule,
+        # Get-WTApplyBackgroundAction's ClearDefaults. For each background the
+        # profile can show, and an image on profiles.defaults that is tstyles',
+        # the user's or none, the rule and the plan predict what
+        # Merge-StyleIntoSettings then does there, applying the bundled eva as
+        # the re-apply does: no -BackgroundImage, and no image of its own.
+        It 'predicts the merge''s clear of profiles.defaults: own <Own>, defaults <Defaults>' -ForEach @(
+            @{ Own = 'tstyles''';    Defaults = 'tstyles''';    Clear = $true }
+            @{ Own = 'tstyles''';    Defaults = 'the user''s'; Clear = $false }
+            @{ Own = 'tstyles''';    Defaults = 'none';        Clear = $false }
+            @{ Own = 'the user''s'; Defaults = 'tstyles''';    Clear = $false }
+            @{ Own = 'the user''s'; Defaults = 'the user''s'; Clear = $false }
+            @{ Own = 'the user''s'; Defaults = 'none';        Clear = $false }
+            @{ Own = 'empty';       Defaults = 'tstyles''';    Clear = $false }
+            @{ Own = 'empty';       Defaults = 'the user''s'; Clear = $false }
+            @{ Own = 'empty';       Defaults = 'none';        Clear = $false }
+            @{ Own = 'none';        Defaults = 'tstyles''';    Clear = $true }
+            @{ Own = 'none';        Defaults = 'the user''s'; Clear = $false }
+            @{ Own = 'none';        Defaults = 'none';        Clear = $false }
+        ) {
+            $theirs = if ([System.IO.Path]::DirectorySeparatorChar -eq '\') { 'C:\Users\me\Pictures\wallpaper.png' } else { '/Users/me/Pictures/wallpaper.png' }
+            $image = @{ "tstyles'" = (Join-Path $script:TStylesModuleRoot 'styles/forest/background.gif')
+                        "the user's" = $theirs; 'empty' = '' }
+            $ps = [ordered]@{ name = 'PS'; guid = '{x}'; colorScheme = 'eva' }
+            if ($Own -cne 'none') { $ps.backgroundImage = $image[$Own] }
+            # Not $defaults: names ignore case, so that is the row's Defaults.
+            $block = [ordered]@{ opacity = 90 }
+            if ($Defaults -ceq "tstyles'") { $block.backgroundImage = (Join-Path $script:TStylesModuleRoot 'styles/eva/background.gif') }
+            if ($Defaults -ceq "the user's") { $block.backgroundImage = $theirs }
+            [System.IO.File]::WriteAllText($script:fakeSettings, ([pscustomobject]@{ schemes = @([pscustomobject]@{ name = 'eva' })
+                profiles = [pscustomobject]@{ defaults = [pscustomobject]$block; list = @([pscustomobject]$ps) } } | ConvertTo-Json -Depth 10),
+                [System.Text.UTF8Encoding]::new($false))
+
+            $plan = Get-StyleDeletePlan -Name 'eva' -Target 'PS'
+            $plan.RevealDir | Should -Not -BeNullOrEmpty -Because 'the premise: the bundled eva is re-applied'
+            $plan.StyleHolder | Should -BeExactly 'entry' -Because 'the premise: the re-apply goes to PS, not to profiles.defaults'
+            $plan.ReapplyMayClearDefaultsImage | Should -Be $Clear
+
+            # The re-apply's merge, on the same file: the bundled eva takes no image.
+            $bundledEva = Join-Path (Join-Path $script:TStylesModuleRoot 'styles') 'eva'
+            [System.IO.File]::WriteAllText((Join-Path $bundledEva 'theme.json'), '{"colorScheme":"eva"}')
+            Mock Get-StyleBundledBackground { $null }
+            $s = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:fakeSettings))
+            $shown = Get-WTShownBackground -Settings $s -ResolvedTarget (Resolve-WTProfileTarget -Settings $s -TargetName 'PS')
+            (Get-WTApplyBackgroundAction -Shown $shown -WritesImage $false -RemovalAsked $false).ClearDefaults | Should -Be $Clear
+            $before = ConvertTo-CanonicalJson $s.profiles.defaults
+            $report = @{}
+            Merge-StyleIntoSettings -Settings $s -StyleDir $bundledEva -TargetName 'PS' -BackgroundImageProvided $false -Report $report | Out-Null
+            Should -Invoke Get-StyleBundledBackground -Times 1 -Exactly -Because 'the premise: the merge looked for an image to offer, and found none'
+            @($s.profiles.list | Where-Object { $_.name -ceq 'PS' })[0].colorScheme | Should -BeExactly 'eva' -Because 'the premise: the merge applied the style'
+            ((ConvertTo-CanonicalJson $s.profiles.defaults) -cne $before) | Should -Be $Clear
+            [bool]$report['DefaultsBackgroundCleared'] | Should -Be $Clear
         }
     }
 }
@@ -1830,6 +2103,44 @@ Describe 'deleting a style re-applies the tuned style in use that showed its bac
             Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter {
                 $StyleName -eq 'mine-dark' -and $Target -eq 'PS' -and -not $KeepPrompt }
             $script:mineStillThere | Should -BeFalse -Because 'the re-apply comes after the move lands'
+        }
+
+        It 'says the re-apply of the style in use may clear the image tstyles put on profiles.defaults when <Name>' -ForEach @(
+            @{ Name = 'the profile shows that image';                  Own = $null;    Clause = $true }
+            @{ Name = 'the profile shows its own image, from mine';    Own = 'mine';   Clause = $true }
+            @{ Name = 'the profile shows an image of the user''s own'; Own = 'theirs'; Clause = $false }
+        ) {
+            # Not $clause: names ignore case, so that is the row's Clause.
+            $clauseText = '; if it writes no image of its own, the background image tstyles put on profiles.defaults is cleared too, and every profile inheriting it loses it'
+            $theirs = if ([System.IO.Path]::DirectorySeparatorChar -eq '\') {
+                          'C:\Users\me\Pictures\wallpaper.png'
+                      } else { '/Users/me/Pictures/wallpaper.png' }
+            $enc = [System.Text.UTF8Encoding]::new($false)
+            $s = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:fakeSettings, $enc))
+            $s.profiles | Add-Member -NotePropertyName defaults -NotePropertyValue ([pscustomobject]@{ backgroundImage = (Join-Path $script:root 'styles/eva/background.gif') })
+            $imageOf = @{ mine = (Join-Path $script:mineDir 'background.png'); theirs = $theirs }
+            if ($Own) { @($s.profiles.list)[0] | Add-Member -NotePropertyName backgroundImage -NotePropertyValue $imageOf[$Own] }
+            [System.IO.File]::WriteAllText($script:fakeSettings, ($s | ConvertTo-Json -Depth 32), $enc)
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.ReapplyChild | Should -BeExactly 'mine-dark' -Because 'otherwise no RE-APPLY line is printed and this measures nothing'
+            $plan.ReapplyMayClearDefaultsImage | Should -Be $Clause
+            $line = "  - RE-APPLY 'mine-dark' now, because it is the style in use and its background changes" + @('', $clauseText)[[int]$Clause]
+            @(Show-StyleDeletePlan -Plan $plan 6>&1 | ForEach-Object { "$_" } | Where-Object { $_ -ceq $line }).Count | Should -Be 1
+            Should -Invoke Find-WTSettingsPath -Times 1 -Exactly
+        }
+
+        It 'resolves the recorded name of the style in use before it re-applies it' {
+            # Where the file system ignores case, Get-CurrentStyleName answers a
+            # record a pre-fix apply.ps1 wrote as MINE-DARK with that name. Mocked,
+            # so every leg asks the same question.
+            Mock Get-CurrentStyleName { 'MINE-DARK' }
+            $plan = Get-StyleDeletePlan -Name 'mine' -Target 'PS'
+            $plan.ReapplyChild | Should -BeExactly 'mine-dark'
+            $lines = @(Invoke-TerminalStyleDelete -Name 'mine' -Target 'PS' -Yes 6>&1 | ForEach-Object { "$_" })
+            @($lines | Where-Object { $_ -ceq "  - RE-APPLY 'mine-dark' now, because it is the style in use and its background changes" }).Count |
+                Should -Be 1
+            Should -Invoke Apply-StyleDirect -Times 1 -Exactly -ParameterFilter { $StyleName -ceq 'mine-dark' -and $Target -ceq 'PS' }
+            Should -Invoke Get-CurrentStyleName -Times 2 -Exactly
         }
 
         It 'applies it to profiles.defaults when that is where it sits' {

@@ -258,12 +258,22 @@ function Test-LocalImagePath {
     separators, and a file: URL only with a drive letter after its three
     slashes. Every comparison is ordinal: String.StartsWith('\\') compares
     by culture, which ignores a zero-width space in front.
+
+    False for an empty value too, which names no file here or anywhere.
+    Nothing above refused it, so a theme.json backgroundImage of "" was kept
+    as a local file and written in an offered image's place, while reset
+    keeps an empty backgroundImage on a profile as the user's
+    (Get-WTResetBackgroundAction). Now no style writes one: by this answer
+    and the whitespace rule above, Select-StyleThemeFields skips an empty or
+    space-padded value as no file. A -BackgroundImage of only spaces still
+    goes into the placeholder as given, as the user's own value.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Value)
 
     $v = [Environment]::ExpandEnvironmentVariables($Value)
+    if ($v.Length -eq 0) { return $false }
     if ($v -match '[\p{Cc}\p{Cf}]' -or $v -cne $v.Trim()) { return $false }
     if ($v -match '^[\\/]{2}' -or $v -match '^[\\/]\?\?[\\/]') { return $false }
     if ($v -match '^([A-Za-z][A-Za-z0-9+.\-]+):') {
@@ -282,19 +292,31 @@ function Select-StyleThemeFields {
     the ones it skips.
 
     .DESCRIPTION
-    Exactly $script:TStylesThemeFields, the keys Reset-StyleDirect strips, so
-    an apply writes nothing a reset cannot take back (audit #44: every key
-    used to be copied, a commandline included, and reset left it). Matched
+    Exactly $script:TStylesThemeFields, the keys tstyles reset knows on a
+    profile: it removes them again, except a background image tstyles did not
+    install (Get-WTResetBackgroundAction). Audit #44: every key used to be
+    copied, a commandline included, and reset left it. Matched
     case-sensitively, because Windows Terminal's keys are: `TabTitle` is not
     `tabTitle`. A backgroundImage is kept only as the {{BACKGROUND_IMAGE}}
-    placeholder or a local file (Test-LocalImagePath). And none is kept
+    placeholder, spelled exactly, or a local file (Test-LocalImagePath). Any
+    other {{...}} is a placeholder tstyles does not fill, skipped before that
+    test, which would keep it as a relative file name. And none is kept
     unless the colorScheme among them is reset's marker: a theme.json with no
-    colorScheme, or one naming no installed style, wrote keys reset refused.
+    colorScheme, or one naming no style tstyles lists, spelled exactly, case
+    included, wrote keys reset refused. -SchemeName, scheme.json's name, must
+    be that colorScheme exactly too (Test-WTSchemeNameEqual), and an omitted
+    one holds every key back as well: the merge adds the scheme under that
+    name, so any other would leave the profile naming a scheme nothing
+    defines, beside an orphan.
 
-    Returns @{ Fields = [ordered] name -> value; Skipped = @(@{ Name; Reason }) }.
+    Returns @{ Fields = [ordered] name -> value; Skipped = @(@{ Name; Reason });
+    TakesImage }. TakesImage is true when a backgroundImage survived all of
+    the above and is exactly {{BACKGROUND_IMAGE}}, the one value that takes an
+    offered image: a literal local path is kept, and written in the offered
+    image's place, but takes none.
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)][AllowNull()]$Theme)
+    param([Parameter(Mandatory)][AllowNull()]$Theme, [AllowNull()][string]$SchemeName)
 
     $fields  = [ordered]@{}
     $skipped = New-Object System.Collections.Generic.List[object]
@@ -307,6 +329,15 @@ function Select-StyleThemeFields {
             }
             if ($name -ceq 'backgroundImage') {
                 $v = $prop.Value
+                # Any other {{...}}, {{background_image}} or {{BACKGROUND_IMG}},
+                # reads as the placeholder and is not it, so nothing fills it in.
+                # Asked before Test-LocalImagePath, which would keep it as a
+                # relative file name, written over the profile's own image.
+                if (($v -is [string]) -and $v.StartsWith('{{', [StringComparison]::Ordinal) -and
+                    $v.EndsWith('}}', [StringComparison]::Ordinal) -and ($v -cne '{{BACKGROUND_IMAGE}}')) {
+                    $skipped.Add([pscustomobject]@{ Name = $name; Reason = 'a placeholder tstyles does not fill' })
+                    continue
+                }
                 $local = ($v -is [string]) -and (($v -ceq '{{BACKGROUND_IMAGE}}') -or (Test-LocalImagePath -Value $v))
                 if (-not $local) {
                     $skipped.Add([pscustomobject]@{ Name = $name; Reason = 'not a file on this computer' })
@@ -320,6 +351,8 @@ function Select-StyleThemeFields {
     # tool wrote (Test-TerminalStylesSchemeName), and refuses it otherwise. So
     # the same question is asked here, before anything is written: without that
     # colorScheme every other key would land on a profile reset then refuses.
+    # And Windows Terminal finds the scheme by that exact name, so scheme.json
+    # must carry it, or the profile is left on a scheme nothing defines.
     if ($fields.Count -gt 0) {
         $scheme = if ($fields.Contains('colorScheme')) { [string]$fields['colorScheme'] } else { $null }
         if (-not (Test-TerminalStylesSchemeName -Name $scheme)) {
@@ -327,11 +360,18 @@ function Select-StyleThemeFields {
                 $skipped.Add([pscustomobject]@{ Name = $name; Reason = 'tstyles reset could not tell the profile was styled' })
             }
             $fields = [ordered]@{}
+        } elseif (-not (Test-WTSchemeNameEqual -A $SchemeName -B $scheme)) {
+            foreach ($name in @($fields.Keys)) {
+                $skipped.Add([pscustomobject]@{ Name = $name; Reason = 'scheme.json does not name the colorScheme' })
+            }
+            $fields = [ordered]@{}
         }
     }
     # ToArray, not @(): on pwsh 7.7 @() over an EMPTY generic List throws
-    # "Argument types do not match" (measured on 7.7.0-preview.4).
-    [pscustomobject]@{ Fields = $fields; Skipped = $skipped.ToArray() }
+    # "Argument types do not match" (measured on 7.7.0-preview.4). TakesImage
+    # last, after every hold-back above.
+    [pscustomobject]@{ Fields = $fields; Skipped = $skipped.ToArray()
+                       TakesImage = ($fields.Contains('backgroundImage') -and ([string]$fields['backgroundImage'] -ceq '{{BACKGROUND_IMAGE}}')) }
 }
 
 function Write-StyleSettingsNote {
@@ -347,18 +387,22 @@ function Write-StyleSettingsNote {
     nothing to write, because it formatted Missing, which only a style with no
     theme.json sets; and a theme.json of {} applied in silence everywhere.
 
-    Silent when the whole theme.json was written. Otherwise one line per
-    reason a key was skipped, each a sentence true of the keys it names (a
-    background that is not a local file is not blamed on reset), and a last
-    line when nothing reached the file. The style's name and its key names
-    come from the style's files, so they are shown by ConvertTo-VisibleText's
+    Silent when the whole theme.json was written and no offered image was left
+    out. Otherwise one line per reason a key was skipped, each a sentence true
+    of the keys it names (a background that is not a local file is not blamed
+    on reset), and a last line when nothing reached the file.
+    -BackgroundNotWritten is the merge's report of an offered image it did not
+    write (Merge-StyleIntoSettings -Report, BackgroundNotWritten), named in one
+    line after the skipped keys. The style's name, its key names and that path
+    come from files and arguments, so they are shown by ConvertTo-VisibleText's
     rule: a key holding an escape sequence is printed, not obeyed. No -f
     format string is built from them, because a brace in one would throw.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$StyleName,
-        [Parameter(Mandatory)]$Payload
+        [Parameter(Mandatory)]$Payload,
+        [AllowNull()][string]$BackgroundNotWritten
     )
     $name = ConvertTo-VisibleText -Text $StyleName -SingleLine
     if ($Payload.Unreadable) {
@@ -378,12 +422,17 @@ function Write-StyleSettingsNote {
     # Select-StyleThemeFields' reasons, each with the sentence that is true of it.
     $tail = [ordered]@{
         'tstyles reset could not take it back' =
-            '. A style sets only what tstyles reset can take back off a profile.'
+            '. A style sets only the keys tstyles reset knows on a profile: it removes them again, except a background image tstyles did not install.'
         'not a file on this computer' =
             ', which is not a file on this computer.'
+        'a placeholder tstyles does not fill' =
+            ', which is not {{BACKGROUND_IMAGE}}, the only placeholder tstyles fills in theme.json.'
         'tstyles reset could not tell the profile was styled' =
-            (". Its colorScheme must name an installed style, which is how tstyles reset knows a profile" +
-             " is styled: set it, and the name in scheme.json, to '" + $name + "'.")
+            (". Its colorScheme must name a style tstyles lists, spelled exactly, case included, which is" +
+             " how tstyles reset knows a profile is styled: set it, and the name in scheme.json, to '" + $name + "'.")
+        'scheme.json does not name the colorScheme' =
+            (". Its colorScheme and the name in scheme.json must match, spelled exactly, case included:" +
+             " set both to '" + $name + "'.")
     }
     $reasons = @($tail.Keys) + @($skipped | ForEach-Object { [string]$_.Reason } |
                                  Where-Object { -not $tail.Contains($_) } | Select-Object -Unique)
@@ -394,9 +443,23 @@ function Write-StyleSettingsNote {
         $end = if ($tail.Contains($reason)) { $tail[$reason] } else { ' (' + $reason + ').' }
         Write-Host ('  Not applied from theme.json: ' + ($names -join ', ') + $end) -ForegroundColor Yellow
     }
+    if (-not [string]::IsNullOrEmpty($BackgroundNotWritten)) {
+        Write-Host ('  Background image not applied: ' + (ConvertTo-VisibleText -Text $BackgroundNotWritten -SingleLine) +
+                    " -- the theme.json of '" + $name + "' has no backgroundImage of {{BACKGROUND_IMAGE}} to carry it.") -ForegroundColor Yellow
+    }
     if ($Payload.NothingApplicable) {
         Write-Host '  Nothing was written to settings.json.' -ForegroundColor Yellow
     }
+}
+
+function Write-WTDefaultsBackgroundClearedNote {
+    # One printer for the clear of tstyles' image on profiles.defaults, for every
+    # committing apply and for reset. True wherever it is printed: the clear runs
+    # only when the profile is left with no image of its own.
+    [CmdletBinding()]
+    param()
+    Write-Host '  A background image tstyles put on profiles.defaults was cleared too, or this profile would' -ForegroundColor DarkGray
+    Write-Host '  now show it -- every profile inheriting it loses the image.' -ForegroundColor DarkGray
 }
 
 function Get-StyleSettingsPayload {
@@ -428,27 +491,61 @@ function Get-StyleSettingsPayload {
     Unreadable carries Read-StyleJson's message, naming the style and the file,
     for the caller to refuse with BEFORE it spends the backup -- the merge would
     only throw after it.
+
+    TakesImage is Select-StyleThemeFields' answer, and $false whenever Ok is
+    not: whether theme.json has a {{BACKGROUND_IMAGE}} to take an offered
+    image, which apply.ps1 asks before it asks for one. All four results carry
+    it, because apply.ps1 reads it under whatever strict mode a $PROFILE set.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$StyleDir)
 
     if (-not (Test-Path -LiteralPath (Join-Path $StyleDir 'scheme.json'))) {
-        return [pscustomobject]@{ Ok = $false; Missing = 'scheme.json'; Unreadable = $null; NothingApplicable = $false; Skipped = @() }
+        return [pscustomobject]@{ Ok = $false; Missing = 'scheme.json'; Unreadable = $null; NothingApplicable = $false; Skipped = @(); TakesImage = $false }
     }
     $bad = Get-StyleUnreadableFile -StyleDir $StyleDir
     if ($bad) {
-        return [pscustomobject]@{ Ok = $false; Missing = $null; Unreadable = $bad.Message; NothingApplicable = $false; Skipped = @() }
+        return [pscustomobject]@{ Ok = $false; Missing = $null; Unreadable = $bad.Message; NothingApplicable = $false; Skipped = @(); TakesImage = $false }
     }
     if (-not (Test-Path -LiteralPath (Join-Path $StyleDir 'theme.json'))) {
-        return [pscustomobject]@{ Ok = $false; Missing = 'theme.json'; Unreadable = $null; NothingApplicable = $false; Skipped = @() }
+        return [pscustomobject]@{ Ok = $false; Missing = 'theme.json'; Unreadable = $null; NothingApplicable = $false; Skipped = @(); TakesImage = $false }
     }
     # A theme.json with no key the merge writes (Select-StyleThemeFields) is
     # the no-theme.json case again: nothing would reference the scheme.
-    # Skipped is what the caller names, once, after the apply.
-    $picked = Select-StyleThemeFields -Theme (Read-StyleJson -StyleDir $StyleDir -FileName 'theme.json')
+    # Skipped is what the caller names, once, after the apply. scheme.json's
+    # name goes in too, as the merge passes it: Get-StyleUnreadableFile above
+    # has already refused a file that does not parse.
+    $schemeName = [string](Read-StyleJson -StyleDir $StyleDir -FileName 'scheme.json').name
+    $picked = Select-StyleThemeFields -Theme (Read-StyleJson -StyleDir $StyleDir -FileName 'theme.json') -SchemeName $schemeName
     $none = ($picked.Fields.Count -eq 0)
     return [pscustomobject]@{ Ok = (-not $none); Missing = $null; Unreadable = $null
-                              NothingApplicable = $none; Skipped = @($picked.Skipped) }
+                              NothingApplicable = $none; Skipped = @($picked.Skipped); TakesImage = [bool]$picked.TakesImage }
+}
+
+function Get-WTBackgroundPromptHint {
+    <#
+    .SYNOPSIS
+    What apply.ps1's background question says a blank answer and 'none' do.
+
+    .DESCRIPTION
+    Worded here, not in apply.ps1, because the prompt is asked only at an
+    interactive console, where no test reaches it. The hint said "blank = no
+    background" for a style with no image to give, while a blank answer kept
+    an image the user had set (gap1-3-6). A blank answer offers the bundled
+    image when one resolves; otherwise the merge writes no new image and
+    decides by ownership, keeping one the user set and clearing one tstyles
+    installed. 'none' is -BackgroundImage '': the profile's own image goes,
+    and one tstyles put on profiles.defaults.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()][string]$BundledImage)
+
+    $none = "'none' = remove this profile's own image, and one tstyles put on profiles.defaults"
+    if ($BundledImage) {
+        return ("blank = use bundled '" + [System.IO.Path]::GetFileName($BundledImage) + "'; " + $none)
+    }
+    return ('blank = no new image: keep one you set, clear one tstyles installed; ' + $none)
 }
 
 function Get-WTProfileShape {
@@ -486,8 +583,8 @@ function Get-WTProfileShape {
 
     One question, three readers -- Resolve-WTProfileTarget decides Ok, Entry
     and Available from it, Initialize-WTDefaultsEntry makes the lazy creation
-    for Merge-StyleIntoSettings and Set-ProfileFont, and Reset-StyleDirect's
-    sweep enumerates Defaults and List.
+    for Merge-StyleIntoSettings and Set-ProfileFont, and Get-WTSchemeWearer,
+    which reset's sweep asks, enumerates Defaults and List.
     Sharing it is the point: the resolver answering "yes, addressable" while the
     merge assumed a shape the file did not have is what spent the user's rolling
     backup and then wrote a comment-stripped settings.json back over their own
@@ -553,6 +650,217 @@ function Get-WTProfileShape {
         DefaultsNotObject = $defaultsNotObject
         List              = $list
         Available         = $available
+    }
+}
+
+function Test-WTSchemeNameEqual {
+    <#
+    .SYNOPSIS
+    Do two colour scheme names name the same scheme? Windows Terminal keys
+    its schemes by exact name, so this compares ordinally: 'Forest' is not
+    'forest'. -ceq will not do: it is culture-aware, so it ignores a soft
+    hyphen and takes a precomposed and a decomposed accent for one letter.
+
+    .DESCRIPTION
+    The one comparison of scheme names: every place that decides by one
+    asks here, among them ownership (Test-TerminalStylesSchemeName, which
+    the apply's gate asks too), the apply's scheme update, reset's sweep and
+    its record check, Esc's undo, delete's holder test and submit's lint.
+    They compared with -eq, -ne, -contains and a @{} table, all of which
+    ignore case, and so took the user's 'Forest' for the style's 'forest'.
+
+    $false when either name is null or empty: an empty name names no scheme.
+    #>
+    [CmdletBinding()] [OutputType([bool])]
+    param([AllowNull()][string]$A, [AllowNull()][string]$B)
+    if ([string]::IsNullOrEmpty($A) -or [string]::IsNullOrEmpty($B)) { return $false }
+    return [string]::Equals($A, $B, [System.StringComparison]::Ordinal)
+}
+
+function Get-WTSchemesWithout {
+    <#
+    .SYNOPSIS
+    A schemes list without the scheme named exactly -Name. Windows Terminal
+    keys schemes by exact name, so the names compare through
+    Test-WTSchemeNameEqual, not -ne, which ignores case, nor -cne, which is
+    culture-aware as -ceq is: the user's 'Forest' stays when the style's
+    'forest' goes.
+
+    .DESCRIPTION
+    Emits every entry except one whose name equals -Name and, unless
+    -KeepNull is given, a null. A scheme with no name is kept, and a null
+    -Schemes is an empty list. Callers wrap the call in @().
+
+    The upsert and reset's sweep drop a null, as they always have: a null
+    `schemes` once wrote [null, {...}]. Esc's undo passes -KeepNull, because
+    it changes nothing in the user's current file beyond the preview.
+    #>
+    [CmdletBinding()]
+    [OutputType([object[]])]
+    param([AllowNull()][object[]]$Schemes, [AllowNull()][string]$Name, [switch]$KeepNull)
+    foreach ($s in $Schemes) {
+        if ($null -eq $s) {
+            if ($KeepNull) { $s }
+            continue
+        }
+        if (Test-WTSchemeNameEqual -A ([string]$s.name) -B $Name) { continue }
+        $s
+    }
+}
+
+function Get-WTProfileLabel {
+    <#
+    .SYNOPSIS
+    How tstyles names a place in settings.json: 'profiles.defaults' for the
+    defaults block (-IsDefaults), else the profile's name, else
+    '(unnamed profile)'.
+
+    .DESCRIPTION
+    The one label rule. Get-WTSchemeWearer labels its wearers with it,
+    Find-WTProfileAgain the profiles that share a guid (Shared), and
+    Get-WTStyledPromptProfile the profile reset names as keeping the prompt.
+    Each wrote the rule out for itself, and reset's refusal a fourth time.
+
+    A label is for showing, never for deciding: a profile can be named
+    '(unnamed profile)' or 'profiles.defaults'. Which entry is the defaults
+    block, and which has no name (Test-WTProfileUnnamed), is asked of the
+    entry, as Get-WTSchemeWearer -AsRecord does.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param([AllowNull()]$Entry, [switch]$IsDefaults)
+    if ($IsDefaults) { return 'profiles.defaults' }
+    if (Test-WTProfileUnnamed -Entry $Entry) { return '(unnamed profile)' }
+    return [string]$Entry.name
+}
+
+function Test-WTProfileUnnamed {
+    <#
+    .SYNOPSIS
+    Does this profile have no name? Its name is missing, null or empty, so no
+    -Target reaches it, and Get-WTProfileLabel labels it '(unnamed profile)'.
+    #>
+    [CmdletBinding()]
+    [OutputType([bool])]
+    param([AllowNull()]$Entry)
+    return [string]::IsNullOrEmpty([string]$Entry.name)
+}
+
+function Get-WTSchemeWearer {
+    <#
+    .SYNOPSIS
+    Who wears these colour schemes: one label per wearer, in file order --
+    'profiles.defaults', the profile's name, or '(unnamed profile)'
+    (Get-WTProfileLabel). -Form picks which wearers: 'Any' (the default),
+    'ColorScheme' or 'Other'.
+    Windows Terminal keys schemes by exact name, so the names compare
+    through Test-WTSchemeNameEqual, not -contains, which ignores case, nor
+    -ccontains, which is culture-aware as -ceq is.
+
+    .DESCRIPTION
+    The one walk over wearers. Reset asks it before its sweep removes the
+    scheme a reset leaves unused, before it clears the record of a style
+    nothing wears any more, and in its refusal, to name the other profiles
+    on the scheme. A profile wears a scheme through its colorScheme or its
+    unfocusedAppearance.colorScheme, each either a name or Windows
+    Terminal's {light, dark} pair. The sweep used to read only a string
+    colorScheme, so it deleted a scheme a profile still wore through a pair,
+    or when unfocused.
+
+    -Form asks the same walk which of those ways counts, the defaults block
+    and a profile alike:
+    - 'Any', the default: every way. The sweep, the record check and Esc's
+      undo ask this, because a scheme worn any way is in use.
+    - 'ColorScheme': its own colorScheme, as a string naming one of -Scheme.
+      That is what an apply writes and what reset strips, so an apply and a
+      reset can take the scheme off it. The refusal's -Target advice names
+      these.
+    - 'Other': any other way -- its own colorScheme as a {light, dark} pair,
+      or unfocusedAppearance.colorScheme, a name or a pair. An apply never
+      writes those, and reset leaves them alone, so the refusal names these
+      as keeping the scheme in use.
+    A wearer can be in both answers: a profile on the scheme by name that
+    also wears it when unfocused. 'Any' is the two together.
+
+    -Except leaves one entry out, by reference: reset's refusal leaves out
+    its own target, whose label a namesake or the defaults block can share.
+    -AsRecord answers @{ Label; Entry; IsDefaults; Unnamed } per wearer
+    instead of the label, so a caller that treats the defaults block, or a
+    profile with no name (Test-WTProfileUnnamed), apart asks the entry: a
+    profile can be named '(unnamed profile)' or 'profiles.defaults'.
+
+    Get-WTProfileShape says what `profiles` is, for all four shapes it
+    knows: the defaults block is walked when it is an object, then every
+    profile of the list. Nothing for an empty -Scheme. A wearer is named
+    once, however many of its values match.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [AllowNull()]$Settings,
+        [AllowNull()][string[]]$Scheme,
+        [ValidateSet('Any', 'ColorScheme', 'Other')][string]$Form = 'Any',
+        [AllowNull()][object]$Except,
+        [switch]$AsRecord
+    )
+
+    $names = @($Scheme | Where-Object { -not [string]::IsNullOrEmpty($_) })
+    if ($names.Count -eq 0) { return }
+
+    # Does one colorScheme value name one of them? A string is one name; any
+    # other value gives its light and its dark, where they are strings.
+    $valueWears = { param($Value)
+        if ($null -eq $Value) { return $false }
+        $given = @()
+        if ($Value -is [string]) {
+            $given = @($Value)
+        } else {
+            foreach ($k in 'light', 'dark') {
+                $m = @($Value.PSObject.Properties.Match($k))
+                if ($m.Count -and $m[0].Value -is [string]) { $given += $m[0].Value }
+            }
+        }
+        foreach ($g in $given) {
+            foreach ($n in $names) { if (Test-WTSchemeNameEqual -A $g -B $n) { return $true } }
+        }
+        return $false
+    }
+    $wears = { param($Entry)
+        # Assigned, not returned from a block: a pipeline would unroll a value
+        # that is an array, and a one-element array would pass for a name.
+        $own = $null
+        $p = @($Entry.PSObject.Properties.Match('colorScheme'))
+        if ($p.Count) { $own = $p[0].Value }
+        $byName = ($own -is [string]) -and (& $valueWears $own)
+        $byOther = ($null -ne $own) -and ($own -isnot [string]) -and (& $valueWears $own)
+        if (-not $byOther) {
+            $u = @($Entry.PSObject.Properties.Match('unfocusedAppearance'))
+            if ($u.Count -and $null -ne $u[0].Value -and $u[0].Value -isnot [string]) {
+                $q = @($u[0].Value.PSObject.Properties.Match('colorScheme'))
+                if ($q.Count) { $byOther = [bool](& $valueWears $q[0].Value) }
+            }
+        }
+        if ($Form -eq 'ColorScheme') { return $byName }
+        if ($Form -eq 'Other') { return $byOther }
+        return ($byName -or $byOther)
+    }
+
+    $emit = { param($Entry, [bool]$IsDefaults)
+        if ($null -ne $Except -and [object]::ReferenceEquals($Entry, $Except)) { return }
+        $label = Get-WTProfileLabel -Entry $Entry -IsDefaults:$IsDefaults
+        if (-not $AsRecord) { return $label }
+        [pscustomobject]@{
+            Label      = $label
+            Entry      = $Entry
+            IsDefaults = $IsDefaults
+            Unnamed    = ((-not $IsDefaults) -and (Test-WTProfileUnnamed -Entry $Entry))
+        }
+    }
+
+    $shape = Get-WTProfileShape -Settings $Settings
+    if ($null -ne $shape.Defaults -and (& $wears $shape.Defaults)) { & $emit $shape.Defaults $true }
+    foreach ($entry in @($shape.List)) {
+        if (& $wears $entry) { & $emit $entry $false }
     }
 }
 
@@ -749,6 +1057,136 @@ function Resolve-WTProfileTarget {
         # 'Session', 'First', or $null when there was no tie to break.
         TieBreak  = $tieBreak
     }
+}
+
+function Find-WTProfileAgain {
+    <#
+    .SYNOPSIS
+    The profile a session's -TargetName named in -Original, found again in
+    -Current: Resolve-WTProfileTarget's result, for the profile in -Current,
+    and Shared.
+
+    .DESCRIPTION
+    The one lookup the undo (Undo-WTSettingsPreview) and the commits all
+    call: the picker's Enter and the tuner's and the creator's saves, through
+    Resolve-WTSessionTarget. They looked the target up by the name the
+    session opened with, so a profile renamed meanwhile, in Windows
+    Terminal's Settings UI say, was not found, and a profile that took its
+    name could be. A rename keeps the guid, so the guid is how the undo and
+    the commits find the profile the preview was written to, and a namesake
+    never stands in for it.
+
+    -TargetName is resolved in -Original as the preview's merge resolved it,
+    with the same tie-break ($env:WT_PROFILE_ID). When that entry has a
+    guid, the answer is the one profile in -Current that carries it, the
+    guids compared ignoring case as the tie-break compares them, and never
+    a profile that only shares the name. Ok is $false when no profile
+    carries it, or more than one does. Ambiguous stays $false, and TieBreak
+    $null, because they say how a tie between names was broken.
+
+    Shared names the profiles in -Current that carry that guid when two or
+    more do, in file order, labelled by Get-WTProfileLabel, as
+    Get-WTSchemeWearer labels them: the name, or '(unnamed profile)'.
+    Nothing tells which of them the preview
+    was written to, so the undo leaves the file as it is and names them
+    (Undo-WTSettingsPreview's Lost). Every other answer has an empty Shared,
+    never $null, and this is the only place that counts the carriers.
+
+    A target with no guid is resolved in -Current by name, as before, the
+    tie-break included. So is one whose guid -Original already gives to two
+    profiles: the guid cannot tell them apart, and Enter on a file that did
+    not change merges the file as it was found by name, so refusing the
+    guid would refuse every Enter on it. 'defaults' is the defaults block of
+    -Current.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowNull()]$Original,
+        [Parameter(Mandatory)][AllowNull()]$Current,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$TargetName
+    )
+
+    if ($TargetName -eq 'defaults') {
+        return (Resolve-WTProfileTarget -Settings $Current -TargetName 'defaults' |
+                Add-Member -NotePropertyName Shared -NotePropertyValue ([string[]]@()) -PassThru)
+    }
+
+    $guid = [string](Resolve-WTProfileTarget -Settings $Original -TargetName $TargetName).Entry.guid
+    $inOriginal = @((Get-WTProfileShape -Settings $Original).List | Where-Object { [string]$_.guid -eq $guid })
+    if (-not $guid -or $inOriginal.Count -gt 1) {
+        return (Resolve-WTProfileTarget -Settings $Current -TargetName $TargetName |
+                Add-Member -NotePropertyName Shared -NotePropertyValue ([string[]]@()) -PassThru)
+    }
+
+    $shape = Get-WTProfileShape -Settings $Current
+    $inCurrent = @($shape.List | Where-Object { [string]$_.guid -eq $guid })
+    $entry = $null
+    $shared = [string[]]@()
+    if ($inCurrent.Count -eq 1) {
+        $entry = $inCurrent[0]
+    } elseif ($inCurrent.Count -gt 1) {
+        $shared = [string[]]@($inCurrent | ForEach-Object { Get-WTProfileLabel -Entry $_ })
+    }
+    return [pscustomobject]@{
+        Ok = ($inCurrent.Count -eq 1); Entry = $entry; IsDefaults = $false; Available = $shape.Available
+        DefaultsNotObject = $shape.DefaultsNotObject
+        Ambiguous = $false; TieBreak = $null
+        Shared = $shared
+    }
+}
+
+function Resolve-WTSessionTarget {
+    <#
+    .SYNOPSIS
+    The name a preview session's commit applies its style by, in the file as
+    it is now, or the reason it must not: @{ Name; Reason }.
+
+    .DESCRIPTION
+    The one decision the picker's Enter (Complete-PickerSettingsCommit) and
+    the tuner's and the creator's saves (Resolve-WTSessionSaveTarget) share.
+    Each session opened on a profile by name, and each commit applies by
+    name, through Merge-StyleIntoSettings. The saves applied by the name the
+    session opened with: a profile renamed meanwhile was not found, and a
+    profile that took the name was styled instead, one the session never
+    previewed. Enter had already stopped doing either.
+
+    The profile is found again by its guid (Find-WTProfileAgain) and named
+    by the name it has now, but only when that name reaches it:
+    Resolve-WTProfileTarget, the lookup the merge makes, must land on the
+    same guid. Otherwise Name is $null and Reason says why, a clause the
+    caller prints after a colon, in the words Enter has always used; -By
+    names the session in it. 'defaults' is the defaults block, which has no
+    guid and no name to change, and is never refused.
+
+    -Original and -Current are the file as the session found it and as it
+    is now, parsed; -TargetName is the name the session opened with.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowNull()]$Original,
+        [Parameter(Mandatory)][AllowNull()]$Current,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$TargetName,
+        [Parameter(Mandatory)][ValidateSet('picker', 'tuner', 'creator')][string]$By
+    )
+    if ($TargetName -eq 'defaults') { return @{ Name = $TargetName; Reason = $null } }
+
+    $again = Find-WTProfileAgain -Original $Original -Current $Current -TargetName $TargetName
+    # The names come from the user's file: printed visible, on one line.
+    $was = ConvertTo-VisibleText -Text $TargetName -SingleLine
+    $name = [string]$again.Entry.name
+    # A profile found by its guid whose name is gone answers to no name.
+    if (-not $again.Ok -or -not $name) {
+        return @{ Name = $null; Reason = "the profile '$was' was removed, renamed or unnamed, or its guid was changed or given to another profile, while the $By was open" }
+    }
+    $guid = [string]$again.Entry.guid
+    if ($guid -and [string](Resolve-WTProfileTarget -Settings $Current -TargetName $name).Entry.guid -ne $guid) {
+        if ($name -cne $TargetName) {
+            $is = ConvertTo-VisibleText -Text $name -SingleLine
+            return @{ Name = $null; Reason = "the profile '$was' is named '$is' now, and a style applied by that name would land on another profile" }
+        }
+        return @{ Name = $null; Reason = "a style applied by the name '$was' would land on another profile now" }
+    }
+    return @{ Name = $name; Reason = $null }
 }
 
 function Get-WTTargetNotFoundMessage {
@@ -1046,6 +1484,68 @@ function Save-WTSettingsSessionKeptCopy {
     return Save-WTSettingsKeptCopy -Path $Session.Path
 }
 
+function Resolve-WTSessionSaveTarget {
+    <#
+    .SYNOPSIS
+    The profile a tuner's or a creator's save applies its style to, after
+    its put-back: Resolve-WTSessionTarget's @{ Name; Reason }, on
+    settings.json as it is now.
+
+    .DESCRIPTION
+    Both saves take the preview out (Restore-FilePreview -End) and then
+    apply through Apply-StyleDirect, by name. They passed the name the
+    session opened with, so a rename made while they were open failed the
+    apply, and a name swap styled the other profile. They ask here instead,
+    and pass Name to Apply-StyleDirect -Target, or apply nothing and print
+    Reason (Write-SavedStyleNotAppliedNote).
+
+    A file that cannot be read or parsed now gives the name the session
+    opened with, and no Reason: Apply-StyleDirect reads the file itself and
+    says what is wrong with it, as it always has.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Session)
+    $asFound = $null
+    $asNow = $null
+    try {
+        $now = Read-FilePreviewText -Path $Session.Path
+        if ($null -ne $Session.OriginalText -and $null -ne $now) {
+            # The file as found may hold comments, which 5.1's ConvertFrom-Json rejects.
+            $asFound = ConvertFrom-JsoncText $Session.OriginalText
+            $asNow = ConvertFrom-JsoncText $now
+        }
+    } catch {
+        $asNow = $null
+    }
+    if ($null -eq $asFound -or $null -eq $asNow) { return @{ Name = $Session.TargetName; Reason = $null } }
+    return (Resolve-WTSessionTarget -Original $asFound -Current $asNow -TargetName $Session.TargetName -By $Session.By)
+}
+
+function Write-SavedStyleNotAppliedNote {
+    <#
+    .SYNOPSIS
+    The line the creator's and the tuner's saves end with when the style was
+    saved and not applied: where it is, and how to apply it.
+
+    .DESCRIPTION
+    One printer for both saves, which end the same way. -Verb is the
+    creator's 'Created' or the tuner's 'Saved'. -Reason is why the save
+    applied nothing (Resolve-WTSessionSaveTarget), said after a colon; with
+    none, the apply itself gave up and has said why.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ValidateSet('Created', 'Saved')][string]$Verb,
+        [Parameter(Mandatory)][string]$Name,
+        [AllowNull()][string]$Path,
+        [AllowNull()][string]$Reason
+    )
+    $why = ''
+    if ($Reason) { $why = ': ' + $Reason }
+    Write-Host ("{0} '{1}', but it could not be applied{2}. It is saved in {3}; to apply it: tstyles {1}" -f
+                $Verb, $Name, $why, $Path) -ForegroundColor Yellow
+}
+
 function Save-SettingsBackup {
     <#
     .SYNOPSIS
@@ -1237,20 +1737,40 @@ function Undo-WTSettingsPreview {
     <#
     .SYNOPSIS
     Take a preview back out of settings.json as it is NOW, keeping every other
-    change. Pure. Returns @{ Text; Undone; Kept }.
+    change. Pure. Returns @{ Text; Undone; Kept; Worn; Lost }.
 
     .DESCRIPTION
     The inverse of Merge-StyleIntoSettings, for a file that changed after the
     preview was written -- Windows Terminal's Settings UI, Settings Sync,
     another command -- where putting the old text back would throw that change
     away. It touches only what the merge can change: the target entry
-    (resolved as the merge resolves it), profiles.defaults when it is not the
-    target, and schemes by name. For each value the preview changed:
+    (resolved in the original as the merge resolves it, then found in the
+    preview and in the file as it is now by Find-WTProfileAgain: by its guid,
+    so a profile renamed meanwhile is still found and a namesake never is; a
+    target not found again is left as it is), profiles.defaults when it is
+    not the target, and schemes by name. For each value the preview changed:
 
       still the preview's   -> the original's goes back, or the key goes when
                                the original had none (Undone)
       back at the original  -> nothing to do
       anything else         -> left as it is, and named (Kept)
+
+    Schemes come last, so the file they are judged in already has the target
+    and profiles.defaults put back. A scheme the preview added, which the file
+    still holds as the preview wrote it, goes only when Get-WTSchemeWearer
+    finds nothing there wearing it. Otherwise it stays as the preview wrote
+    it, in neither Undone nor Kept, and Worn names it and its wearers,
+    @{ Scheme; By }. Deleting it left a profile set to it meanwhile naming a
+    scheme that was gone, which Windows Terminal showed in its default
+    colours.
+
+    Lost names a target that is not found again, @{ Name; Shared }: Name is
+    its name in the original (-TargetName when the original has none of
+    that name), and Shared is Find-WTProfileAgain's, the profiles that carry
+    its guid now when two or more do. Lost is $null for 'defaults' and for a
+    target that is found. When Shared names any, the undo changes nothing at
+    all: Undone, Kept and Worn are empty and Text is the file as it is now.
+    Otherwise the rest of the preview comes out as above.
 
     Values compare through ConvertTo-CanonicalJson. A defaults block or schemes
     key the preview created and the undo leaves empty goes too. Throws on a
@@ -1269,6 +1789,7 @@ function Undo-WTSettingsPreview {
     if ($null -eq $c) { throw 'settings.json does not parse as a JSON object' }
     $undone = [System.Collections.Generic.List[string]]::new()
     $kept   = [System.Collections.Generic.List[string]]::new()
+    $worn   = [System.Collections.Generic.List[object]]::new()
 
     $has   = { param($obj, $k) $null -ne $obj -and @($obj.PSObject.Properties.Match($k)).Count -gt 0 }
     $canon = { param($obj, $k) if (& $has $obj $k) { ConvertTo-CanonicalJson $obj.$k } else { '<absent>' } }
@@ -1305,8 +1826,31 @@ function Undo-WTSettingsPreview {
     $target = $TargetName
     if (-not $target) { $target = 'defaults' }
     $ro = Resolve-WTProfileTarget -Settings $o -TargetName $target
-    $rp = Resolve-WTProfileTarget -Settings $p -TargetName $target
-    $rc = Resolve-WTProfileTarget -Settings $c -TargetName $target
+    $rp = Find-WTProfileAgain -Original $o -Current $p -TargetName $target
+    $rc = Find-WTProfileAgain -Original $o -Current $c -TargetName $target
+    # A target not found again in the file as it is now keeps every value
+    # the preview set on it, so the result names it: its name in the
+    # original, which found it by that name.
+    $lost = $null
+    if ($target -ne 'defaults' -and -not $rc.Ok) {
+        $lostName = $TargetName
+        if ($null -ne $ro.Entry) { $lostName = [string]$ro.Entry.name }
+        $lost = @{ Name = $lostName; Shared = $rc.Shared }
+    }
+    if ($null -ne $lost -and @($lost.Shared).Count -gt 0) {
+        # Two or more profiles carry its guid now, and nothing tells which of
+        # them the preview was written to. Putting back the rest -- a scheme
+        # it wrote over, an image it cleared from profiles.defaults -- would
+        # make Esc say the preview was taken back out while every value it set
+        # stays on that profile. So nothing is put back.
+        return @{
+            Text   = ($c | ConvertTo-Json -Depth 100)
+            Undone = $undone.ToArray()
+            Kept   = $kept.ToArray()
+            Worn   = $worn.ToArray()
+            Lost   = $lost
+        }
+    }
     & $undoObject $ro.Entry $rp.Entry $rc.Entry ''
 
     if ($target -ne 'defaults') {
@@ -1322,8 +1866,9 @@ function Undo-WTSettingsPreview {
         [void]$c.profiles.PSObject.Properties.Remove('defaults')
     }
 
-    # Schemes, by name.
-    $byName = { param($doc) $h = @{}; if (& $has $doc 'schemes') { foreach ($sx in @($doc.schemes)) { if ($null -ne $sx -and $sx.name) { $h["$($sx.name)"] = $sx } } }; $h }
+    # Schemes, by exact name, as Windows Terminal keys them: a @{} table
+    # ignores case, and took the user's 'Zed' for the preview's 'zed'.
+    $byName = { param($doc) $h = [hashtable]::new([StringComparer]::Ordinal); if (& $has $doc 'schemes') { foreach ($sx in @($doc.schemes)) { if ($null -ne $sx -and $sx.name) { $h["$($sx.name)"] = $sx } } }; $h }
     $so = & $byName $o; $sp = & $byName $p; $sc = & $byName $c
     $schemeNames = [System.Collections.Generic.List[string]]::new()
     foreach ($h in $so, $sp) { foreach ($k in $h.Keys) { if (-not $schemeNames.Contains($k)) { $schemeNames.Add($k) } } }
@@ -1334,7 +1879,13 @@ function Undo-WTSettingsPreview {
         $cv = if ($sc.ContainsKey($n)) { ConvertTo-CanonicalJson $sc[$n] } else { '<absent>' }
         if ($cv -ceq $ov) { continue }
         if ($cv -ceq $pv) {
-            $list = @(@($c.schemes) | Where-Object { -not ($null -ne $_ -and "$($_.name)" -ceq $n) })
+            # A scheme the preview added stays while anything wears it, asked
+            # of the file with the target and defaults already put back.
+            if (-not $so.ContainsKey($n)) {
+                $by = @(Get-WTSchemeWearer -Settings $c -Scheme $n)
+                if ($by.Count -gt 0) { $worn.Add(@{ Scheme = $n; By = [string[]]$by }); continue }
+            }
+            $list = @(Get-WTSchemesWithout -Schemes @($c.schemes) -Name $n -KeepNull)
             if ($so.ContainsKey($n)) { $list += $so[$n] }
             $c.schemes = $list
             $undone.Add("schemes/$n")
@@ -1350,6 +1901,198 @@ function Undo-WTSettingsPreview {
         Text   = ($c | ConvertTo-Json -Depth 100)
         Undone = $undone.ToArray()
         Kept   = $kept.ToArray()
+        Worn   = $worn.ToArray()
+        Lost   = $lost
+    }
+}
+
+function Get-WTShownBackground {
+    <#
+    .SYNOPSIS
+    The background image a resolved target shows, and whose it is.
+
+    .DESCRIPTION
+    Returns @{ Path; From = 'entry'|'defaults'|'none'; Managed; Defaults;
+    DefaultsManaged }. Managed and DefaultsManaged are Test-ManagedBackgroundPath
+    of Path and of Defaults, the one proof that an image is tstyles'.
+
+    "Shows" means what the profile SHOWS, not what its own entry happens to
+    spell out: Windows Terminal resolves every named profile against
+    profiles.defaults, so an image written there by
+    `tstyles <style> -Target defaults` is live on the profile with nothing on
+    its entry to show for it. Read only the entry, as the merge once did, and
+    the ownership test is asked about nothing, the action falls to 'skip', and
+    the next bundle-less style applied to the profile the user is sitting in
+    is drawn behind the previous style's GIF.
+
+    The entry's own backgroundImage key, when present (even ''), shadows the
+    inherited one: Path and From are the entry's and 'entry'. Else they are
+    the inherited image and 'defaults', else $null and 'none'. Defaults is the
+    inherited image whether or not the entry shadows it, and $null when there
+    is none, which is always so for the defaults target: it inherits nothing.
+    A $null entry, or no defaults block, reads as no image.
+
+    The defaults block is asked of the shared resolver rather than reached for
+    directly, because `profiles` is not always an object: against the legacy
+    flat-array form or a missing key, `$Settings.profiles.defaults` is a method
+    call on null. The resolver already answers "what entry does this target
+    name resolve to", for all four shapes, and hands back $null when there is
+    none. -ResolvedTarget is that resolver's result, so it is untyped. Reads
+    only: no block is created.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowNull()]$Settings, [Parameter(Mandatory)]$ResolvedTarget)
+
+    # The entry's backgroundImage, '' included, or $null when it has no such key.
+    $keyOf = { param($Entry)
+        if ($null -eq $Entry -or $Entry.PSObject.Properties.Match('backgroundImage').Count -eq 0) { return $null }
+        return [string]$Entry.backgroundImage
+    }
+    $inherited = $null
+    if (-not $ResolvedTarget.IsDefaults) {
+        $inherited = & $keyOf (Resolve-WTProfileTarget -Settings $Settings -TargetName 'defaults').Entry
+    }
+    $own = & $keyOf $ResolvedTarget.Entry
+    $path = $null
+    $from = 'none'
+    if ($null -ne $own) {
+        $path = $own; $from = 'entry'
+    } elseif ($null -ne $inherited) {
+        $path = $inherited; $from = 'defaults'
+    }
+    return @{
+        Path            = $path
+        From            = $from
+        Managed         = (Test-ManagedBackgroundPath -Path $path)
+        Defaults        = $inherited
+        DefaultsManaged = (Test-ManagedBackgroundPath -Path $inherited)
+    }
+}
+
+function Get-WTResetBackgroundAction {
+    <#
+    .SYNOPSIS
+    What a reset does with a resolved target's four background keys, and with
+    the image tstyles put on profiles.defaults.
+
+    .DESCRIPTION
+    Returns @{ Strip; Kept; KeptEmpty; ClearDefaults }. Reset-StyleDirect
+    follows it, and Get-StyleDeletePlan asks it of the target the reset will
+    go to, for the RESET line it shows before asking: the rule exists once, so
+    the listing and the reset cannot disagree.
+
+    Strip is true when the image the profile shows (Get-WTShownBackground: its
+    own, else the one it inherits from profiles.defaults) is one tstyles
+    installed, when no image is shown and the entry has no empty
+    backgroundImage of its own, or when the entry's own colorScheme is the
+    creator's preview. "No image is shown" is judged on the path, not on
+    where it came from, so companion keys with no image go. An own
+    backgroundImage that is '', null or white space shows none too, and
+    shadows the inherited image, but it stays: it is the user's, hiding any
+    image the profile would inherit. No style writes one, because
+    Select-StyleThemeFields skips a theme.json backgroundImage of '', null
+    or white space as no file (Test-LocalImagePath refuses an empty or
+    space-padded value). A -BackgroundImage of only spaces goes into the
+    placeholder as given, as the user's own value (-BackgroundImage ""
+    removes the key).
+    Stripping that own value showed an inherited image of the user's again,
+    and took one of tstyles' off
+    profiles.defaults, and so off every profile inheriting it. The same
+    holds for the defaults target. Test-ManagedBackgroundPath
+    stays the only proof that an image is tstyles'. The creator clause is its
+    one stated exception: `tstyles create` previews the user's own picture on
+    the profile (Write-CreatorPreview passes it as -BackgroundImage), a
+    session that dies before restoring leaves it there, and reset is the
+    documented way to clear what that preview left
+    (Test-TerminalStylesSchemeName).
+
+    Kept is the image the profile shows, when the keys stay, the entry holds
+    at least one of them, and its own backgroundImage is not an empty one:
+    its own image, or the inherited one when it carries only companion keys.
+    Otherwise $null, so a profile holding none of the four names nothing, and
+    neither does one whose own backgroundImage is empty, which shows no image
+    to name. KeptEmpty is true for that one when its keys stay, so the
+    sign-off can say what it kept.
+
+    ClearDefaults is true when the target is a profile, profiles.defaults
+    holds an image tstyles installed, and the entry is left with no image of
+    its own: its keys are stripped, or it never had a backgroundImage. An
+    empty one it keeps is a backgroundImage of its own, so it is false then.
+    Never for the defaults target, whose own image is Strip's to decide.
+
+    Pure: reads only, and never throws. -ResolvedTarget is
+    Resolve-WTProfileTarget's result, so it is untyped, as on
+    Get-WTStyleHolder.
+    #>
+    [CmdletBinding()]
+    param([AllowNull()]$Settings, [Parameter(Mandatory)]$ResolvedTarget)
+
+    $entry = $ResolvedTarget.Entry
+    $shown = Get-WTShownBackground -Settings $Settings -ResolvedTarget $ResolvedTarget
+    $own = @($script:TStylesBgFields | Where-Object { $null -ne $entry -and $entry.PSObject.Properties.Match($_).Count -gt 0 })
+    # The entry's own backgroundImage key, holding '', null or white space.
+    $ownEmpty = [bool](($own -ccontains 'backgroundImage') -and [string]::IsNullOrWhiteSpace([string]$entry.backgroundImage))
+    $scheme = $null
+    if ($null -ne $entry -and $entry.PSObject.Properties.Match('colorScheme').Count -gt 0) { $scheme = [string]$entry.colorScheme }
+    $creator = Test-WTSchemeNameEqual -A $scheme -B $script:CreatorPreviewName
+    $strip = [bool]($shown.Managed -or ([string]::IsNullOrWhiteSpace([string]$shown.Path) -and -not $ownEmpty) -or $creator)
+    $keptEmpty = [bool]((-not $strip) -and $ownEmpty)
+    $kept = $null
+    if (-not $strip -and -not $ownEmpty -and $own.Count -gt 0) { $kept = [string]$shown.Path }
+    $clear = [bool]((-not $ResolvedTarget.IsDefaults) -and $shown.DefaultsManaged -and
+                    ($strip -or -not ($own -ccontains 'backgroundImage')))
+    return @{ Strip = $strip; Kept = $kept; KeptEmpty = $keptEmpty; ClearDefaults = $clear }
+}
+
+function Get-WTApplyBackgroundAction {
+    <#
+    .SYNOPSIS
+    What an apply does with a target's four background keys, and whether it
+    also clears the image tstyles put on profiles.defaults.
+
+    .DESCRIPTION
+    Returns @{ Action = 'apply'|'remove'|'skip'; ClearDefaults }.
+    Merge-StyleIntoSettings strips and writes by Action, and clears
+    profiles.defaults by ClearDefaults. Get-StyleDeletePlan asks it too, for
+    the RE-APPLY line it shows before asking (ReapplyMayClearDefaultsImage):
+    the rule exists once, so the listing and the merge cannot disagree.
+
+    -Shown is Get-WTShownBackground's answer for the target. -WritesImage
+    says an image is offered and theme.json has a backgroundImage to put it
+    in; -RemovalAsked says -BackgroundImage "" was given. The actions, in
+    this order:
+      apply  : -WritesImage. Strip all four, then write what theme.json
+               declares.
+      remove : -RemovalAsked, or the image the target shows is one tstyles
+               installed (Managed). Strip all four.
+      skip   : otherwise. Don't touch them.
+
+    ClearDefaults is true when the action strips and writes no image, a
+    'remove', and the image on profiles.defaults is one tstyles installed
+    (DefaultsManaged): stripping the entry alone would hand the profile back
+    to that inherited copy. An 'apply' writes the new image on the entry,
+    which shadows profiles.defaults, so clearing it there would only restyle
+    every other profile. Never for the defaults target, which inherits
+    nothing (Get-WTShownBackground), so its image is Action's to decide.
+
+    Pure: reads only, and never throws.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][hashtable]$Shown,
+        [bool]$WritesImage,
+        [bool]$RemovalAsked
+    )
+    $action = if ($WritesImage) { 'apply' }
+              elseif ($RemovalAsked) { 'remove' }
+              elseif ($Shown.Managed) { 'remove' }
+              else { 'skip' }
+    # An image of ours ends up on the entry -- shadowing profiles.defaults --
+    # exactly when the merge applies one: 'apply' needs the key that carries it.
+    $entryWillShadow = ($action -eq 'apply')
+    return @{
+        Action        = $action
+        ClearDefaults = [bool](($action -ne 'skip') -and $Shown.DefaultsManaged -and (-not $entryWillShadow))
     }
 }
 
@@ -1359,7 +2102,8 @@ function Merge-StyleIntoSettings {
         [string]$StyleDir,
         [string]$TargetName,
         [string]$BackgroundImage,
-        [bool]$BackgroundImageProvided
+        [bool]$BackgroundImageProvided,
+        [hashtable]$Report
     )
 
     # Read-StyleJson, the reader every caller's gate asked first: a file that
@@ -1397,9 +2141,9 @@ function Merge-StyleIntoSettings {
     $themePath = Join-Path $StyleDir 'theme.json'
     if (-not (Test-Path -LiteralPath $themePath)) { return $Settings }
     $theme = Read-StyleJson -StyleDir $StyleDir -FileName 'theme.json'
-    # Only what reset takes back (audit #44). Nothing left to write is the
+    # Only the keys reset knows (audit #44). Nothing left to write is the
     # no-theme.json case above: the scheme would be referenced by nothing.
-    $picked = Select-StyleThemeFields -Theme $theme
+    $picked = Select-StyleThemeFields -Theme $theme -SchemeName ([string]$scheme.name)
     if ($picked.Fields.Count -eq 0) { return $Settings }
 
     # The lazy creation, guarded rather than assumed (Initialize-WTDefaultsEntry,
@@ -1419,15 +2163,18 @@ function Merge-StyleIntoSettings {
     if (-not $Settings.PSObject.Properties.Match('schemes').Count) {
         $Settings | Add-Member -NotePropertyName schemes -NotePropertyValue @()
     }
-    # $null -ne $_ first: a null `schemes` pipes one $null down, `$_.name -ne`
-    # lets it through, and that wrote [null, {...}].
-    $Settings.schemes = @($Settings.schemes | Where-Object { $null -ne $_ -and $_.name -ne $scheme.name }) + $scheme
+    # Replaces only the scheme spelled exactly like this one: Windows Terminal
+    # keys schemes by exact name, so the user's 'Forest' stays beside the
+    # style's 'forest' (`-ne` ignored case and replaced it). The helper also
+    # drops a null entry: a null `schemes` once wrote [null, {...}].
+    $Settings.schemes = @(Get-WTSchemesWithout -Schemes $Settings.schemes -Name ([string]$scheme.name)) + $scheme
 
-    # Resolve effective background:
-    #   1. User passed -BackgroundImage <path>  -> use that
-    #   2. User passed -BackgroundImage ""      -> strip (remove fields entirely)
-    #   3. Style ships a bundled background.*   -> use that
-    #   4. Otherwise                            -> leave user's existing bg alone
+    # The image this apply offers:
+    #   1. User passed -BackgroundImage <path>  -> that path
+    #   2. User passed -BackgroundImage ""      -> none; the caller asks for removal
+    #   3. Style ships a bundled background.*   -> that file
+    #   4. Otherwise                            -> none
+    # Offered is not written: theme.json decides that, below.
     $effectiveBg = $BackgroundImage
     $applyBg = $BackgroundImageProvided
     if (-not $applyBg) {
@@ -1437,51 +2184,7 @@ function Merge-StyleIntoSettings {
             $applyBg = $true
         }
     }
-
-    # Three actions for bg fields:
-    #   skip   : don't touch them
-    #   remove : strip them from the profile (explicit empty path => disable)
-    #   apply  : substitute the placeholder and write all bg fields
-    #
-    # When the new style ships no background, what happens depends on WHOSE
-    # background is currently on the profile. One we wrote for the previously
-    # applied style gets cleared -- otherwise it bleeds through and the new
-    # style is shown behind the old style's GIF. A background the user set
-    # themselves is left alone, which is what the skip is for.
-    #
-    # "On the profile" has to mean what the profile SHOWS, not what its own
-    # entry happens to spell out: Windows Terminal resolves every named profile
-    # against profiles.defaults, so an image written there by
-    # `tstyles <style> -Target defaults` is live on this profile with nothing on
-    # its entry to show for it. Read only the entry -- as this did -- and
-    # $existingBg is $null, the ownership test is asked about nothing, the
-    # action falls to 'skip', and the next bundle-less style applied to the
-    # profile the user is sitting in is drawn behind the previous style's GIF.
-    # Asked through the shared resolver rather than reached for directly,
-    # because `profiles` is not always an object: against the legacy flat-array
-    # form or a missing key, `$Settings.profiles.defaults` is a method call on
-    # null. The resolver already answers "what entry does this target name
-    # resolve to", for all four shapes, and hands back $null when there is none.
-    $inheritedEntry = $null
-    if ($TargetName -ne 'defaults') {
-        $inheritedEntry = (Resolve-WTProfileTarget -Settings $Settings -TargetName 'defaults').Entry
-    }
-    $inheritedBg = if ($inheritedEntry -and
-                       $inheritedEntry.PSObject.Properties.Match('backgroundImage').Count -gt 0) {
-        [string]$inheritedEntry.backgroundImage
-    } else { $null }
-
-    # The profile's own key shadows the inherited one, so it is the one that
-    # answers "whose background is on screen".
-    $existingBg = if ($entry.PSObject.Properties.Match('backgroundImage').Count -gt 0) {
-        [string]$entry.backgroundImage
-    } else { $inheritedBg }
-
-    $bgAction = if ($applyBg) {
-                    if ([string]::IsNullOrEmpty($effectiveBg)) { 'remove' } else { 'apply' }
-                }
-                elseif (Test-ManagedBackgroundPath -Path $existingBg) { 'remove' }
-                else { 'skip' }
+    $offered = $applyBg -and -not [string]::IsNullOrEmpty($effectiveBg)
 
     $bgFields = $script:TStylesBgFields
 
@@ -1490,10 +2193,43 @@ function Merge-StyleIntoSettings {
     # file that way and Get-AvailableStyles admits a folder without one -- so
     # this is a question about the style in front of us, never a constant.
     $themeBgNames = @($picked.Fields.Keys | Where-Object { $_ -in $bgFields })
-    # An image of ours ends up on the entry -- shadowing profiles.defaults --
-    # only when the merge is applying one AND this theme.json names the key
-    # that carries it.
-    $entryWillShadow = ($bgAction -eq 'apply') -and ($themeBgNames -contains 'backgroundImage')
+
+    # Three actions for bg fields, decided in this order, by
+    # Get-WTApplyBackgroundAction:
+    #   apply  : an image is offered and theme.json has a backgroundImage to
+    #            put it in -- {{BACKGROUND_IMAGE}}, which takes it, or a literal
+    #            local path, written in its place. Strip all four, then write
+    #            what theme.json declares.
+    #   remove : -BackgroundImage "" asked for it, or the image the profile
+    #            shows is one tstyles installed. Strip all four.
+    #   skip   : otherwise. Don't touch them.
+    #
+    # Stripping and writing are decided by one fact, what theme.json will
+    # write. 'apply' used to follow from an offered image alone, so a
+    # theme.json with no backgroundImage had the user's own image stripped,
+    # with its opacity, stretch mode and alignment, while the loop below had
+    # no key to write the new one into.
+    #
+    # When no image will be written, what happens depends on WHOSE background
+    # the profile shows (Get-WTShownBackground: its own, else the one it
+    # inherits from profiles.defaults). One we wrote for the previously applied
+    # style gets cleared -- otherwise it bleeds through and the new style is
+    # shown behind the old style's GIF. A background the user set themselves
+    # is left alone, which is what the skip is for. $resolved is read only for
+    # a named target, the one case that set it above; the defaults target is
+    # asked now, after Initialize-WTDefaultsEntry made its block.
+    $shownFor = if ($TargetName -eq 'defaults') { Resolve-WTProfileTarget -Settings $Settings -TargetName 'defaults' } else { $resolved }
+    $shown = Get-WTShownBackground -Settings $Settings -ResolvedTarget $shownFor
+    $bg = Get-WTApplyBackgroundAction -Shown $shown `
+              -WritesImage ($offered -and ($themeBgNames -contains 'backgroundImage')) `
+              -RemovalAsked ($BackgroundImageProvided -and [string]::IsNullOrEmpty($BackgroundImage))
+    $bgAction = $bg.Action
+    # An offered image theme.json did not take -- it has no backgroundImage,
+    # or a literal path that is written instead -- goes on the caller's report
+    # for its note (Write-StyleSettingsNote -BackgroundNotWritten). On a
+    # hashtable the caller owns, not on $Settings: Write-SettingsFile
+    # serialises that whole, so a marker would land in the user's file.
+    if ($null -ne $Report -and $offered -and -not $picked.TakesImage) { $Report.BackgroundNotWritten = $effectiveBg }
 
     # The clear is driven by what is already ON the profile, not by what the new
     # style's theme.json happens to mention -- for BOTH non-skip actions.
@@ -1503,10 +2239,11 @@ function Merge-StyleIntoSettings {
     # was hoisted out for that reason; 'apply' was left inside, which is the
     # same asymmetry on the other half of the same switch: a hand-authored
     # theme.json naming only colorScheme and backgroundImage inherited the last
-    # style's opacity, stretch mode and alignment, and one naming no background
-    # key at all kept the last style's IMAGE outright while its own
-    # background.gif was never written. Cleared here, rewritten below by
-    # whatever the incoming theme declares.
+    # style's opacity, stretch mode and alignment. Cleared here, rewritten below
+    # by whatever the incoming theme declares. (A theme.json naming no
+    # backgroundImage is never an 'apply': it writes no image, so the image the
+    # profile shows goes, by the 'remove', when tstyles installed it, and stays
+    # when the user set it.)
     if ($bgAction -ne 'skip') {
         foreach ($bgField in $bgFields) {
             if ($entry.PSObject.Properties.Match($bgField).Count -gt 0) {
@@ -1523,15 +2260,29 @@ function Merge-StyleIntoSettings {
         # entry: where an apply writes the new style's image there it shadows
         # defaults, so no old image is visible on this profile and clearing
         # defaults would silently restyle every OTHER profile too. Where it
-        # does not -- an apply whose theme.json never names backgroundImage --
+        # does not -- a 'remove', which a style whose theme.json never names
+        # backgroundImage now is when the profile shows an image of ours --
         # the inherited copy is exactly what the user keeps looking at, which
-        # is the bleed this block exists to stop.
-        if ($inheritedEntry -and (Test-ManagedBackgroundPath -Path $inheritedBg) -and (-not $entryWillShadow)) {
+        # is the bleed this block exists to stop. The defaults block is looked
+        # up again here for the object to strip. Both guards are
+        # Get-WTApplyBackgroundAction's ClearDefaults, which
+        # Get-StyleDeletePlan asks too, for the RE-APPLY line that says the
+        # clear before it happens (ReapplyMayClearDefaultsImage).
+        #
+        # The clear reaches every profile inheriting the image, so it goes on
+        # the caller's report (DefaultsBackgroundCleared), for every caller to
+        # say it (Write-WTDefaultsBackgroundClearedNote); it went unsaid by
+        # every apply, with no way for the merge to tell its caller. Set only
+        # here: the guard needs a backgroundImage of ours on that block, and
+        # the loop removes it, so the flag means profiles.defaults changed.
+        if ($bg.ClearDefaults) {
+            $inheritedEntry = (Resolve-WTProfileTarget -Settings $Settings -TargetName 'defaults').Entry
             foreach ($bgField in $bgFields) {
                 if ($inheritedEntry.PSObject.Properties.Match($bgField).Count -gt 0) {
                     $inheritedEntry.PSObject.Properties.Remove($bgField)
                 }
             }
+            if ($null -ne $Report) { $Report.DefaultsBackgroundCleared = $true }
         }
     }
 
@@ -1546,7 +2297,9 @@ function Merge-StyleIntoSettings {
             #        writes is exactly what THIS style declares -- no field of
             #        the previously applied style survives underneath it.
             if ($bgAction -ne 'apply') { continue }
-            if ($name -eq 'backgroundImage' -and $value -eq '{{BACKGROUND_IMAGE}}') {
+            # The test TakesImage makes (Select-StyleThemeFields), so the
+            # report and the write cannot disagree on what took the image.
+            if ($name -ceq 'backgroundImage' -and $value -ceq '{{BACKGROUND_IMAGE}}') {
                 $value = $effectiveBg
             }
         }

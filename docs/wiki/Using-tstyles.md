@@ -36,7 +36,7 @@ tstyles share                     # Save the active palette to terminalstyles.sv
 tstyles share eva -OutputPath eva.svg  # Save a named style without applying it
 tstyles show <name>               # Preview a style's colours, then put the terminal back. Applies nothing.
 tstyles random                    # Pick a random style and apply it
-tstyles reset                     # Revert the active profile to its unstyled default
+tstyles reset                     # Take the style off the active profile
 tstyles tune [name]               # Live-tune brightness/saturation/opacity/font; save as a style
 tstyles create                    # Windows Terminal: make a new style step by step from an image, previewed live
 tstyles submit <name>             # offer a style you made for the bundled catalogue (opens a GitHub form)
@@ -191,10 +191,12 @@ wherever it is set, so with more than one build installed keep it out of
 
 **`defaults` is a target name, not a placeholder.** It is Windows Terminal's
 `profiles.defaults` block, which every profile that does not set a field itself
-inherits — so a style applied there reaches all of them at once. That is also
-why it is the one target that can change a profile you did not name: applying a
-later style with no background image of its own clears the image from
-`defaults`, and every profile that was inheriting it loses that image too.
+inherits — so a style applied there reaches all of them at once. A later style
+that writes no background image (it has none, it could not be fetched, or its
+theme.json has no `{{BACKGROUND_IMAGE}}` to take it) clears the image
+TerminalStyles put on `defaults` when it is applied there. Applied to a profile
+showing an image TerminalStyles installed, it clears that image from
+`defaults` too: every profile inheriting it loses it, and the apply says so.
 The tool offers the name — it is first in the list a mistyped `-Target` prints,
 and first in the menu `apply.ps1` shows when you do not pass one — so it is
 documented here rather than only in that error message.
@@ -203,7 +205,7 @@ documented here rather than only in that error message.
 
 ### Resetting a profile
 
-To undo theming and return a profile to Windows Terminal's plain default:
+To take a style off a profile:
 
 ```powershell
 tstyles reset                  # the active profile
@@ -211,15 +213,20 @@ tstyles reset -Target 'Ubuntu' # a specific profile
 tstyles reset -Target defaults # the block every profile inherits from
 ```
 
-This strips the colors, cursor, font, opacity, and background a style added,
-removes the now-unused color scheme, and restores your own prompt (open a new
-tab to see it). In Windows Terminal every PowerShell tab shares one prompt, so
-yours comes back once no profile that runs PowerShell, and not
-`profiles.defaults`, is still styled — or, if the prompt is the one of the style
-you reset, once none of them wears that style. The reset says when the style's
-prompt stays. In any other terminal it is removed whatever Windows Terminal still
-wears. It's the inverse of applying a style, and writes a
-`settings.json.bak` first — that last part is Windows Terminal only. In a VS
+This removes the colour scheme, tab title, tab colour, cursor, acrylic,
+opacity, retro effect, font and padding keys whatever their value — a face set
+with `tstyles font` included — and the background only when TerminalStyles
+installed that image, no image shows, or a `tstyles create` preview left it
+there. An empty `backgroundImage` on the profile stays, though it shows no
+image, because it is not an image TerminalStyles installed. It also removes
+the now-unused color scheme, and restores your own
+prompt (open a new tab to see it). In Windows Terminal every PowerShell tab
+shares one prompt, so yours comes back once no profile that runs PowerShell,
+and not `profiles.defaults`, is still styled — or, if the prompt is the one of
+the style you reset, once none of them wears that style. The reset says when
+the style's prompt stays. In any other terminal it is removed whatever Windows
+Terminal still wears. It writes a `settings.json.bak` first, on Windows
+Terminal only. In a VS
 Code-family terminal whose editor you let TerminalStyles save styles to, the
 reset also takes the style back out of that editor's `settings.json`, from its
 record: earlier values come back, and a key you changed by hand since is left
@@ -237,17 +244,24 @@ in your own `wezterm.lua`, and other open tabs lose what the module set.
 WezTerm keeps colors an escape sequence set as that tab's own, though, so the
 tab you applied a style in can keep its colors until you close it or run
 `tstyles reset` there. A reset run in another terminal leaves the module alone,
-as it leaves VS Code's `settings.json`. Fields you set on the profile by hand
-are left alone.
+as it leaves VS Code's `settings.json`. On a Windows Terminal profile, keys
+other than those thirteen — colour scheme, tab title, tab colour, cursor,
+acrylic, opacity, retro effect, font, padding and the four background-image
+keys — are left alone. A value a style replaced does not come back: the first
+copy tstyles kept, `settings.json.bak-<timestamp>`, may still have it (see
+[Recovering from a bad write to `settings.json`](Scripting-and-Recovery.md#recovering-from-a-bad-write-to-settingsjson)).
+A background image you set yourself stays, unless a `tstyles create` preview
+left it there.
 
 If you styled `profiles.defaults` (`tstyles eva -Target defaults`), a reset of
 one profile also has to deal with what that profile *inherits* — Windows
 Terminal resolves every profile against `profiles.defaults`, so stripping the
 entry alone hands the window straight back to the inherited copy. A background
 image on `profiles.defaults` that TerminalStyles put there is cleared with the
-profile, and the command says so, because that clears it for every profile
-inheriting it. An inherited **color scheme** is not: removing it would restyle
-every other profile on a command that named one. Reset says which scheme is
-still coming from `profiles.defaults` and how to clear it
+profile only when the profile would be left showing it, with no image of its
+own after the reset, and the command says so, because that clears it for every
+profile inheriting it. An inherited **color scheme** is not: removing it would
+restyle every other profile on a command that named one. Reset says which
+scheme is still coming from `profiles.defaults` and how to clear it
 (`tstyles reset -Target defaults`) rather than reporting an unstyled default you
 would not see.

@@ -163,6 +163,19 @@ Describe 'Merge-StyleIntoSettings' {
             ConvertTo-CanonicalJson $entry.font | Should -BeExactly (ConvertTo-CanonicalJson ($Want | ConvertFrom-Json))
         }
 
+        It 'keeps the user''s Forest beside the style''s forest over two merges' {
+            $d = Join-Path (Join-Path $TestDrive 'styles') 'forest'; New-Item -ItemType Directory -Path $d -Force | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $d 'scheme.json'), '{"name":"forest","background":"#0b1a0b"}')
+            [System.IO.File]::WriteAllText((Join-Path $d 'theme.json'), '{"colorScheme":"forest","opacity":90}')
+            $mine = '{"name":"Forest","background":"#123456"}'
+            $s = ConvertFrom-JsoncText -Json ('{"profiles":{"list":[{"name":"PowerShell","guid":"{x}"}]},"schemes":[' + $mine + ']}')
+            foreach ($i in 1, 2) { $s = Merge-StyleIntoSettings -Settings $s -StyleDir $d -TargetName 'PowerShell' -BackgroundImage '' -BackgroundImageProvided $true }
+            $user = @($s.schemes | Where-Object { [string]$_.name -ceq 'Forest' })
+            $user.Count | Should -Be 1
+            ConvertTo-CanonicalJson $user[0] | Should -BeExactly (ConvertTo-CanonicalJson ($mine | ConvertFrom-Json))
+            @($s.schemes | Where-Object { [string]$_.name -ceq 'forest' }).Count | Should -Be 1
+        }
+
         It 'creates and styles profiles.defaults for the defaults target' {
             $s = [pscustomobject]@{ profiles = [pscustomobject]@{ list = @([pscustomobject]@{ name = 'PowerShell'; guid = '{x}' }) } }
             $out = Merge-StyleIntoSettings -Settings $s -StyleDir $script:styleDir `

@@ -129,6 +129,9 @@ Describe 'a Windows Terminal preview session' {
 
         It 'a missing session is nothing to do, not an error' {
             (Restore-FilePreview -Session $null -End).Status | Should -Be 'none'
+            (Restore-FilePreview -Session $null -End).ContainsKey('Worn') | Should -BeTrue
+            (Restore-FilePreview -Session $null -End).ContainsKey('Lost') | Should -BeTrue
+            ($null -eq (Restore-FilePreview -Session $null -End).Lost) | Should -BeTrue
             (Complete-FilePreview -Session $null).Status | Should -Be 'done'
         }
 
@@ -140,6 +143,8 @@ Describe 'a Windows Terminal preview session' {
             $r = Restore-FilePreview -Session $s -End
             $r.Status | Should -Be 'merged'
             @($r.Kept).Count | Should -Be 0
+            $r.ContainsKey('Worn') | Should -BeTrue
+            $r.Worn.Count | Should -Be 0
             $o = & $script:read
             $o.copyOnSelect | Should -BeTrue
             @($o.profiles.list | Where-Object { $_.name -eq 'Added-By-WT-Settings-UI' }).Count | Should -Be 1
@@ -149,6 +154,132 @@ Describe 'a Windows Terminal preview session' {
             @($ps.PSObject.Properties.Match('opacity')).Count | Should -Be 0
             (@($o.schemes | ForEach-Object { $_.name }) -join ',') | Should -Be 'Campbell'
             [System.IO.File]::Exists($script:paths.Record) | Should -BeFalse
+        }
+
+        It 'Esc keeps a scheme the preview added that another profile wears now, and says who' {
+            Mock Write-Host {}
+            $s = New-FilePreviewSession -Kind WindowsTerminal -Path $script:p -By picker -TargetName 'PowerShell'
+            Write-FilePreview -Session $s -Text (& $script:previewOf $s.OriginalText $script:probe) | Should -Be 'written'
+            # Meanwhile, by hand: a profile set to the previewed scheme.
+            $o = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:p))
+            $o.profiles.list = @($o.profiles.list) + [pscustomobject]@{ guid = '{u}'; name = 'Ubuntu'; colorScheme = 'probe' }
+            [System.IO.File]::WriteAllText($script:p, ($o | ConvertTo-Json -Depth 100), $script:enc)
+            $r = Restore-FilePreview -Session $s -End
+            $r.Status | Should -BeExactly 'merged'
+            (@($r.Worn | ForEach-Object { [string]$_.Scheme }) -join ',') | Should -BeExactly 'probe'
+            (@($r.Worn | ForEach-Object { @($_.By) -join '+' }) -join ',') | Should -BeExactly 'Ubuntu'
+            $f = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:p))
+            @($f.schemes | Where-Object { "$($_.name)" -ceq 'probe' }).Count | Should -Be 1
+            (& $script:ps $f).colorScheme | Should -BeExactly 'Campbell'
+            [System.IO.File]::Exists($script:paths.Record) | Should -BeFalse
+            Show-FilePreviewResult -Result $r
+            Should -Invoke Write-Host -Scope It -Times 1 -Exactly -ParameterFilter {
+                [string]$Object -ceq "  Kept the colour scheme 'probe' the preview added: Ubuntu uses it now." -and $ForegroundColor -eq 'DarkGray' }
+            Should -Invoke Get-StyleBundledBackground -Scope It -Times 1 -Exactly
+        }
+
+        It 'Enter on another style keeps the scheme the preview added that another profile wears now' {
+            $s = New-FilePreviewSession -Kind WindowsTerminal -Path $script:p -By picker -TargetName 'PowerShell'
+            Write-FilePreview -Session $s -Text (& $script:previewOf $s.OriginalText $script:probe) | Should -Be 'written'
+            # Meanwhile, by hand: a profile set to the previewed scheme.
+            $o = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:p))
+            $o.profiles.list = @($o.profiles.list) + [pscustomobject]@{ guid = '{u}'; name = 'Ubuntu'; colorScheme = 'probe' }
+            [System.IO.File]::WriteAllText($script:p, ($o | ConvertTo-Json -Depth 100), $script:enc)
+            $p2 = $script:probe2
+            $r = Complete-FilePreview -Session $s -Merge {
+                param($b) Get-StylePreviewJson -OriginalJson $b -StyleDir $p2 -TargetName 'PowerShell' -BackgroundImage '' -BackgroundImageProvided $false }
+            $r.Status | Should -BeExactly 'merged'
+            $f = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:p))
+            ((@($f.schemes | ForEach-Object { [string]$_.name }) | Sort-Object) -join ',') | Should -BeExactly 'Campbell,probe,probe2'
+            @($f.profiles.list | Where-Object { "$($_.name)" -ceq 'Ubuntu' })[0].colorScheme | Should -BeExactly 'probe'
+            (& $script:ps $f).colorScheme | Should -BeExactly 'probe2'
+            Should -Invoke Get-StyleBundledBackground -Scope It -Times 2 -Exactly
+        }
+
+        It 'Esc takes the preview off a profile renamed while the session was open, found by its guid' {
+            $s = New-FilePreviewSession -Kind WindowsTerminal -Path $script:p -By picker -TargetName 'PowerShell'
+            Write-FilePreview -Session $s -Text (& $script:previewOf $s.OriginalText $script:probe) | Should -Be 'written'
+            $o = & $script:read
+            @($o.profiles.list)[0].name = 'PS7'
+            @($o.profiles.list)[0].colorScheme | Should -BeExactly 'probe' -Because 'the premise: the preview is on the profile now named PS7'
+            [System.IO.File]::WriteAllText($script:p, ($o | ConvertTo-Json -Depth 100), $script:enc)
+
+            $r = Restore-FilePreview -Session $s -End
+
+            $r.Status | Should -BeExactly 'merged'
+            $t = & $script:read
+            $e = @($t.profiles.list | Where-Object { [string]$_.guid -ceq '{a}' })
+            $e.Count | Should -Be 1
+            $e[0].name | Should -BeExactly 'PS7'
+            $e[0].colorScheme | Should -BeExactly 'Campbell'
+            $e[0].font.face | Should -BeExactly 'Consolas'
+            @($e[0].PSObject.Properties.Match('opacity')).Count | Should -Be 0
+            (@($t.schemes | ForEach-Object { [string]$_.name }) -join ',') | Should -BeExactly 'Campbell'
+            [System.IO.File]::Exists($script:paths.Record) | Should -BeFalse
+            # Once, for the preview's merge: the undo merges nothing.
+            Should -Invoke Get-StyleBundledBackground -Scope It -Times 1 -Exactly
+        }
+
+        It 'Esc leaves the file as it is when another profile was given the guid, and names both' {
+            # The user's own 'probe', which the preview writes over with the style's palette:
+            # putting it back would say the preview was taken out, while it stays on the profile.
+            $mine = $script:original.Replace('{ "name": "Campbell", "background": "#0C0C0C" }',
+                                             '{ "name": "Campbell", "background": "#0C0C0C" }, { "name": "probe", "background": "#999999" }')
+            $mine.Contains('#999999') | Should -BeTrue -Because 'premise: the file holds the scheme the preview replaces'
+            [System.IO.File]::WriteAllText($script:p, $mine, $script:enc)
+            $s = New-FilePreviewSession -Kind WindowsTerminal -Path $script:p -By picker -TargetName 'PowerShell'
+            Write-FilePreview -Session $s -Text (& $script:previewOf $s.OriginalText $script:probe) | Should -Be 'written'
+            # Meanwhile, by hand: a copy of the profile, guid and all.
+            $o = & $script:read
+            $o.profiles.list = @(@($o.profiles.list)[0], [pscustomobject]@{ guid = '{a}'; name = 'Copy'; colorScheme = 'Campbell' })
+            [System.IO.File]::WriteAllText($script:p, ($o | ConvertTo-Json -Depth 100), $script:enc)
+            $edited = [System.IO.File]::ReadAllBytes($script:p)
+            $script:printed = [System.Collections.Generic.List[object]]::new()
+            Mock Write-Host { $script:printed.Add(@{ Text = [string]$Object; Color = [string]$ForegroundColor }) }
+
+            $r = Restore-FilePreview -Session $s -End
+
+            $r.Status | Should -BeExactly 'left'
+            ([System.IO.File]::ReadAllBytes($script:p) -join ',') | Should -BeExactly ($edited -join ',')
+            $r.Lost.Name | Should -BeExactly 'PowerShell'
+            (@($r.Lost.Shared | ForEach-Object { [string]$_ }) -join ',') | Should -BeExactly 'PowerShell,Copy'
+            [System.IO.File]::Exists($script:paths.Record) | Should -BeFalse
+            Show-FilePreviewResult -Result $r
+            (@($script:printed | ForEach-Object { $_.Text }) -join '|') | Should -BeExactly (@(
+                '  settings.json changed while the picker was open, so it was left as it is now.'
+                '  PowerShell, Copy now carry the guid of the profile the preview was written to, so the preview was left on whichever of them that is.'
+            ) -join '|')
+            (@($script:printed | ForEach-Object { $_.Color }) -join ',') | Should -BeExactly 'Yellow,Yellow'
+            Should -Invoke Get-StyleBundledBackground -Scope It -Times 1 -Exactly
+        }
+
+        It 'Esc takes the rest of the preview out when its profile is gone, and says nothing was taken off it' {
+            $s = New-FilePreviewSession -Kind WindowsTerminal -Path $script:p -By picker -TargetName 'PowerShell'
+            Write-FilePreview -Session $s -Text (& $script:previewOf $s.OriginalText $script:probe) | Should -Be 'written'
+            # Meanwhile, in Windows Terminal's Settings UI: the profile is deleted, and another one added.
+            $o = & $script:read
+            $o.profiles.list = @([pscustomobject]@{ guid = '{u}'; name = 'Ubuntu'; colorScheme = 'Campbell' })
+            [System.IO.File]::WriteAllText($script:p, ($o | ConvertTo-Json -Depth 100), $script:enc)
+            $script:printed = [System.Collections.Generic.List[object]]::new()
+            Mock Write-Host { $script:printed.Add(@{ Text = [string]$Object; Color = [string]$ForegroundColor }) }
+
+            $r = Restore-FilePreview -Session $s -End
+
+            $r.Status | Should -BeExactly 'merged'
+            $r.Lost.Name | Should -BeExactly 'PowerShell'
+            ($null -eq $r.Lost.Shared) | Should -BeFalse -Because 'Shared is an array, never $null'
+            @($r.Lost.Shared).Count | Should -Be 0
+            $t = & $script:read
+            (@($t.profiles.list | ForEach-Object { [string]$_.name }) -join ',') | Should -BeExactly 'Ubuntu'
+            (@($t.schemes | ForEach-Object { [string]$_.name }) -join ',') | Should -BeExactly 'Campbell' -Because 'nothing wears probe now'
+            Show-FilePreviewResult -Result $r
+            (@($script:printed | ForEach-Object { $_.Text }) -join '|') | Should -BeExactly (@(
+                '  settings.json changed while the picker was open, so the preview was taken back out of it'
+                '  instead of the file being put back as it was. The change is kept.'
+                '  PowerShell, the profile the preview was written to, was not found again, so nothing was taken off it.'
+            ) -join '|')
+            (@($script:printed | ForEach-Object { $_.Color }) -join ',') | Should -BeExactly 'Yellow,Yellow,Yellow'
+            Should -Invoke Get-StyleBundledBackground -Scope It -Times 1 -Exactly
         }
 
         It 'Esc leaves the file alone when another tstyles command took the session over' {
@@ -377,6 +508,84 @@ Describe 'Show-FilePreviewResult' {
         ) {
             Show-FilePreviewResult -Result $r
             Should -Invoke Write-Host -Scope It -ParameterFilter { ([string]$Object).Contains($text) }
+        }
+
+        It 'names each scheme Esc kept, and who wears it: <label>' -ForEach @(
+            @{ label = 'one wearer'; worn = @(@{ Scheme = 'probe'; By = @('Ubuntu') })
+               line = "  Kept the colour scheme 'probe' the preview added: Ubuntu uses it now." }
+            @{ label = 'two wearers'; worn = @(@{ Scheme = 'probe'; By = @('profiles.defaults', 'Ubuntu') })
+               line = "  Kept the colour scheme 'probe' the preview added: profiles.defaults, Ubuntu use it now." }
+            @{ label = 'a name holding an escape'; worn = @(@{ Scheme = 'probe'; By = @('Ub' + [char]27 + '[31mu') })
+               line = "  Kept the colour scheme 'probe' the preview added: Ub\x1b[31mu uses it now." }
+            @{ label = 'a scheme name holding an escape'; worn = @(@{ Scheme = ('pr' + [char]27 + '[31mobe'); By = @('Ubuntu') })
+               line = "  Kept the colour scheme 'pr\x1b[31mobe' the preview added: Ubuntu uses it now." }
+        ) {
+            Show-FilePreviewResult -Result @{ Event = 'restore'; Status = 'merged'; Kind = 'WindowsTerminal'; By = 'picker'; Kept = @(); Worn = $worn }
+            Should -Invoke Write-Host -Scope It -Times 1 -Exactly -ParameterFilter { [string]$Object -ceq $line -and $ForegroundColor -eq 'DarkGray' }
+            Should -Invoke Write-Host -Scope It -Times 3 -Exactly   # the two Yellow lines, and this one
+        }
+
+        It 'prints no kept-scheme line when Esc kept none: <label>' -ForEach @(
+            @{ label = 'no Worn key';   r = @{ Event = 'restore'; Status = 'merged'; Kind = 'WindowsTerminal'; By = 'picker'; Kept = @('opacity') } }
+            @{ label = 'an empty Worn'; r = @{ Event = 'restore'; Status = 'merged'; Kind = 'WindowsTerminal'; By = 'picker'; Kept = @('opacity'); Worn = @() } }
+        ) {
+            Show-FilePreviewResult -Result $r
+            Should -Invoke Write-Host -Scope It -Times 3 -Exactly   # the two Yellow lines and the Kept line
+            Should -Invoke Write-Host -Scope It -Times 0 -Exactly -ParameterFilter { ([string]$Object).Contains('Kept the colour scheme') }
+        }
+
+        It 'names the scheme Esc kept when the restore left the file as it is' {
+            Show-FilePreviewResult -Result @{ Event = 'restore'; Status = 'left'; Kind = 'WindowsTerminal'; By = 'picker'; Kept = @(); Worn = @(@{ Scheme = 'probe'; By = @('Ubuntu') }) }
+            Should -Invoke Write-Host -Scope It -Times 1 -Exactly -ParameterFilter { [string]$Object -ceq "  Kept the colour scheme 'probe' the preview added: Ubuntu uses it now." -and $ForegroundColor -eq 'DarkGray' }
+            Should -Invoke Write-Host -Scope It -Times 2 -Exactly   # the 'left' line, and this one
+        }
+
+        # Lost: the profile the preview was written to, which the undo did not find again. Its line
+        # follows the status line(s) and comes before the Kept and Worn lines.
+        It 'says what became of the profile the undo did not find again: <label>' -ForEach @(
+            @{ label = 'two carry its guid, merged'; status = 'merged'; lost = @{ Name = 'PowerShell'; Shared = @('PowerShell', 'Copy') }
+               line = '  PowerShell, Copy now carry the guid of the profile the preview was written to, so the preview was left on whichever of them that is.' }
+            @{ label = 'not found, merged'; status = 'merged'; lost = @{ Name = 'PowerShell'; Shared = @() }
+               line = '  PowerShell, the profile the preview was written to, was not found again, so nothing was taken off it.' }
+            @{ label = 'two carry its guid, left'; status = 'left'; lost = @{ Name = 'PowerShell'; Shared = @('PowerShell', 'Copy') }
+               line = '  PowerShell, Copy now carry the guid of the profile the preview was written to, so the preview was left on whichever of them that is.' }
+            @{ label = 'not found, left'; status = 'left'; lost = @{ Name = 'PowerShell'; Shared = @() }
+               line = '  PowerShell, the profile the preview was written to, was not found again, so nothing was taken off it.' }
+            @{ label = 'names holding an escape or a line break, left'; status = 'left'
+               lost = @{ Name = 'PowerShell'; Shared = @(('Ub' + [char]27 + '[31mu'), ('Two' + [char]10 + 'Lines')) }
+               line = '  Ub\x1b[31mu, Two Lines now carry the guid of the profile the preview was written to, so the preview was left on whichever of them that is.' }
+            @{ label = 'a name holding an escape or a line break, merged'; status = 'merged'
+               lost = @{ Name = ('Power' + [char]13 + [char]10 + 'Shell' + [char]27); Shared = @() }
+               line = '  Power Shell\x1b, the profile the preview was written to, was not found again, so nothing was taken off it.' }
+        ) {
+            $script:printed = [System.Collections.Generic.List[object]]::new()
+            Mock Write-Host { $script:printed.Add(@{ Text = [string]$Object; Color = [string]$ForegroundColor }) }
+            Show-FilePreviewResult -Result @{ Event = 'restore'; Status = $status; Kind = 'WindowsTerminal'; By = 'picker'
+                                              Kept = @('opacity'); Worn = @(@{ Scheme = 'probe'; By = @('Ubuntu') }); Lost = $lost }
+            $worn = "  Kept the colour scheme 'probe' the preview added: Ubuntu uses it now."
+            if ($status -ceq 'merged') {
+                $want = @('  settings.json changed while the picker was open, so the preview was taken back out of it'
+                          '  instead of the file being put back as it was. The change is kept.'
+                          $line
+                          '  Left opacity as the file has them now: they changed after the preview wrote them.'
+                          $worn)
+                $colors = 'Yellow,Yellow,Yellow,DarkGray,DarkGray'
+            } else {
+                $want = @('  settings.json changed while the picker was open, so it was left as it is now.', $line, $worn)
+                $colors = 'Yellow,Yellow,DarkGray'
+            }
+            (@($script:printed | ForEach-Object { $_.Text }) -join '|') | Should -BeExactly ($want -join '|')
+            (@($script:printed | ForEach-Object { $_.Color }) -join ',') | Should -BeExactly $colors
+            @($script:printed | Where-Object { $_.Text -ceq $line -and $_.Color -ceq 'Yellow' }).Count | Should -Be 1
+        }
+
+        It 'says nothing of a profile not found again when the undo found it: <label>' -ForEach @(
+            @{ label = 'merged, Lost $null'; r = @{ Event = 'restore'; Status = 'merged'; Kind = 'WindowsTerminal'; By = 'picker'; Kept = @(); Worn = @(); Lost = $null }; count = 2 }
+            @{ label = 'left, Lost $null';   r = @{ Event = 'restore'; Status = 'left'; Kind = 'WindowsTerminal'; By = 'picker'; Kept = @(); Worn = @(); Lost = $null }; count = 1 }
+        ) {
+            Show-FilePreviewResult -Result $r
+            Should -Invoke Write-Host -Scope It -Times 0 -Exactly -ParameterFilter { ([string]$Object).Contains('the profile the preview was written to') }
+            Should -Invoke Write-Host -Scope It -Times $count -Exactly   # the status line(s) alone
         }
 
         It 'is quiet for <label>' -ForEach @(

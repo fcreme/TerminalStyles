@@ -493,6 +493,81 @@ function Save-TunedStyle {
     return $destDir
 }
 
+function Complete-TuneSave {
+    <#
+    .SYNOPSIS
+    The apply the tuner's save ends with, once Save-TunedStyle has written
+    the style and the preview has come out of settings.json.
+
+    .DESCRIPTION
+    Carved out of Invoke-TerminalStyleTune for the reason
+    Complete-PickerSettingsCommit was carved out of the picker: the tuner's
+    body cannot be driven by a test (it returns when input or output is
+    redirected), and what a save applies after the file changed is a
+    decision a test must drive.
+
+    -Session is the tuner's settings.json session, after its put-back
+    (Restore-FilePreview -End), or $null off Windows Terminal; -SavedPath is
+    where Save-TunedStyle wrote the style. -Result is a hashtable the caller
+    owns: Applied says whether the style really went on, which gates the
+    tuner's revert. It is set there rather than returned, so what
+    Apply-StyleDirect writes to the pipeline reaches the caller as it did. A
+    throw out of the apply leaves Applied $false.
+
+    The style goes on the profile the session previewed, found by its guid
+    under the name it has now (Resolve-WTSessionSaveTarget), by the rule the
+    picker's Enter and the creator's save follow (Resolve-WTSessionTarget);
+    it was applied by the name the tuner opened with, so a rename failed the
+    save and a name swap styled another profile. Where that name would not
+    reach the profile, nothing is applied. Saved and not applied, for that
+    reason or because the apply gave up, the save says where the style is
+    and how to apply it, in the creator's words
+    (Write-SavedStyleNotAppliedNote).
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()]$Session,
+        [Parameter(Mandatory)][string]$StyleName,
+        [AllowNull()][string]$SavedPath,
+        [Parameter(Mandatory)][hashtable]$Result
+    )
+    $Result.Applied = $false
+
+    # -Target is a Windows Terminal profile name; off WT it is $null and the
+    # apply resolves the host terminal itself.
+    #
+    # Applied gates the tuner's revert, so it has to mean "the style really
+    # went on", not "we reached this line". A settings.json write that fails
+    # is not a Write-Error: it throws out of Apply-StyleDirect, which leaves
+    # the tuner's try before $applied is set, and its finally reverts. Its
+    # other failure modes are Write-Error, which is non-terminating: setting
+    # $applied unconditionally meant a failed apply skipped the OSC reset and
+    # left the tuner's preview colors painted over an already-restored
+    # settings.json. Filtered on Activity, not just "any error":
+    # Apply-StyleDirect's three give-up paths are Write-Error + return, and
+    # all three return before touching anything. An incidental
+    # non-terminating error from a cmdlet further in (the Copy-Item/Remove-Item
+    # that install current-style.ps1) means the style DID go on, so counting
+    # it as failure would revert a good apply -- the opposite bug.
+    $applyErr = $null
+    $refused = $null
+    if ($Session) {
+        $goTo = Resolve-WTSessionSaveTarget -Session $Session
+        $refused = $goTo.Reason
+        if (-not $refused) { Apply-StyleDirect -StyleName $StyleName -Target $goTo.Name -ErrorVariable applyErr }
+    } else { Apply-StyleDirect -StyleName $StyleName -ErrorVariable applyErr }
+    $Result.Applied = (-not $refused) -and
+        (-not @($applyErr | Where-Object { $_.CategoryInfo.Activity -eq 'Write-Error' }).Count)
+    # The save landed: a record the failed put-back left would make the
+    # next command call this a tuner closed without Enter.
+    if ($Result.Applied -and $Session) {
+        Remove-FilePreviewRecord -Kind WindowsTerminal -Path $Session.Path -SessionId $Session.Id
+    }
+    if (-not $Result.Applied) {
+        Write-SavedStyleNotAppliedNote -Verb Saved -Name $StyleName -Path $SavedPath -Reason $refused
+    }
+}
+
 function Get-TuneOverwriteChoice {
     <#
     .SYNOPSIS
@@ -1073,6 +1148,10 @@ function Invoke-TerminalStyleTune {
             return
         }
     }
+    # The name it is listed by, typed or recorded (Resolve-TypedStyleName): an
+    # Overwrite saves under $StyleName, and a save writes it as both the
+    # scheme's name and the colorScheme.
+    $StyleName = Resolve-TypedStyleName -Name $StyleName
     $styleDir = Get-StyleDir -StyleName $StyleName
     if (-not $styleDir) {
         Write-Error "Style '$StyleName' not found. Run 'tstyles list' to see available styles."
@@ -1629,6 +1708,11 @@ function Invoke-TerminalStyleTune {
                     Write-Host ($saveUi.Warn + "  " + (Get-StyleNameRuleText) + $saveUi.Reset)
                     continue
                 }
+                # A name a listed style answers to is that style, under the
+                # name it is listed by (Resolve-TypedStyleName), so the plan
+                # below asks about the right folder: a Save As to 'EVA' meets
+                # the question for 'eva'.
+                $candidate = Resolve-TypedStyleName -Name $candidate
                 # One question, from the plan the save carries out: over
                 # another style it names what goes with it, in a folder that is
                 # not a style it names what it overwrites, and a fresh name
@@ -1664,12 +1748,12 @@ function Invoke-TerminalStyleTune {
         # Bake + persist, then apply the saved style from a clean settings.json
         # so no preview-scheme pollution lingers.
         $finalScheme = Get-AdjustedScheme -Scheme $baseScheme -Brightness $brightness -Saturation $saturation
-        Save-TunedStyle -AdjustedScheme $finalScheme -SaveName $saveName -Plan $savePlan `
+        $savedDir = Save-TunedStyle -AdjustedScheme $finalScheme -SaveName $saveName -Plan $savePlan `
             -BaseStyleDir $baseDir -BaseName $baseName `
             -LineageBase $lineageBase `
             -OpenedStyleDir $styleDir `
             -Brightness $brightness -Saturation $saturation -Opacity $opacity `
-            -FontFace $fontFace -FontSize $fontSize | Out-Null
+            -FontFace $fontFace -FontSize $fontSize
 
         # The preview comes out first, through the session: the bytes the tuner
         # found go back, or, in a file that changed, the preview is taken out of
@@ -1683,31 +1767,11 @@ function Invoke-TerminalStyleTune {
             Write-WTSettingsKeptCopyNote -Result $saveKept
             $saveRestore = Restore-FilePreview -Session $settingsSession -End
         }
-        # -Target is a Windows Terminal profile name; off WT it is $null and the
-        # apply resolves the host terminal itself.
-        #
-        # $applied gates the finally block's revert, so it has to mean "the style
-        # really went on", not "we reached this line". A settings.json write that
-        # fails is not a Write-Error: it throws out of Apply-StyleDirect, which
-        # leaves this try before $applied is set, and the finally reverts. Its
-        # other failure modes are Write-Error, which is non-terminating: setting $applied
-        # unconditionally meant a failed apply skipped the OSC reset and left the
-        # tuner's preview colors painted over an already-restored settings.json.
-        # Filtered on Activity, not just "any error": Apply-StyleDirect's three
-        # give-up paths are Write-Error + return, and all three return before
-        # touching anything. An incidental non-terminating error from a cmdlet
-        # further in (the Copy-Item/Remove-Item that install current-style.ps1)
-        # means the style DID go on, so counting it as failure would revert a
-        # good apply -- the opposite bug.
-        $applyErr = $null
-        if ($tuneUsesSettings) { Apply-StyleDirect -StyleName $saveName -Target $target -ErrorVariable applyErr }
-        else { Apply-StyleDirect -StyleName $saveName -ErrorVariable applyErr }
-        $applied = -not @($applyErr | Where-Object { $_.CategoryInfo.Activity -eq 'Write-Error' }).Count
-        # The save landed: a record the failed put-back left would make the
-        # next command call this a tuner closed without Enter.
-        if ($applied -and $settingsSession) {
-            Remove-FilePreviewRecord -Kind WindowsTerminal -Path $settingsPath -SessionId $settingsSession.Id
-        }
+        # Then the apply (Complete-TuneSave). $applied gates the finally
+        # block's revert; a throw out of the apply leaves it $false.
+        $saveDone = @{}
+        Complete-TuneSave -Session $settingsSession -StyleName $saveName -SavedPath $savedDir -Result $saveDone
+        $applied = [bool]$saveDone.Applied
         Show-FilePreviewResult -Result $saveRestore
         Show-FilePreviewResult -Result $tuneRecovered
         # The third exit path. Esc and the aborted save print it too.

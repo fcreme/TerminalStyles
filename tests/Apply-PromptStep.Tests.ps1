@@ -321,3 +321,98 @@ Describe 'apply.ps1 writes nothing for a theme.json with nothing it may write' {
                                                      $_.commandline -eq 'evil.exe' }) | Should -BeNullOrEmpty
     }
 }
+
+Describe 'apply.ps1 takes a style under the name it is listed by' {
+    It 'records MINE as Mine, and prints Mine' {
+        $seed = {
+            param($DataRoot)
+            $d = Join-Path (Join-Path $DataRoot 'styles') 'Mine'
+            [void][System.IO.Directory]::CreateDirectory($d)
+            [System.IO.File]::WriteAllText((Join-Path $d 'scheme.json'), '{"name":"Mine","background":"#101010","foreground":"#f0f0f0"}', $script:utf8)
+            [System.IO.File]::WriteAllText((Join-Path $d 'theme.json'), '{"colorScheme":"Mine"}', $script:utf8)
+        }
+        $r = & $script:runApply -Case 'typed-name' -ApplyArgs @{ Style = 'MINE'; Target = 'PowerShell' } `
+                -ProfileText $script:handProfile -Seed $seed
+
+        $r.Code | Should -Be 0 -Because "the run must have reached its end: $($r.Out)"
+        $record = [System.IO.File]::ReadAllText((Join-Path $r.DataRoot 'current-style.json'), $script:utf8) | ConvertFrom-Json
+        $record.name | Should -BeExactly 'Mine'
+        & $script:schemeOf $r 'PowerShell' | Should -BeExactly 'Mine'
+        $lines = @($r.Out -split '\r?\n' | ForEach-Object { ($_ -replace "$([char]27)\[[0-9;]*m", '').TrimEnd() })
+        $lines -ccontains 'Style: Mine' | Should -BeTrue -Because $r.Out
+    }
+
+    # Only a case-sensitive file system holds both folders. $IsLinux is known at discovery,
+    # and is $null on Windows PowerShell 5.1, which skips the It there too. It catches a
+    # reverted -eq at apply.ps1:123 when the listing puts 'Mine' before 'MINE'.
+    It 'applies the folder spelled exactly as typed when two differ only in case' -Skip:(-not $IsLinux) {
+        $seed = {
+            param($DataRoot)
+            foreach ($pair in @(@('Mine', '#101010'), @('MINE', '#202020'))) {
+                $d = Join-Path (Join-Path $DataRoot 'styles') $pair[0]
+                [void][System.IO.Directory]::CreateDirectory($d)
+                [System.IO.File]::WriteAllText((Join-Path $d 'scheme.json'), ('{"name":"' + $pair[0] + '","background":"' + $pair[1] + '","foreground":"#f0f0f0"}'), $script:utf8)
+                [System.IO.File]::WriteAllText((Join-Path $d 'theme.json'), ('{"colorScheme":"' + $pair[0] + '"}'), $script:utf8)
+            }
+        }
+        $r = & $script:runApply -Case 'two-spellings' -ApplyArgs @{ Style = 'MINE'; Target = 'PowerShell' } `
+                -ProfileText $script:handProfile -Seed $seed
+
+        $r.Code | Should -Be 0 -Because "the run must have reached its end: $($r.Out)"
+        $record = [System.IO.File]::ReadAllText((Join-Path $r.DataRoot 'current-style.json'), $script:utf8) | ConvertFrom-Json
+        $record.name | Should -BeExactly 'MINE'
+        & $script:schemeOf $r 'PowerShell' | Should -BeExactly 'MINE'
+        (@($r.Settings.schemes | Where-Object { [string]$_.name -ceq 'MINE' } | ForEach-Object { [string]$_.background }) -join ',') | Should -BeExactly '#202020'
+    }
+}
+
+Describe 'apply.ps1 writes an offered image only where theme.json takes one' {
+    It '<label>' -ForEach @(
+        @{ label = "keeps the user's image for a theme.json that takes none, and says so"; case = 'bg-not-taken'; theme = '{"colorScheme":"mine","opacity":90}'; want = 'C:\Users\someone\Pictures\me.png'; counts = '1/0' }
+        @{ label = 'control: writes the image, and warns it is missing, where theme.json takes one'; case = 'bg-taken'; theme = '{"colorScheme":"mine","opacity":90,"backgroundImage":"{{BACKGROUND_IMAGE}}"}'; want = 'C:\pics\wanted.png'; counts = '0/1' }
+    ) {
+        $seed = { param($DataRoot)
+            $d = Join-Path (Join-Path $DataRoot 'styles') 'mine'
+            [void][System.IO.Directory]::CreateDirectory($d)
+            [System.IO.File]::WriteAllText((Join-Path $d 'scheme.json'), '{"name":"mine","background":"#101010","foreground":"#f0f0f0"}', $script:utf8)
+            [System.IO.File]::WriteAllText((Join-Path $d 'theme.json'), $theme, $script:utf8)
+            [System.IO.File]::WriteAllText((Join-Path (Join-Path $TestDrive $case) 'settings.json'), ('{"profiles":{"defaults":{},"list":[{"guid":"{a}","name":"PowerShell",' +
+                '"source":"Windows.Terminal.PowershellCore","backgroundImage":"C:\\Users\\someone\\Pictures\\me.png","backgroundImageOpacity":0.6}]},"schemes":[]}'), $script:utf8) }
+        $r = & $script:runApply -Case $case -ApplyArgs @{ Style = 'mine'; Target = 'PowerShell'; BackgroundImage = 'C:\pics\wanted.png' } -ProfileText $script:handProfile -Seed $seed
+        $r.Code | Should -Be 0 -Because "the run must have reached its end: $($r.Out)"
+        $lines = @($r.Out -split '\r?\n' | ForEach-Object { ($_ -replace "$([char]27)\[[0-9;]*m", '').TrimEnd() })
+        $said = @($lines | Where-Object { $_ -ceq "  Background image not applied: C:\pics\wanted.png -- the theme.json of 'mine' has no backgroundImage of {{BACKGROUND_IMAGE}} to carry it." }).Count
+        # By its end: the engine puts its own "WARNING: " in front.
+        $warned = @($lines | Where-Object { $_.EndsWith("Background image path doesn't exist: C:\pics\wanted.png (will still apply the setting)", [StringComparison]::Ordinal) }).Count
+        "$said/$warned" | Should -BeExactly $counts -Because $r.Out
+        $ps = @($r.Settings.profiles.list | Where-Object { "$($_.name)" -ceq 'PowerShell' })[0]
+        $ps.backgroundImage | Should -BeExactly $want
+        $ps.opacity | Should -Be 90
+    }
+}
+
+Describe 'apply.ps1 says it cleared the image tstyles put on profiles.defaults' {
+    It 'prints the two lines once, after settings.json updated.' {
+        $seed = {
+            param($DataRoot)
+            $d = Join-Path (Join-Path $DataRoot 'styles') 'nobg'
+            [void][System.IO.Directory]::CreateDirectory($d)
+            [System.IO.File]::WriteAllText((Join-Path $d 'scheme.json'), '{"name":"nobg","background":"#101010","foreground":"#f0f0f0"}', $script:utf8)
+            [System.IO.File]::WriteAllText((Join-Path $d 'theme.json'), '{"colorScheme":"nobg"}', $script:utf8)
+            $s = [ordered]@{ schemes = @(); profiles = [ordered]@{
+                defaults = [ordered]@{ backgroundImage = (Join-Path $DataRoot 'cache/eva/background.gif') }
+                list     = @([ordered]@{ guid = '{a}'; name = 'PowerShell'; source = 'Windows.Terminal.PowershellCore' }) } }
+            [System.IO.File]::WriteAllText((Join-Path (Join-Path $TestDrive 'defaults-clear') 'settings.json'), ($s | ConvertTo-Json -Depth 10), $script:utf8)
+        }
+        $r = & $script:runApply -Case 'defaults-clear' -ApplyArgs @{ Style = 'nobg'; Target = 'PowerShell' } `
+                -ProfileText $script:handProfile -Seed $seed
+        $r.Code | Should -Be 0 -Because "the run must have reached its end: $($r.Out)"
+        $r.Settings.profiles.defaults.PSObject.Properties.Match('backgroundImage').Count | Should -Be 0 -Because 'the premise: the merge cleared it'
+        $lines = @($r.Out -split '\r?\n' | ForEach-Object { ($_ -replace "$([char]27)\[[0-9;]*m", '').TrimEnd() })
+        $first = '  A background image tstyles put on profiles.defaults was cleared too, or this profile would'
+        @($lines | Where-Object { $_ -ceq $first }).Count | Should -Be 1
+        @($lines | Where-Object { $_ -ceq '  now show it -- every profile inheriting it loses the image.' }).Count | Should -Be 1
+        $lines -ccontains 'settings.json updated.' | Should -BeTrue
+        [array]::IndexOf($lines, $first) | Should -BeGreaterThan ([array]::IndexOf($lines, 'settings.json updated.'))
+    }
+}

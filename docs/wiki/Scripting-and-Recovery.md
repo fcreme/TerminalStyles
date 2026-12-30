@@ -108,12 +108,15 @@ It prints no success line and leaves the style record and your prompt as
 they were; the `.bak` it has just taken is a copy of the file as it still
 is.
 
-`tstyles reset` is not a substitute: it removes the fields a style
-added, but it cannot put back what the style overwrote — your own
-`colorScheme`, your `font.face`, or the JSONC comments a successful
-apply drops when it re-serializes the file. The two copies are the route
-back to those: the `.bak` until the next command that writes the file, and
-the first copy for as long as you keep it.
+`tstyles reset` is not a substitute: it removes the keys a style may set,
+a value you set yourself for one of them included, and it cannot put back
+what the style overwrote — your own `colorScheme`, your `font.face`, or the
+JSONC comments a successful apply drops when it re-serializes the file. It
+keeps a background image TerminalStyles did not install, unless a
+`tstyles create` preview left it there. It keeps an empty `backgroundImage`
+too, because it is not an image TerminalStyles installed. The two copies
+are the route back to the rest: the `.bak` until the next command that
+writes the file, and the first copy for as long as you keep it.
 
 The picker and the tuner do not need either copy to undo a preview: Esc
 puts back the exact bytes they found — unless `settings.json` cannot be
@@ -139,9 +142,25 @@ the file as it is now instead of putting the old file back, and Enter merges
 the chosen style into it as `tstyles <name>` would; the tuner's save takes
 its preview out before it applies. The change stays, except where the style
 you chose sets the same key; a value the preview set that was changed again
-is left as it is, and named. If you want a full history of changes rather than just "undo
-the most recent write", use `apply.ps1` — it keeps a timestamped backup
-per run.
+is left as it is, and named. A colour scheme the preview added stays if a
+profile uses it by then, such as one you set to it by hand meanwhile, so
+that profile keeps its colours; Esc names the profiles that use it. A
+profile renamed meanwhile is still found by its guid: Esc takes the preview
+off it under its new name, and Enter, the tuner's save and the creator's save
+style it under that name. One with no guid, or with a guid that another
+profile also had in the file as the picker or the tuner found it, is found
+by its name only. If Enter or a save cannot find the profile, or a style
+applied by its name would now land on another profile, it applies nothing
+and says why; a save also says where the style is saved and how to apply
+it. When two or more profiles carry the guid it is looked up by, nothing
+tells which of them the preview was written to, so none of it is taken out:
+Esc and the put-back after such an Enter leave `settings.json` as it is,
+and so do the tuner's and the creator's saves, which apply nothing; each
+names those profiles. When the profile
+is not found at all, the rest of the preview is taken out, and the output
+says that nothing was taken off that profile. If you want a full history of
+changes rather than just "undo the most recent write", use `apply.ps1` — it
+keeps a timestamped backup per run.
 
 **VS Code** keeps its own copy. The first write of a style into a VS
 Code-family `settings.json` that already has content copies the file beside

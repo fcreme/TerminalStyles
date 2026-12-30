@@ -869,8 +869,8 @@ Describe 'a style name typed in another case, per tab' {
         }
 
         It 'Publish-StyleWezTermConfig puts the listed name in the module and the tag, from any door' {
-            # The tuner's save and delete's re-apply reach the publisher with a
-            # name as the user typed it, not through the dispatcher.
+            # Every entry point resolves a typed name first; this pins the
+            # publisher for a door that does not.
             Mock Test-WezTermPerTab { $true }
             Mock Test-WezTermStyleWired { $true }
             Mock Get-StyleBundledBackground { $null }
