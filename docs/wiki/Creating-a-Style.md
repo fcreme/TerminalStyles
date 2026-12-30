@@ -84,9 +84,10 @@ on the `gifs` branch, and the maintainer curates what gets bundled.
   `backgroundImageOpacity`, `backgroundImageStretchMode` and
   `backgroundImageAlignment`, spelled exactly so. Reset removes them again,
   except a background image TerminalStyles did not install, and an empty
-  `backgroundImage`, which it keeps.
-  Any other key, and a `backgroundImage` that is a network path or a URL
-  rather than a file on this computer, is skipped, and the apply names it.
+  `backgroundImage` on the profile, which it keeps because tstyles never
+  writes one. Any other key, and a `backgroundImage` that is empty, or a
+  network path or a URL rather than a file on this computer, is skipped,
+  and the apply names it.
 - A style whose **scheme.json** or **theme.json** will not parse is listed
   as unreadable and refused before anything is written, with a message
   naming the file.

@@ -68,6 +68,22 @@ Describe 'Select-StyleThemeFields' {
             if (-not $Kept) { $r.Skipped[0].Reason | Should -Be 'not a file on this computer' }
         }
 
+        # An empty backgroundImage names no file, but the path rule found
+        # nothing in it to refuse and kept it as one: with an image offered,
+        # the merge wrote that "" in the image's place, and reset then kept it
+        # as the user's, saying tstyles never writes one. White space and null
+        # were skipped already, and stay so.
+        It 'skips a backgroundImage of <Name>, which names no file' -ForEach @(
+            @{ Name = 'an empty string'; Value = '' }
+            @{ Name = 'white space';     Value = '   ' }
+            @{ Name = 'null';            Value = $null }
+        ) {
+            $r = Select-StyleThemeFields -Theme ([pscustomobject][ordered]@{ colorScheme = 'eva'; backgroundImage = $Value }) -SchemeName 'eva'
+            (@($r.Fields.Keys) -join ',') | Should -BeExactly 'colorScheme'
+            (@($r.Skipped | ForEach-Object { [string]$_.Name + '=' + [string]$_.Reason }) -join ',') | Should -BeExactly 'backgroundImage=not a file on this computer'
+            $r.TakesImage | Should -BeFalse
+        }
+
         # Only {{BACKGROUND_IMAGE}}, spelled exactly, takes an offered image. Any
         # other {{...}} reads as the placeholder and is not it, and the path rule
         # alone keeps it as a relative file name: it was written as the profile's
@@ -145,6 +161,12 @@ Describe 'Test-LocalImagePath' {
             @{ Name = 'a path holding a control character';  Value = ('C:\pics\a' + [char]7 + '.png') }
         ) {
             Test-LocalImagePath -Value $Value | Should -BeFalse
+        }
+
+        # Not a network path, but no file either, here or anywhere: a theme.json
+        # backgroundImage of "" was kept as a local file and written.
+        It 'refuses an empty value, which names no file' {
+            Test-LocalImagePath -Value '' | Should -BeFalse
         }
 
         It 'keeps <Value>' -ForEach @(

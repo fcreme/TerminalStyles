@@ -258,12 +258,19 @@ function Test-LocalImagePath {
     separators, and a file: URL only with a drive letter after its three
     slashes. Every comparison is ordinal: String.StartsWith('\\') compares
     by culture, which ignores a zero-width space in front.
+
+    False for an empty value too, which names no file here or anywhere.
+    Nothing above refused it, so a theme.json backgroundImage of "" was kept
+    as a local file and written in an offered image's place, while reset
+    keeps an empty backgroundImage on a profile as the user's, since tstyles
+    writes none of its own (Get-WTResetBackgroundAction).
     #>
     [CmdletBinding()]
     [OutputType([bool])]
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Value)
 
     $v = [Environment]::ExpandEnvironmentVariables($Value)
+    if ($v.Length -eq 0) { return $false }
     if ($v -match '[\p{Cc}\p{Cf}]' -or $v -cne $v.Trim()) { return $false }
     if ($v -match '^[\\/]{2}' -or $v -match '^[\\/]\?\?[\\/]') { return $false }
     if ($v -match '^([A-Za-z][A-Za-z0-9+.\-]+):') {
@@ -1807,13 +1814,13 @@ function Get-WTResetBackgroundAction {
     where it came from, so companion keys with no image go. An own
     backgroundImage that is '', null or white space shows none too, and
     shadows the inherited image, but it stays: it is the user's, hiding any
-    image the profile would inherit, as no image an apply offers is written
-    as one and -BackgroundImage "" removes the key. (A hand-made theme.json
-    whose own backgroundImage is "" is the one way an apply writes one:
-    Select-StyleThemeFields keeps it as a local file. That one stays too.)
-    Stripping it showed an inherited image of the user's again, and took one
-    of tstyles' off profiles.defaults, and so off every profile inheriting
-    it. The same holds for the defaults target. Test-ManagedBackgroundPath
+    image the profile would inherit. tstyles writes none of its own: an
+    offered image is never '' (-BackgroundImage "" removes the key), and
+    Select-StyleThemeFields skips a theme.json backgroundImage of '', null
+    or white space as no file. Stripping that own value showed an inherited
+    image of the user's again, and took one of tstyles' off
+    profiles.defaults, and so off every profile inheriting it. The same
+    holds for the defaults target. Test-ManagedBackgroundPath
     stays the only proof that an image is tstyles'. The creator clause is its
     one stated exception: `tstyles create` previews the user's own picture on
     the profile (Write-CreatorPreview passes it as -BackgroundImage), a

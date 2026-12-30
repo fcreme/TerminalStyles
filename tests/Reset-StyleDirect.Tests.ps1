@@ -878,6 +878,40 @@ Describe 'Reset-StyleDirect keeps a background tstyles did not install' {
             Should -Invoke Confirm-Action -Times 0 -Exactly
         }
 
+        # The converse, and what makes "tstyles never writes one" true: a
+        # hand-made theme.json whose backgroundImage is "" names no file, yet
+        # the path rule kept it as one. With an image offered, the merge wrote
+        # that "" in the image's place, with the style's opacity, hiding the
+        # user's image on profiles.defaults, and reset then kept both as the
+        # user's. The selection now skips it, and the apply names it.
+        It 'writes no empty backgroundImage from theme.json in place of an offered image, names both, and reset keeps none of it' {
+            [System.IO.File]::WriteAllText((Join-Path $script:styleDir 'theme.json'),
+                '{"colorScheme":"eva","backgroundImage":"","backgroundImageOpacity":0.4}', $script:enc)
+            $image = Join-Path (Join-Path $TestDrive ('pics-' + [guid]::NewGuid().ToString('n'))) 'mine.png'
+            [void][System.IO.Directory]::CreateDirectory((Split-Path -Parent $image))
+            [System.IO.File]::WriteAllBytes($image, [byte[]](0x89, 0x50, 0x4E, 0x47))
+            script:Write-BgFixture -Entry ([ordered]@{}) -Defaults ([ordered]@{ backgroundImage = $script:theirs; backgroundImageOpacity = 0.35 })
+            Apply-StyleDirect -StyleName 'eva' -Target 'PowerShell' -BackgroundImage $image -BackgroundImageProvided $true
+            $e = script:Get-BgEntry
+            $e.colorScheme | Should -BeExactly 'eva' -Because 'the premise: the apply styled the profile'
+            (@($script:TStylesBgFields | Where-Object { $e.PSObject.Properties.Match($_).Count -gt 0 }) -join ',') | Should -BeExactly '' -Because 'theme.json''s "" is no image to write'
+            (script:Get-BgSettings).profiles.defaults.backgroundImage | Should -BeExactly $script:theirs
+            @($script:out | Where-Object { $_ -ceq '  Not applied from theme.json: backgroundImage, which is not a file on this computer.' }).Count | Should -Be 1
+            @($script:out | Where-Object { $_ -ceq ('  Background image not applied: ' + $image + " -- the theme.json of 'eva' has no backgroundImage of {{BACKGROUND_IMAGE}} to carry it.") }).Count | Should -Be 1
+            $script:out.Clear()
+
+            Reset-StyleDirect -Target 'PowerShell'
+
+            $e = script:Get-BgEntry
+            $e.PSObject.Properties.Match('colorScheme').Count | Should -Be 0 -Because 'the premise: the reset ran'
+            (@($script:TStylesBgFields | Where-Object { $e.PSObject.Properties.Match($_).Count -gt 0 }) -join ',') | Should -BeExactly ''
+            (script:Get-BgSettings).profiles.defaults.backgroundImage | Should -BeExactly $script:theirs
+            @($script:out | Where-Object { $_ -ceq "  Reset 'PowerShell' to its unstyled default." }).Count | Should -Be 1
+            @($script:out | Where-Object { $_ -ceq "  Took the style off 'PowerShell'." -or $_ -ceq '  Left its background as it is: its backgroundImage is empty, which tstyles never writes.' }).Count | Should -Be 0
+            Should -Invoke Find-WTSettingsPath -Times 2 -Exactly
+            Should -Invoke Confirm-Action -Times 0 -Exactly
+        }
+
         It 'says a profile it refuses was not touched, and promises nothing about the user''s settings' {
             script:Write-BgFixture -Entry ([ordered]@{ colorScheme = 'someone-elses'; backgroundImage = $script:theirs; opacity = 60 })
             $before = [System.IO.File]::ReadAllBytes($script:fakeSettings)
