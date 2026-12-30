@@ -27,6 +27,9 @@ How to publish a new version of TerminalStyles.
    for fixes (`0.1.0` → `0.1.1`), minor for new themes/features
    (`0.1.0` → `0.2.0`), major for breaking changes (`0.x` → `1.0`).
 
+   For a new minor or major series, update the supported version in
+   `SECURITY.md` as well.
+
 2. **Update `PrivateData.PSData.ReleaseNotes`** in `TerminalStyles.psd1`
    with a 1-3 line summary of what's in this release, opening with
    `v<new-version>: `. PSGallery shows these notes on the version's page,
@@ -44,7 +47,7 @@ How to publish a new version of TerminalStyles.
 
    ```powershell
    git switch -c release/<new-version>
-   git add TerminalStyles.psd1 CHANGELOG.md
+   git add TerminalStyles.psd1 CHANGELOG.md SECURITY.md
    git commit -m "Bump version to <new-version> + update changelog"
    git push -u origin release/<new-version>
    gh pr create --fill

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>kitty terminal theme · TerminalStyles</title>
+<meta name="description" content="Soft pastel CRT. Pink, lavender and mint, the most playful of the set. Preview kitty, copy its hex colors and install it with TerminalStyles.">
+<link rel="canonical" href="https://fcreme.github.io/TerminalStyles/themes/kitty/">
+<meta property="og:title" content="kitty terminal theme · TerminalStyles">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://fcreme.github.io/TerminalStyles/themes/kitty/">
+<meta property="og:description" content="Soft pastel CRT. Pink, lavender and mint, the most playful of the set.">
+<meta property="og:image" content="https://fcreme.github.io/TerminalStyles/screenshots/kitty.png">
+<meta property="og:image:alt" content="kitty terminal preview">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="../theme.css">
+<script defer src="../theme.js"></script>
+</head>
+<body style="--tone:#ffb3c6;--paper:#1a1622;--ink:#f4e1e8">
+<header><a class="logo" href="../../">t<span>styles</span></a><a href="../../#themes">All themes</a><a href="https://github.com/fcreme/TerminalStyles" aria-label="Star TerminalStyles on GitHub"><span aria-hidden="true">☆</span> Star on GitHub</a></header>
+<main>
+<div class="hero">
+<section>
+<small>THEME 08 / 20</small>
+<h1>kitty</h1>
+<p>Soft pastel CRT. Pink, lavender and mint, the most playful of the set.</p>
+<div class="actions"><a class="primary" href="#install">Install theme ↓</a><a href="../../?theme=kitty#demo">Try in picker ↗</a></div>
+</section>
+<figure>
+<div class="bar"><b>● ● ●</b><code>tstyles kitty</code><button id="motion" data-src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/kitty.gif" hidden>Play animation</button></div>
+<div class="preview"><img id="shot" src="../../screenshots/kitty.png" alt="kitty terminal preview">
+<div id="prompt" hidden><code>~/project (main)<br>❯ tstyles kitty<br><br>Style applied: kitty</code></div></div>
+</figure>
+</div>
+<section class="palette">
+<div class="line"><h2>Color palette</h2><a href="palette.svg" download="kitty-palette.svg">Download SVG ↓</a></div>
+<p>Choose a color to copy its hex code.</p>
+<div class="swatches"><button class="chip" data-copy="#2a2535" aria-label="Copy black #2a2535"><i style="background:#2a2535"></i>black<code>#2a2535</code></button><button class="chip" data-copy="#ff8fa3" aria-label="Copy red #ff8fa3"><i style="background:#ff8fa3"></i>red<code>#ff8fa3</code></button><button class="chip" data-copy="#a8e6cf" aria-label="Copy green #a8e6cf"><i style="background:#a8e6cf"></i>green<code>#a8e6cf</code></button><button class="chip" data-copy="#ffd6a5" aria-label="Copy yellow #ffd6a5"><i style="background:#ffd6a5"></i>yellow<code>#ffd6a5</code></button><button class="chip" data-copy="#a5b4fc" aria-label="Copy blue #a5b4fc"><i style="background:#a5b4fc"></i>blue<code>#a5b4fc</code></button><button class="chip" data-copy="#c4b5fd" aria-label="Copy purple #c4b5fd"><i style="background:#c4b5fd"></i>purple<code>#c4b5fd</code></button><button class="chip" data-copy="#bae6fd" aria-label="Copy cyan #bae6fd"><i style="background:#bae6fd"></i>cyan<code>#bae6fd</code></button><button class="chip" data-copy="#fce4ec" aria-label="Copy white #fce4ec"><i style="background:#fce4ec"></i>white<code>#fce4ec</code></button><button class="chip" data-copy="#5a5468" aria-label="Copy bright black #5a5468"><i style="background:#5a5468"></i>bright black<code>#5a5468</code></button><button class="chip" data-copy="#ffb3c1" aria-label="Copy bright red #ffb3c1"><i style="background:#ffb3c1"></i>bright red<code>#ffb3c1</code></button><button class="chip" data-copy="#c9f5e0" aria-label="Copy bright green #c9f5e0"><i style="background:#c9f5e0"></i>bright green<code>#c9f5e0</code></button><button class="chip" data-copy="#ffe4c2" aria-label="Copy bright yellow #ffe4c2"><i style="background:#ffe4c2"></i>bright yellow<code>#ffe4c2</code></button><button class="chip" data-copy="#c7d2fe" aria-label="Copy bright blue #c7d2fe"><i style="background:#c7d2fe"></i>bright blue<code>#c7d2fe</code></button><button class="chip" data-copy="#ddd6fe" aria-label="Copy bright purple #ddd6fe"><i style="background:#ddd6fe"></i>bright purple<code>#ddd6fe</code></button><button class="chip" data-copy="#dbeafe" aria-label="Copy bright cyan #dbeafe"><i style="background:#dbeafe"></i>bright cyan<code>#dbeafe</code></button><button class="chip" data-copy="#ffffff" aria-label="Copy bright white #ffffff"><i style="background:#ffffff"></i>bright white<code>#ffffff</code></button><button class="chip" data-copy="#1a1622" aria-label="Copy background #1a1622"><i style="background:#1a1622"></i>background<code>#1a1622</code></button><button class="chip" data-copy="#f4e1e8" aria-label="Copy foreground #f4e1e8"><i style="background:#f4e1e8"></i>foreground<code>#f4e1e8</code></button><button class="chip" data-copy="#ffb3c6" aria-label="Copy cursor color #ffb3c6"><i style="background:#ffb3c6"></i>cursor color<code>#ffb3c6</code></button><button class="chip" data-copy="#584868" aria-label="Copy selection #584868"><i style="background:#584868"></i>selection<code>#584868</code></button></div>
+</section>
+<section id="install">
+<h2>Install kitty</h2>
+<p>Run these commands in PowerShell 7. If TerminalStyles is already loaded, run the last line.</p>
+<pre><code>Install-PSResource -Name TerminalStyles
+Import-Module TerminalStyles -DisableNameChecking
+tstyles kitty</code></pre>
+<div class="actions"><button data-copy="tstyles kitty">Copy apply command</button><a href="https://github.com/fcreme/TerminalStyles/wiki/Install">Other install options ↗</a></div>
+<h2>Terminal support</h2>
+<p>Windows Terminal on Windows and WezTerm support animated backgrounds. Terminal.app can open a still in a new window. In iTerm2, Ghostty, kitty and Alacritty, expect the palette and cursor color. Fonts and backgrounds depend on your terminal.</p>
+<a href="../../#terminals">Check compatibility →</a>
+</section>
+<nav aria-label="More themes"><div>← <a href="../golden-forest/">golden-forest</a></div><div><a href="../koholint/">koholint</a> →</div></nav>
+</main>
+<div id="notice" role="status"></div>
+</body></html>

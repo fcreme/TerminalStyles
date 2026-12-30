@@ -137,7 +137,15 @@ function Get-TerminalStyleHelpData {
                        "anywhere, which may not be the one that tab shows.")
             Keys = @(); Examples = @('tstyles current')
         }
-                [pscustomobject]@{
+        [pscustomobject]@{
+            Name = 'share'; Usage = 'share [name] [-OutputPath file.svg]'; Summary = 'Save a palette image locally'
+            Detail = @('Exports the named style or the active one to terminalstyles.svg',
+                       'in the current directory. Use -OutputPath to choose a new file.',
+                       'Includes the style name, colors and a sample prompt. No screenshot',
+                       'or upload. Prints the saved path and never replaces an existing file.')
+            Keys = @(); Examples = @('tstyles share', 'tstyles share eva -OutputPath eva.svg')
+        }
+        [pscustomobject]@{
             Name = 'show'; Usage = 'show <name>'; Summary = 'Preview a style without applying it'
             Detail = @("Repaints the palette so you can see a style, waits for a keypress,",
                        "then puts the terminal back. It writes nothing -- no settings file,",

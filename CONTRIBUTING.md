@@ -52,6 +52,11 @@ use `InModuleScope` to reach the internals.
 
 ## Contributing a theme
 
+When adding a bundled theme or changing its colors, metadata or preview, run
+`python3 scripts/build-theme-pages.py` from the repository root with PowerShell 7
+on your path. Commit the generated pages, palette SVGs, sitemap and homepage
+links alongside the theme. The generator reads the image URLs in `docs/index.html`.
+
 ### The easy way: `tstyles submit`
 
 Made a style with `tstyles create`? Run

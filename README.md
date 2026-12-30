@@ -5,21 +5,30 @@
 
 <p align="center">
   <a href="https://github.com/fcreme/TerminalStyles/actions/workflows/test.yml"><img src="https://github.com/fcreme/TerminalStyles/actions/workflows/test.yml/badge.svg" alt="Tests"></a>
-  <a href="https://hub.xerj.org/contributors/fcreme.html"><img src="https://hub.xerj.org/contributors/fcreme/badge.svg" alt="XERJ Corpus Hub contributor"></a>
   <a href="https://www.powershellgallery.com/packages/TerminalStyles"><img src="https://img.shields.io/powershellgallery/v/TerminalStyles?logo=powershell&label=PSGallery" alt="PowerShell Gallery"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey" alt="Platforms: Windows, macOS, Linux">
 </p>
 
-**Switch terminal themes live.** Run `tstyles` and arrow through 20 themes, each
-previewing *in your current tab*. **Enter** keeps one; **Esc** puts back exactly
-how it looked before.
+**Preview terminal themes in the tab you’re using.** Run `tstyles` and arrow through 20 themes.
+Press **Enter** to keep one or **Esc** to restore your previous look.
+Keep your existing prompt with `-KeepPrompt`, even if you use Starship or Oh My Posh.
+
+**[Try the browser demo](https://fcreme.github.io/TerminalStyles/#demo)** · [Compare and build themes](https://fcreme.github.io/TerminalStyles/studio/) · [Install](#quick-start) · [Check terminal support](#what-changes-where)
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/picker-demo.gif" width="720" alt="Arrowing through the style picker, each theme previewing live in the terminal">
 </p>
 
 ## Quick start
+
+**Already using PowerShell 7?** Try it on Windows, macOS or Linux without editing your profile.
+
+```powershell
+Install-PSResource -Name TerminalStyles
+Import-Module TerminalStyles -DisableNameChecking
+tstyles
+```
 
 **Windows**, in PowerShell (Windows PowerShell 5.1, which comes with Windows, or
 PowerShell 7):
@@ -29,7 +38,7 @@ iwr -useb https://raw.githubusercontent.com/fcreme/TerminalStyles/main/install.p
 tstyles
 ```
 
-**macOS or Linux**, with Homebrew, which brings PowerShell along:
+**macOS or Linux without PowerShell**, with Homebrew, which brings PowerShell along:
 
 ```sh
 brew install fcreme/terminalstyles/terminalstyles
@@ -43,6 +52,9 @@ under **All install options** below and in the
 [Install](https://github.com/fcreme/TerminalStyles/wiki/Install) guide.
 
 ## Themes
+
+Open [neon-rain in the browser picker](https://fcreme.github.io/TerminalStyles/?theme=neon-rain#demo)
+or pick another theme and use **Copy link** to share your selection.
 
 <table>
   <tr>
@@ -98,6 +110,10 @@ it gets the rest when you apply the style from a PowerShell tab of the same
 window, naming the WSL profile: `tstyles eva Ubuntu`.
 
 ## Features
+
+- **Share a palette.** `tstyles share` saves the active theme as `terminalstyles.svg`.
+  Use `tstyles share eva -OutputPath eva.svg` to export a named theme without applying it.
+  The image includes a sample prompt and colors. Nothing is uploaded.
 
 - **Esc means undo.** Every theme previews in the tab you are in, and Esc puts
   back exactly how it looked before. All in one command, all non-destructive.
@@ -208,6 +224,8 @@ The wiki is generated from [`docs/wiki/`](docs/wiki), so changes to it go
 through a pull request like any other.
 
 ## Contributing
+
+<a href="https://hub.xerj.org/contributors/fcreme.html"><img src="https://hub.xerj.org/contributors/fcreme/badge.svg" alt="XERJ Corpus Hub contributor"></a>
 
 Bug reports, feature ideas, and new themes are all welcome — see
 [CONTRIBUTING.md](CONTRIBUTING.md). Themes are the easiest way in:
