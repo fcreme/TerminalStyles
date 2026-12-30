@@ -1067,13 +1067,14 @@ function Find-WTProfileAgain {
     and Shared.
 
     .DESCRIPTION
-    The one lookup the undo (Undo-WTSettingsPreview) and the picker's Enter
-    (Complete-PickerSettingsCommit) both call. They looked the target up by
-    the name the session opened with, so a profile renamed meanwhile, in
-    Windows Terminal's Settings UI say, was not found, and a profile that
-    took its name could be. A rename keeps the guid, so the guid is how the
-    undo and Enter find the profile the preview was written to, and a
-    namesake never stands in for it.
+    The one lookup the undo (Undo-WTSettingsPreview) and the commits all
+    call: the picker's Enter and the tuner's and the creator's saves, through
+    Resolve-WTSessionTarget. They looked the target up by the name the
+    session opened with, so a profile renamed meanwhile, in Windows
+    Terminal's Settings UI say, was not found, and a profile that took its
+    name could be. A rename keeps the guid, so the guid is how the undo and
+    the commits find the profile the preview was written to, and a namesake
+    never stands in for it.
 
     -TargetName is resolved in -Original as the preview's merge resolved it,
     with the same tie-break ($env:WT_PROFILE_ID). When that entry has a
@@ -1132,6 +1133,60 @@ function Find-WTProfileAgain {
         Ambiguous = $false; TieBreak = $null
         Shared = $shared
     }
+}
+
+function Resolve-WTSessionTarget {
+    <#
+    .SYNOPSIS
+    The name a preview session's commit applies its style by, in the file as
+    it is now, or the reason it must not: @{ Name; Reason }.
+
+    .DESCRIPTION
+    The one decision the picker's Enter (Complete-PickerSettingsCommit) and
+    the tuner's and the creator's saves (Resolve-WTSessionSaveTarget) share.
+    Each session opened on a profile by name, and each commit applies by
+    name, through Merge-StyleIntoSettings. The saves applied by the name the
+    session opened with: a profile renamed meanwhile was not found, and a
+    profile that took the name was styled instead, one the session never
+    previewed. Enter had already stopped doing either.
+
+    The profile is found again by its guid (Find-WTProfileAgain) and named
+    by the name it has now, but only when that name reaches it:
+    Resolve-WTProfileTarget, the lookup the merge makes, must land on the
+    same guid. Otherwise Name is $null and Reason says why, a clause the
+    caller prints after a colon, in the words Enter has always used; -By
+    names the session in it. 'defaults' is the defaults block, which has no
+    guid and no name to change, and is never refused.
+
+    -Original and -Current are the file as the session found it and as it
+    is now, parsed; -TargetName is the name the session opened with.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][AllowNull()]$Original,
+        [Parameter(Mandatory)][AllowNull()]$Current,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$TargetName,
+        [Parameter(Mandatory)][ValidateSet('picker', 'tuner', 'creator')][string]$By
+    )
+    if ($TargetName -eq 'defaults') { return @{ Name = $TargetName; Reason = $null } }
+
+    $again = Find-WTProfileAgain -Original $Original -Current $Current -TargetName $TargetName
+    # The names come from the user's file: printed visible, on one line.
+    $was = ConvertTo-VisibleText -Text $TargetName -SingleLine
+    $name = [string]$again.Entry.name
+    # A profile found by its guid whose name is gone answers to no name.
+    if (-not $again.Ok -or -not $name) {
+        return @{ Name = $null; Reason = "the profile '$was' was removed, renamed or unnamed, or its guid was changed or given to another profile, while the $By was open" }
+    }
+    $guid = [string]$again.Entry.guid
+    if ($guid -and [string](Resolve-WTProfileTarget -Settings $Current -TargetName $name).Entry.guid -ne $guid) {
+        if ($name -cne $TargetName) {
+            $is = ConvertTo-VisibleText -Text $name -SingleLine
+            return @{ Name = $null; Reason = "the profile '$was' is named '$is' now, and a style applied by that name would land on another profile" }
+        }
+        return @{ Name = $null; Reason = "a style applied by the name '$was' would land on another profile now" }
+    }
+    return @{ Name = $name; Reason = $null }
 }
 
 function Get-WTTargetNotFoundMessage {
@@ -1427,6 +1482,68 @@ function Save-WTSettingsSessionKeptCopy {
     $from = Get-FilePreviewFoundCopy -Session $Session
     if ($from) { return Save-WTSettingsKeptCopy -Path $Session.Path -From $from }
     return Save-WTSettingsKeptCopy -Path $Session.Path
+}
+
+function Resolve-WTSessionSaveTarget {
+    <#
+    .SYNOPSIS
+    The profile a tuner's or a creator's save applies its style to, after
+    its put-back: Resolve-WTSessionTarget's @{ Name; Reason }, on
+    settings.json as it is now.
+
+    .DESCRIPTION
+    Both saves take the preview out (Restore-FilePreview -End) and then
+    apply through Apply-StyleDirect, by name. They passed the name the
+    session opened with, so a rename made while they were open failed the
+    apply, and a name swap styled the other profile. They ask here instead,
+    and pass Name to Apply-StyleDirect -Target, or apply nothing and print
+    Reason (Write-SavedStyleNotAppliedNote).
+
+    A file that cannot be read or parsed now gives the name the session
+    opened with, and no Reason: Apply-StyleDirect reads the file itself and
+    says what is wrong with it, as it always has.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Session)
+    $asFound = $null
+    $asNow = $null
+    try {
+        $now = Read-FilePreviewText -Path $Session.Path
+        if ($null -ne $Session.OriginalText -and $null -ne $now) {
+            # The file as found may hold comments, which 5.1's ConvertFrom-Json rejects.
+            $asFound = ConvertFrom-JsoncText $Session.OriginalText
+            $asNow = ConvertFrom-JsoncText $now
+        }
+    } catch {
+        $asNow = $null
+    }
+    if ($null -eq $asFound -or $null -eq $asNow) { return @{ Name = $Session.TargetName; Reason = $null } }
+    return (Resolve-WTSessionTarget -Original $asFound -Current $asNow -TargetName $Session.TargetName -By $Session.By)
+}
+
+function Write-SavedStyleNotAppliedNote {
+    <#
+    .SYNOPSIS
+    The line the creator's and the tuner's saves end with when the style was
+    saved and not applied: where it is, and how to apply it.
+
+    .DESCRIPTION
+    One printer for both saves, which end the same way. -Verb is the
+    creator's 'Created' or the tuner's 'Saved'. -Reason is why the save
+    applied nothing (Resolve-WTSessionSaveTarget), said after a colon; with
+    none, the apply itself gave up and has said why.
+    #>
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ValidateSet('Created', 'Saved')][string]$Verb,
+        [Parameter(Mandatory)][string]$Name,
+        [AllowNull()][string]$Path,
+        [AllowNull()][string]$Reason
+    )
+    $why = ''
+    if ($Reason) { $why = ': ' + $Reason }
+    Write-Host ("{0} '{1}', but it could not be applied{2}. It is saved in {3}; to apply it: tstyles {1}" -f
+                $Verb, $Name, $why, $Path) -ForegroundColor Yellow
 }
 
 function Save-SettingsBackup {

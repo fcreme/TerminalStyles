@@ -417,22 +417,11 @@ function Complete-PickerSettingsCommit {
             # The file as found may hold comments, which 5.1's ConvertFrom-Json rejects.
             $asFound = ConvertFrom-JsoncText $Session.OriginalText
             $asNow = ConvertFrom-JsoncText $b
-            $again = Find-WTProfileAgain -Original $asFound -Current $asNow -TargetName $TargetName
-            # The names come from the user's file: printed visible, on one line.
-            $was = ConvertTo-VisibleText -Text $TargetName -SingleLine
-            $name = [string]$again.Entry.name
-            # A profile found by its guid whose name is gone answers to no name.
-            if (-not $again.Ok -or -not $name) {
-                throw "the profile '$was' was removed, renamed or unnamed, or its guid was changed or given to another profile, while the picker was open"
-            }
-            $guid = [string]$again.Entry.guid
-            if ($guid -and [string](Resolve-WTProfileTarget -Settings $asNow -TargetName $name).Entry.guid -ne $guid) {
-                if ($name -cne $TargetName) {
-                    $is = ConvertTo-VisibleText -Text $name -SingleLine
-                    throw "the profile '$was' is named '$is' now, and a style applied by that name would land on another profile"
-                }
-                throw "a style applied by the name '$was' would land on another profile now"
-            }
+            # The profile by its guid, by the name it has now, or the reason
+            # not to: the one rule the tuner's and the creator's saves use too.
+            $goTo = Resolve-WTSessionTarget -Original $asFound -Current $asNow -TargetName $TargetName -By picker
+            if ($goTo.Reason) { throw $goTo.Reason }
+            $name = $goTo.Name
         }
         Get-StylePreviewJson -OriginalJson $b -StyleDir $StyleDir -TargetName $name `
             -BackgroundImage $BackgroundImage -BackgroundImageProvided $BackgroundImageProvided -Report $report

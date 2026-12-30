@@ -565,12 +565,18 @@ function Invoke-TerminalStyleCreate {
                 Write-WTSettingsKeptCopyNote -Result $saveKept
                 $applyErr = $null
                 $applyThrew = $null
+                $refused = $null
                 try {
-                    Apply-StyleDirect -StyleName $name -Target $target -ErrorVariable applyErr
+                    # On the profile the session previewed, by its guid, under
+                    # the name it has now, as the picker's Enter and the
+                    # tuner's save find it; or on none, and the reason why.
+                    $goTo = Resolve-WTSessionSaveTarget -Session $session
+                    $refused = $goTo.Reason
+                    if (-not $refused) { Apply-StyleDirect -StyleName $name -Target $goTo.Name -ErrorVariable applyErr }
                 } catch { $applyThrew = $_ }
                 # Only Apply-StyleDirect's own give-ups count (Write-Error +
                 # return, before anything is written); see the tuner.
-                $applied = (-not $applyThrew) -and
+                $applied = (-not $refused) -and (-not $applyThrew) -and
                     (-not @($applyErr | Where-Object { $_.CategoryInfo.Activity -eq 'Write-Error' }).Count)
                 if ($applied) {
                     Remove-FilePreviewRecord -Kind WindowsTerminal -Path $settingsPath -SessionId $session.Id
@@ -578,8 +584,7 @@ function Invoke-TerminalStyleCreate {
                     Write-Host ("To offer it for the catalogue: tstyles submit {0}" -f $name)
                 } else {
                     if ($applyThrew) { Write-Host ("  " + $applyThrew.Exception.Message) -ForegroundColor Red }
-                    Write-Host ("Created '{0}', but it could not be applied. It is saved in {1}; to apply it: tstyles {0}" -f
-                                $name, $res.Path) -ForegroundColor Yellow
+                    Write-SavedStyleNotAppliedNote -Verb Created -Name $name -Path $res.Path -Reason $refused
                 }
                 Show-FilePreviewResult -Result $saveRestore
                 Show-FilePreviewResult -Result $recovered
