@@ -913,24 +913,24 @@ Describe 'Reset-StyleDirect keeps a background tstyles did not install' {
             Should -Invoke Confirm-Action -Times 0 -Exactly
         }
 
-        # What no style writes, the user can still give: a blank
-        # -BackgroundImage is an offered image (the merge's $offered refuses
-        # only ''), so the placeholder takes it as given. Reset keeps it as
-        # the user's, as it keeps a path given that way from outside tstyles'
+        # What no style writes, the user can still give: a -BackgroundImage of
+        # only spaces is an offered image (the merge's $offered refuses only
+        # ''), so the placeholder takes it as given. Reset keeps it as the
+        # user's, as it keeps a path given that way from outside tstyles'
         # folders, and its line gives a reason that holds whoever wrote the
         # value. It said "which tstyles never writes", which was false here.
-        It 'after an apply with a blank -BackgroundImage, reset keeps it and says it is not an image tstyles installed' {
+        It 'after an apply with a -BackgroundImage of only spaces, reset keeps it and says it is not an image tstyles installed' {
             script:Write-BgFixture -Entry ([ordered]@{})
             Apply-StyleDirect -StyleName 'eva' -Target 'PowerShell' -BackgroundImage '   ' -BackgroundImageProvided $true
             $e = script:Get-BgEntry
             $e.colorScheme | Should -BeExactly 'eva' -Because 'the premise: the apply styled the profile'
-            $e.backgroundImage | Should -BeExactly '   ' -Because 'the premise: the placeholder took the blank image as given'
+            $e.backgroundImage | Should -BeExactly '   ' -Because 'the premise: the placeholder took the spaces as given'
             $script:out.Clear()
 
             Reset-StyleDirect -Target 'PowerShell'
 
             $e = script:Get-BgEntry
-            $e.PSObject.Properties.Match('colorScheme').Count | Should -Be 0 -Because 'the premise: the reset ran; a refused one leaves the blank image too'
+            $e.PSObject.Properties.Match('colorScheme').Count | Should -Be 0 -Because 'the premise: the reset ran; a refused one leaves the spaces too'
             $e.backgroundImage | Should -BeExactly '   '
             @($script:out | Where-Object { $_ -ceq '  Left its background as it is: its backgroundImage is empty, not an image tstyles installed.' }).Count | Should -Be 1
             @($script:out | Where-Object { $_.Contains('never writes') }).Count | Should -Be 0

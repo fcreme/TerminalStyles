@@ -265,8 +265,8 @@ function Test-LocalImagePath {
     keeps an empty backgroundImage on a profile as the user's
     (Get-WTResetBackgroundAction). Now no style writes one: by this answer
     and the whitespace rule above, Select-StyleThemeFields skips an empty or
-    space-padded value as no file. A blank -BackgroundImage still goes into
-    the placeholder as given, as the user's own value.
+    space-padded value as no file. A -BackgroundImage of only spaces still
+    goes into the placeholder as given, as the user's own value.
     #>
     [CmdletBinding()]
     [OutputType([bool])]
@@ -1820,8 +1820,9 @@ function Get-WTResetBackgroundAction {
     image the profile would inherit. No style writes one, because
     Select-StyleThemeFields skips a theme.json backgroundImage of '', null
     or white space as no file (Test-LocalImagePath refuses an empty or
-    space-padded value). A blank -BackgroundImage goes into the placeholder
-    as given, as the user's own value (-BackgroundImage "" removes the key).
+    space-padded value). A -BackgroundImage of only spaces goes into the
+    placeholder as given, as the user's own value (-BackgroundImage ""
+    removes the key).
     Stripping that own value showed an inherited image of the user's again,
     and took one of tstyles' off
     profiles.defaults, and so off every profile inheriting it. The same

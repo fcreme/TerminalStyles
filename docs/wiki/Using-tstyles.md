@@ -195,7 +195,7 @@ inherits — so a style applied there reaches all of them at once. A later style
 that writes no background image (it has none, it could not be fetched, or its
 theme.json has no `{{BACKGROUND_IMAGE}}` to take it) clears the image
 TerminalStyles put on `defaults` when it is applied there. Applied to a profile
-that is not showing an image you set yourself, it clears that image from
+showing an image TerminalStyles installed, it clears that image from
 `defaults` too: every profile inheriting it loses it, and the apply says so.
 The tool offers the name — it is first in the list a mistyped `-Target` prints,
 and first in the menu `apply.ps1` shows when you do not pass one — so it is
