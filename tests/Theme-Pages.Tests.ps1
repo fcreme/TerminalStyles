@@ -29,3 +29,23 @@ Describe 'Published theme catalogue' {
         $actual.Replace("`r`n","`n") | Should -BeExactly $expected.Replace("`r`n","`n")
     }
 }
+
+Describe 'Theme studio' {
+    BeforeAll {
+        $source = [IO.File]::ReadAllText((Join-Path $docs 'studio/palettes.js'))
+        $data = ($source -replace '(?s)^.*?const palettes = ', '' -replace ';\s*$', '') | ConvertFrom-Json
+    }
+    It 'is discoverable from the picker and sitemap' {
+        $homePage.Contains('href="studio/"') | Should -BeTrue
+        $map.urlset.url.loc | Should -Contain 'https://fcreme.github.io/TerminalStyles/studio/'
+    }
+    It 'includes every editable color from <Theme>' -ForEach $cases {
+        $scheme = Read-StyleJson -StyleDir (Join-Path $root "styles/$Theme") -FileName 'scheme.json'
+        $colors = $data.$Theme
+        @($colors.PSObject.Properties).Count | Should -Be 20
+        foreach ($key in $colors.PSObject.Properties.Name) {
+            $colors.$key | Should -Match '^#[a-fA-F0-9]{6}$'
+            $colors.$key | Should -BeExactly $scheme.$key
+        }
+    }
+}
