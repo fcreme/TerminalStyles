@@ -87,6 +87,22 @@ Describe 'reset answers from the tool''s own records' {
                 $p.PSObject.Properties.Match('opacity').Count     | Should -Be 0
                 @($script:written.schemes | Where-Object name -eq 'One Dark').Count | Should -Be 0
             }
+            # Scheme names follow one ordinal rule (Test-WTSchemeNameEqual), and
+            # Windows Terminal keeps two schemes whose names differ only by a
+            # character a culture-aware comparison ignores, so the names the
+            # record vouches for are de-duplicated by the same rule.
+            It 'vouches for the record''s name and its theme.json''s colorScheme when they differ only by a soft hyphen' {
+                $soft = 'for' + [char]0x00AD + 'est'
+                @('forest', $soft | Select-Object -Unique).Count | Should -Be 1 -Because 'premise: Select-Object -Unique ignores a soft hyphen'
+                script:New-RecordStyle 'forest' $soft | Out-Null
+                script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; colorScheme = $soft }) $null @('forest', $soft)
+                script:Set-OldRecord 'forest'
+                $settings = ConvertFrom-JsoncText -Json ([System.IO.File]::ReadAllText($script:fakeSettings))
+                $names = @(Get-RecordedStyleSchemeName -Settings $settings)
+                $names.Count | Should -Be 2
+                [string]::Equals($names[0], 'forest', [StringComparison]::Ordinal) | Should -BeTrue
+                [string]::Equals($names[1], $soft, [StringComparison]::Ordinal) | Should -BeTrue
+            }
             It 'leaves a hand-set scheme alone when this release recorded the style that names it' {
                 script:New-RecordStyle 'onedark' 'One Dark' | Out-Null
                 script:Write-Settings @([pscustomobject]@{ name = 'PowerShell'; guid = '{p}'; commandline = 'pwsh.exe'; colorScheme = 'One Dark'; opacity = 80 }) $null @('One Dark')

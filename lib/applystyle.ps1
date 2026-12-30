@@ -1875,7 +1875,10 @@ function Get-RecordedStyleSchemeName {
     # recorded style's name (an older release wrote it as the scheme, and an
     # update may since have removed the style) and, when it is proof
     # (Test-ThemeSchemeIsProof, Test-WTSchemeDefined), the colorScheme its
-    # theme.json sets. Unique, non-empty, possibly an empty array.
+    # theme.json sets. Unique, non-empty, possibly an empty array. Unique by
+    # the ordinal rule of Test-WTSchemeNameEqual, in the order found: Select-
+    # Object -Unique compares by culture, which ignores a soft hyphen, and
+    # would drop a second name Windows Terminal keeps as another scheme.
     param([AllowNull()]$Settings)
     $record = Get-CurrentStyleRecord
     if (-not $record) { return @() }
@@ -1888,7 +1891,12 @@ function Get-RecordedStyleSchemeName {
             if (Test-WTSchemeDefined -Settings $Settings -Name $scheme) { $names.Add($scheme) }
         }
     }
-    return @($names | Where-Object { $_ } | Select-Object -Unique)
+    $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    $unique = [System.Collections.Generic.List[string]]::new()
+    foreach ($n in $names) {
+        if ($n -and $seen.Add($n)) { $unique.Add($n) }
+    }
+    return @($unique)
 }
 
 function Find-StyleBySchemeName {
