@@ -1,6 +1,7 @@
 # THROWAWAY SPIKE, never for main. Opens portable Windows Terminal on a GitHub
-# Windows runner, applies every style from the Gallery's TerminalStyles 0.11.0
-# inside it, and uploads a screenshot of each. Runs on pushes to this branch only.
+# Windows runner, applies every style from this checkout's TerminalStyles
+# inside it, and uploads a screenshot of each. Runs on pushes to the spike
+# branch, or on demand against any branch.
 name: WT screenshots (spike)
 
 on:

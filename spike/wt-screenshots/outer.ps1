@@ -1,7 +1,7 @@
 # THROWAWAY SPIKE: does Windows Terminal draw each style the way the repo's
 # previews say it should? Opens portable Windows Terminal on a GitHub Windows
-# runner, runs inner.ps1 in its tab (which applies every style from the
-# Gallery's TerminalStyles 0.11.0 and screenshots each), then collects the
+# runner, runs inner.ps1 in its tab (which applies every style from this
+# checkout's TerminalStyles and screenshots each), then collects the
 # screenshots, logs and Windows Terminal's settings folder into C:\spike\out.
 # Never run this on a user's machine.
 
@@ -28,9 +28,10 @@ foreach ($m in @(@(1920, 1080), @(1600, 900), @(1366, 768), @(1280, 720))) {
 Log ('Screen now {0}x{1}' -f [SpikeDisplay]::Width(), [SpikeDisplay]::Height())
 Save-Shot (Join-Path $out '00-desktop.png')
 
-Log 'Installing TerminalStyles 0.11.0 from the PowerShell Gallery'
-Install-PSResource -Name TerminalStyles -Version 0.11.0 -Repository PSGallery -TrustRepository -Scope CurrentUser -Quiet
-Log ('Installed: {0}' -f ((Get-InstalledPSResource -Name TerminalStyles).Version -join ', '))
+# The module under test is this checkout, not a Gallery release: inner.ps1
+# imports TerminalStyles.psd1 from the repository root.
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+Log ('Testing the checkout at {0}, commit {1}' -f $repoRoot, (git -C $repoRoot rev-parse --short HEAD))
 
 $wtVer = '1.25.3131.0'
 $zip = Join-Path $root "wt-$wtVer.zip"

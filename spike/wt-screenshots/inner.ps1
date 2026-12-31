@@ -11,7 +11,8 @@ $summary = Join-Path $out 'summary.txt'
 
 try {
     Write-Host ('WT_SESSION={0} WT_PROFILE_ID={1} TERM_PROGRAM={2}' -f $env:WT_SESSION, $env:WT_PROFILE_ID, $env:TERM_PROGRAM)
-    Import-Module TerminalStyles -RequiredVersion 0.11.0 -Force -ErrorAction Stop
+    $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+    Import-Module (Join-Path $repoRoot 'TerminalStyles.psd1') -Force -DisableNameChecking -ErrorAction Stop
     $mod = Get-Module TerminalStyles
     Write-Host ('TerminalStyles {0} at {1}' -f $mod.Version, $mod.ModuleBase)
 
