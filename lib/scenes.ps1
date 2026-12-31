@@ -78,3 +78,240 @@ function Get-SceneForMoment {
 
     [pscustomobject]@{ Scene = $scene; Time = $time }
 }
+
+function Test-StyleHasScenes {
+    <#
+    .SYNOPSIS
+    Whether a style folder holds scenes: <StyleDir>/scenes is a directory.
+
+    .DESCRIPTION
+    The one cheap test every reader makes first. A style without the folder
+    costs one Test-Path and nothing else -- no record is read for it.
+    #>
+    param([Parameter(Mandatory)][string]$StyleDir)
+    return (Test-Path -LiteralPath (Join-Path $StyleDir 'scenes') -PathType Container)
+}
+
+function Test-StyleSceneAvailable {
+    <#
+    .SYNOPSIS
+    Whether a style can show a scene: `day` always (it is the style's own
+    files), any other only with scenes/<scene>/scheme.json.
+
+    .DESCRIPTION
+    The name is checked before it is joined into a path. It comes from the
+    chooser in the ordinary case, but also from style-scenes.json, which is a
+    file on disk anyone can edit, and "..\..\other" must not reach outside the
+    style's folder.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$StyleDir,
+        [Parameter(Mandatory)][AllowEmptyString()][string]$Scene
+    )
+    if ($Scene -eq 'day') { return $true }
+    if ($Scene -notmatch '^[a-z][a-z0-9-]*$') { return $false }
+    $file = Join-Path (Join-Path (Join-Path $StyleDir 'scenes') $Scene) 'scheme.json'
+    return (Test-Path -LiteralPath $file -PathType Leaf)
+}
+
+function Resolve-StyleScene {
+    <#
+    .SYNOPSIS
+    Narrows a choice from Get-SceneForMoment to what a style can show.
+
+    .DESCRIPTION
+    The chosen scene if the style has it; else the time's scene (a style with
+    no `storm` shows `night` on a stormy night); else `day`, which every style
+    has. Time is passed through unchanged -- it is what the clock said, not
+    what was shown.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$StyleDir,
+        [Parameter(Mandatory)]$Choice
+    )
+    $scene = 'day'
+    foreach ($candidate in @([string]$Choice.Scene, [string]$Choice.Time)) {
+        if (Test-StyleSceneAvailable -StyleDir $StyleDir -Scene $candidate) { $scene = $candidate; break }
+    }
+    [pscustomobject]@{ Scene = $scene; Time = [string]$Choice.Time }
+}
+
+function Get-StyleSceneRecordPath {
+    return (Join-Path $script:TStylesDataRoot 'style-scenes.json')
+}
+
+function Read-StyleSceneRecordFile {
+    <#
+    .SYNOPSIS
+    The whole record as a hashtable of style name -> entry, or an empty one.
+
+    .DESCRIPTION
+    Anything that is not a JSON object -- no file, an empty one, a truncated
+    one, an array, a bare string -- reads as "no record". The record is a
+    convenience (which scene was worn last); a damaged one costs the scene, and
+    must never cost the apply or a new tab.
+    #>
+    $entries = @{}
+    $path = Get-StyleSceneRecordPath
+    try {
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $entries }
+        $json = [System.IO.File]::ReadAllText($path, [System.Text.UTF8Encoding]::new($false))
+        if (-not $json.Trim()) { return $entries }
+        $doc = $json | ConvertFrom-Json
+        if ($doc -isnot [System.Management.Automation.PSCustomObject]) { return $entries }
+        foreach ($p in $doc.PSObject.Properties) {
+            if ($p.Value -is [System.Management.Automation.PSCustomObject]) { $entries[$p.Name] = $p.Value }
+        }
+    } catch { return @{} }
+    return $entries
+}
+
+function Get-StyleSceneRecord {
+    <#
+    .SYNOPSIS
+    The scene a style wore at its last successful apply: @{ Scene; Time;
+    ChosenAt }, or $null.
+    #>
+    param([Parameter(Mandatory)][string]$StyleName)
+    $entries = Read-StyleSceneRecordFile
+    if (-not $entries.ContainsKey($StyleName)) { return $null }
+    $entry = $entries[$StyleName]
+    $scene = [string]$entry.scene
+    if (-not $scene) { return $null }
+
+    # ConvertFrom-Json hands back a DateTime on pwsh 7 and the string on
+    # Windows PowerShell 5.1; either way the caller gets a DateTime.
+    $chosenAt = $null
+    try {
+        if ($entry.chosenAt -is [datetime]) { $chosenAt = $entry.chosenAt }
+        elseif ($entry.chosenAt) {
+            $chosenAt = [datetime]::Parse([string]$entry.chosenAt,
+                [System.Globalization.CultureInfo]::InvariantCulture,
+                [System.Globalization.DateTimeStyles]::RoundtripKind)
+        }
+    } catch { $chosenAt = $null }
+
+    [pscustomobject]@{ Scene = $scene; Time = [string]$entry.time; ChosenAt = $chosenAt }
+}
+
+function Set-StyleSceneRecord {
+    <#
+    .SYNOPSIS
+    Writes down the scene a style now wears, beside any other style's.
+
+    .DESCRIPTION
+    Best-effort, like Set-CurrentStyleRecord: the style is already applied when
+    this runs, and a data dir that cannot be written must not turn that into a
+    failure. Written to a temporary file in the same folder and moved into
+    place, so a reader in another tab never sees half a file.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$StyleName,
+        [Parameter(Mandatory)][string]$Scene,
+        [Parameter(Mandatory)][string]$Time,
+        [datetime]$Now = (Get-Date)
+    )
+    $tmp = $null
+    try {
+        $entries = Read-StyleSceneRecordFile
+        $entries[$StyleName] = [pscustomobject]@{
+            scene    = $Scene
+            time     = $Time
+            chosenAt = $Now.ToUniversalTime().ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+        }
+        $doc = [ordered]@{}
+        foreach ($name in ($entries.Keys | Sort-Object)) {
+            $e = $entries[$name]
+            # Re-emitted field by field: on pwsh 7 a chosenAt read back from
+            # disk is a DateTime, and ConvertTo-Json would write it in another
+            # format than the one written here.
+            $at = $e.chosenAt
+            if ($at -is [datetime]) {
+                $at = $at.ToUniversalTime().ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+            }
+            $doc[$name] = [ordered]@{ scene = [string]$e.scene; time = [string]$e.time; chosenAt = [string]$at }
+        }
+        $json = $doc | ConvertTo-Json -Depth 5
+
+        $path = Get-StyleSceneRecordPath
+        $dir = Split-Path -Parent $path
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        $tmp = Join-Path $dir ('.scenes-' + [guid]::NewGuid().ToString('n') + '.tmp')
+        [System.IO.File]::WriteAllText($tmp, $json, [System.Text.UTF8Encoding]::new($false))
+        # File.Move cannot overwrite on Windows PowerShell 5.1's .NET Framework,
+        # so an existing record is replaced. [NullString]: a bare $null reaches
+        # a [string] parameter as "", and Replace refuses an empty backup path.
+        if (Test-Path -LiteralPath $path) { [System.IO.File]::Replace($tmp, $path, [NullString]::Value) }
+        else { [System.IO.File]::Move($tmp, $path) }
+        $tmp = $null
+    } catch {
+    } finally {
+        if ($tmp -and (Test-Path -LiteralPath $tmp)) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Set-PendingStyleScene {
+    <#
+    .SYNOPSIS
+    Holds, in memory, the scene chosen for an apply that is under way.
+
+    .DESCRIPTION
+    An apply chooses its scene before it reads a single style file, and may
+    still fail. Until it succeeds the choice lives here, where every reader in
+    this process sees it (Get-StyleActiveScene) and nothing on disk has
+    changed; Set-CurrentStyleRecord makes it the record, and a failed apply
+    clears it, leaving the record -- and so `tstyles current` -- on the scene
+    that is really applied.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$StyleName,
+        [Parameter(Mandatory)][string]$Scene,
+        [Parameter(Mandatory)][string]$Time
+    )
+    if ($script:TStylesPendingScenes -isnot [hashtable]) { $script:TStylesPendingScenes = @{} }
+    $script:TStylesPendingScenes[$StyleName] = [pscustomobject]@{ Scene = $Scene; Time = $Time }
+}
+
+function Clear-PendingStyleScene {
+    param([Parameter(Mandatory)][string]$StyleName)
+    if ($script:TStylesPendingScenes -is [hashtable]) { $script:TStylesPendingScenes.Remove($StyleName) }
+}
+
+function Get-PendingStyleScene {
+    param([Parameter(Mandatory)][string]$StyleName)
+    if ($script:TStylesPendingScenes -is [hashtable] -and $script:TStylesPendingScenes.ContainsKey($StyleName)) {
+        return $script:TStylesPendingScenes[$StyleName]
+    }
+    return $null
+}
+
+function Get-StyleActiveScene {
+    <#
+    .SYNOPSIS
+    The scene whose files stand in for a style's own right now, or $null.
+
+    .DESCRIPTION
+    $null means "read the style's top-level files": the style has no scenes,
+    it wears `day` (which IS those files -- a scenes/day folder is ignored),
+    nothing was ever recorded, or the recorded scene's folder is gone.
+
+    A pending choice (an apply under way) wins over the record. The style is
+    keyed by its folder's name, as everywhere else.
+
+    Every reader of a style's files comes through here, so the order matters:
+    the scenes folder is tested first, and a style without one never causes the
+    record to be read.
+    #>
+    param([Parameter(Mandatory)][string]$StyleDir)
+    if (-not (Test-StyleHasScenes -StyleDir $StyleDir)) { return $null }
+    $name = Split-Path -Leaf $StyleDir
+
+    $held = Get-PendingStyleScene -StyleName $name
+    if (-not $held) { $held = Get-StyleSceneRecord -StyleName $name }
+    if (-not $held) { return $null }
+
+    $scene = [string]$held.Scene
+    if (-not $scene -or $scene -eq 'day') { return $null }
+    if (-not (Test-StyleSceneAvailable -StyleDir $StyleDir -Scene $scene)) { return $null }
+    return $scene
+}
