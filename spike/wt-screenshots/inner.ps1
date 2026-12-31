@@ -56,6 +56,40 @@ try {
         Start-Sleep -Seconds 7
         Save-Shot (Join-Path $out "$tag.png")
     }
+
+    # Diagnostic: kitty's corner GIF did not appear in the first run. Kitty is
+    # the only style with the retro effect, acrylic and stretch 'none' together,
+    # so turn each off in turn in settings.json and screenshot every variant.
+    if ($settings -and (Test-Path -LiteralPath $settings)) {
+        Clear-Host
+        tstyles kitty *>&1 | Out-Host
+        $diag = Join-Path $out 'kitty-diagnostic.txt'
+        $bg = @((Get-Content -LiteralPath $settings -Raw | ConvertFrom-Json).profiles.list | Where-Object { $_.guid -eq $env:WT_PROFILE_ID })[0].backgroundImage
+        $bgInfo = if ($bg -and (Test-Path -LiteralPath $bg)) { '{0} bytes' -f (Get-Item -LiteralPath $bg).Length } else { 'MISSING' }
+        Add-Content -LiteralPath $diag -Value "backgroundImage=$bg ($bgInfo)"
+        $variants = [ordered]@{
+            'a-as-applied'        = @{}
+            'b-retro-off'         = @{ 'experimental.retroTerminalEffect' = $false }
+            'c-acrylic-off'       = @{ 'useAcrylic' = $false; 'opacity' = 100 }
+            'd-retro-acrylic-off' = @{ 'experimental.retroTerminalEffect' = $false; 'useAcrylic' = $false; 'opacity' = 100 }
+            'e-stretch-fill'      = @{ 'backgroundImageStretchMode' = 'uniformToFill'; 'backgroundImageAlignment' = 'center' }
+        }
+        $original = Get-Content -LiteralPath $settings -Raw
+        foreach ($name in $variants.Keys) {
+            $json = $original | ConvertFrom-Json
+            $p = @($json.profiles.list | Where-Object { $_.guid -eq $env:WT_PROFILE_ID })[0]
+            foreach ($k in $variants[$name].Keys) {
+                $p | Add-Member -NotePropertyName $k -NotePropertyValue $variants[$name][$k] -Force
+            }
+            Set-Content -LiteralPath $settings -Value ($json | ConvertTo-Json -Depth 30) -Encoding utf8
+            Clear-Host
+            $line = 'kitty {0}: retro={1} acrylic={2} opacity={3} stretch={4} align={5}' -f $name, $p.'experimental.retroTerminalEffect', $p.useAcrylic, $p.opacity, $p.backgroundImageStretchMode, $p.backgroundImageAlignment
+            Write-Host $line
+            Add-Content -LiteralPath $diag -Value $line
+            Start-Sleep -Seconds 9
+            Save-Shot (Join-Path $out "90-kitty-$name.png")
+        }
+    }
 } catch {
     Write-Host ("inner.ps1 failed: {0}" -f ($_ | Out-String))
 } finally {
