@@ -24,7 +24,7 @@ function New-TunedThemeObject {
         [Nullable[int]]$FontSize
     )
     $theme = $null
-    try { $theme = Read-StyleJson -StyleDir $BaseStyleDir -FileName 'theme.json' } catch { $theme = $null }
+    try { $theme = Read-StyleJson -StyleDir $BaseStyleDir -FileName 'theme.json' -NoScene } catch { $theme = $null }
 
     # A base theme.json that is empty, truncated, or holds a bare JSON scalar
     # or array parses to something Add-Member cannot extend. Those failures are
@@ -309,6 +309,7 @@ function Get-TuneSavePlan {
     $sameDir   = Test-SameStyleDirectory -A $destDir -B $BaseStyleDir
     $replacing = $isStyle -and -not $sameStyle
     $inDest    = { param($Name) Test-Path -LiteralPath (Join-Path $destDir $Name) }
+    $hasScenes = Test-Path -LiteralPath (Join-Path $destDir 'scenes') -PathType Container
 
     $writes  = @('scheme.json', 'theme.json')
     $removes = @()
@@ -330,6 +331,11 @@ function Get-TuneSavePlan {
         foreach ($own in 'meta.json', 'README.md') {
             if (& $inDest $own) { $removes += $own }
         }
+        # The replaced style's scenes are its own too, and a tuned style has
+        # none. Left behind they went on answering for the new style: every
+        # reader of a style with a scenes folder reads the scene it wears, so
+        # under "will be REPLACED" the old night colours came back.
+        if ($hasScenes) { $removes += 'scenes' }
     }
 
     $bundled = Join-Path (Join-Path (Join-Path $script:TStylesModuleRoot 'styles') $SaveName) 'scheme.json'
@@ -343,6 +349,9 @@ function Get-TuneSavePlan {
         IsStyle        = [bool]$isStyle
         SameStyle      = [bool]$sameStyle
         Replacing      = [bool]$replacing
+        # A save over the style being tuned changes its own files and leaves
+        # its scenes alone; the question says so (Get-TuneReplaceWarning).
+        KeepsScenes    = [bool]($isStyle -and $sameStyle -and $hasScenes)
         Writes         = $writes
         Removes        = $removes
         Overwrites     = @($writes | Where-Object { & $inDest $_ })
@@ -419,7 +428,8 @@ function Save-TunedStyle {
     # What goes, as the question said (Get-TuneSavePlan). Silently on failure,
     # as before.
     foreach ($name in @($Plan.Removes)) {
-        Remove-Item -LiteralPath (Join-Path $destDir $name) -Force -ErrorAction SilentlyContinue
+        # `scenes` is the one folder a plan removes.
+        Remove-Item -LiteralPath (Join-Path $destDir $name) -Force -Recurse:($name -eq 'scenes') -ErrorAction SilentlyContinue
     }
 
     # The Test-Path on the base means a save can only do less than its plan,
@@ -682,10 +692,13 @@ function Get-TuneReplaceWarning {
         $images  = @($removes | Where-Object { $_ -like 'background.*' }).Count
         $items   = @()
         if ($images -eq 1) { $items += 'background image' } elseif ($images -gt 1) { $items += 'background images' }
-        foreach ($own in 'profile.ps1', 'prompt.sh', 'meta.json', 'README.md') { if ($removes -contains $own) { $items += $own } }
+        foreach ($own in 'profile.ps1', 'prompt.sh', 'meta.json', 'README.md', 'scenes') { if ($removes -contains $own) { $items += $own } }
         if ($items.Count) {
-            $verb = if ($items.Count -eq 1 -and $images -le 1) { 'goes' } else { 'go' }
+            $verb = if ($items.Count -eq 1 -and $images -le 1 -and $items[0] -ne 'scenes') { 'goes' } else { 'go' }
             $sentence += " Its $(Join-TuneNameList $items) $verb with it."
+        }
+        if ($Plan.PSObject.Properties['KeepsScenes'] -and $Plan.KeepsScenes) {
+            $sentence += " Its scenes are kept: only its own (day) colours change."
         }
         $parts += $sentence
     } elseif (@($Plan.Overwrites).Count) {
@@ -735,7 +748,7 @@ function Get-TunedBaseBackground {
     param([Parameter(Mandatory)][string]$StyleDir, [switch]$NoFetch)
     $baseDir = Get-TunedBaseDir -StyleDir $StyleDir
     if (-not $baseDir) { return $null }
-    return Get-StyleBundledBackground -StyleDir $baseDir -NoInherit -NoFetch:$NoFetch
+    return Get-StyleBundledBackground -StyleDir $baseDir -NoInherit -NoScene -NoFetch:$NoFetch
 }
 
 function Test-TuneAdjustmentsHold {
@@ -751,8 +764,12 @@ function Test-TuneAdjustmentsHold {
     )
 
     try {
-        $style = Read-StyleJson -StyleDir $StyleDir -FileName 'scheme.json'
-        $base  = Read-StyleJson -StyleDir $BaseDir  -FileName 'scheme.json'
+        # -NoScene, here and at every read in this file: the tuner works on a
+        # style's OWN files. A base that has scenes would otherwise be compared
+        # by whatever scene it last wore, and a style tuned at night reopened
+        # by day with its sliders at 0.
+        $style = Read-StyleJson -StyleDir $StyleDir -FileName 'scheme.json' -NoScene
+        $base  = Read-StyleJson -StyleDir $BaseDir  -FileName 'scheme.json' -NoScene
         if ($null -eq $style -or $null -eq $base) { return $false }
         $own  = Get-SchemeOscPacket -Scheme $style
         $made = Get-SchemeOscPacket -Scheme (Get-AdjustedScheme -Scheme $base -Brightness $Brightness -Saturation $Saturation)
@@ -791,7 +808,7 @@ function Get-StyleThemeKnobs {
     $out = [pscustomobject]@{ Opacity = $null; FontFace = $null; FontSize = $null }
     try {
         if (-not (Test-Path -LiteralPath (Join-Path $StyleDir 'theme.json'))) { return $out }
-        $t = Read-StyleJson -StyleDir $StyleDir -FileName 'theme.json'
+        $t = Read-StyleJson -StyleDir $StyleDir -FileName 'theme.json' -NoScene
         if ($t -isnot [System.Management.Automation.PSCustomObject]) { return $out }
         if ($t.PSObject.Properties.Match('opacity').Count) { $out.Opacity = ConvertTo-TuneNumber $t.opacity }
         if ($t.PSObject.Properties.Match('font').Count -and
@@ -1238,7 +1255,7 @@ function Invoke-TerminalStyleTune {
     # that could not be used -- is Get-TuneSeedNotice's, and $drawMenu below
     # prints whatever it returns.
 
-    $baseScheme = Read-StyleJson -StyleDir $baseDir -FileName 'scheme.json'
+    $baseScheme = Read-StyleJson -StyleDir $baseDir -FileName 'scheme.json' -NoScene
     if ($null -eq $baseScheme) { throw "TerminalStyles: style '$(Split-Path -Leaf $baseDir)' has no scheme.json." }
 
     # What Esc puts back: the style in use, read before anything is painted. A

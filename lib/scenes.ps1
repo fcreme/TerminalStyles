@@ -179,22 +179,46 @@ function Get-StyleSceneRecord {
     $entries = Read-StyleSceneRecordFile
     if (-not $entries.ContainsKey($StyleName)) { return $null }
     $entry = $entries[$StyleName]
-    $scene = [string]$entry.scene
+    $scene = [string](Get-StyleSceneEntryField -Entry $entry -Name 'scene')
     if (-not $scene) { return $null }
 
     # ConvertFrom-Json hands back a DateTime on pwsh 7 and the string on
     # Windows PowerShell 5.1; either way the caller gets a DateTime.
     $chosenAt = $null
+    $rawAt = Get-StyleSceneEntryField -Entry $entry -Name 'chosenAt'
     try {
-        if ($entry.chosenAt -is [datetime]) { $chosenAt = $entry.chosenAt }
-        elseif ($entry.chosenAt) {
-            $chosenAt = [datetime]::Parse([string]$entry.chosenAt,
+        if ($rawAt -is [datetime]) { $chosenAt = $rawAt }
+        elseif ($rawAt) {
+            $chosenAt = [datetime]::Parse([string]$rawAt,
                 [System.Globalization.CultureInfo]::InvariantCulture,
                 [System.Globalization.DateTimeStyles]::RoundtripKind)
         }
     } catch { $chosenAt = $null }
 
-    [pscustomobject]@{ Scene = $scene; Time = [string]$entry.time; ChosenAt = $chosenAt }
+    [pscustomobject]@{
+        Scene    = $scene
+        Time     = [string](Get-StyleSceneEntryField -Entry $entry -Name 'time')
+        ChosenAt = $chosenAt
+    }
+}
+
+function Get-StyleSceneEntryField {
+    <#
+    .SYNOPSIS
+    One field of a record entry, or $null when the entry does not have it.
+
+    .DESCRIPTION
+    The record is a file a person can edit, so an entry may lack a field, and
+    `$entry.time` on an object without one is an error under Set-StrictMode.
+    apply.ps1 dot-sources this library, so its functions run under whatever
+    strict mode the user's $PROFILE set; asking the property bag is safe in
+    every mode.
+    #>
+    param($Entry, [Parameter(Mandatory)][string]$Name)
+    if ($null -eq $Entry) { return $null }
+    $p = $Entry.PSObject.Properties[$Name]
+    if ($p) { return $p.Value }
+    return $null
 }
 
 function Set-StyleSceneRecord {
@@ -228,11 +252,15 @@ function Set-StyleSceneRecord {
             # Re-emitted field by field: on pwsh 7 a chosenAt read back from
             # disk is a DateTime, and ConvertTo-Json would write it in another
             # format than the one written here.
-            $at = $e.chosenAt
+            $at = Get-StyleSceneEntryField -Entry $e -Name 'chosenAt'
             if ($at -is [datetime]) {
                 $at = $at.ToUniversalTime().ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
             }
-            $doc[$name] = [ordered]@{ scene = [string]$e.scene; time = [string]$e.time; chosenAt = [string]$at }
+            $doc[$name] = [ordered]@{
+                scene    = [string](Get-StyleSceneEntryField -Entry $e -Name 'scene')
+                time     = [string](Get-StyleSceneEntryField -Entry $e -Name 'time')
+                chosenAt = [string]$at
+            }
         }
         $json = $doc | ConvertTo-Json -Depth 5
 
@@ -271,21 +299,40 @@ function Set-PendingStyleScene {
         [Parameter(Mandatory)][string]$Scene,
         [Parameter(Mandatory)][string]$Time
     )
-    if ($script:TStylesPendingScenes -isnot [hashtable]) { $script:TStylesPendingScenes = @{} }
-    $script:TStylesPendingScenes[$StyleName] = [pscustomobject]@{ Scene = $Scene; Time = $Time }
+    $held = Get-PendingStyleSceneTable
+    $held[$StyleName] = [pscustomobject]@{ Scene = $Scene; Time = $Time }
 }
 
 function Clear-PendingStyleScene {
     param([Parameter(Mandatory)][string]$StyleName)
-    if ($script:TStylesPendingScenes -is [hashtable]) { $script:TStylesPendingScenes.Remove($StyleName) }
+    $held = Get-PendingStyleSceneTable
+    $held.Remove($StyleName)
 }
 
 function Get-PendingStyleScene {
     param([Parameter(Mandatory)][string]$StyleName)
-    if ($script:TStylesPendingScenes -is [hashtable] -and $script:TStylesPendingScenes.ContainsKey($StyleName)) {
-        return $script:TStylesPendingScenes[$StyleName]
-    }
+    $held = Get-PendingStyleSceneTable
+    if ($held.ContainsKey($StyleName)) { return $held[$StyleName] }
     return $null
+}
+
+function Get-PendingStyleSceneTable {
+    <#
+    .SYNOPSIS
+    The table of held choices, made on first use.
+
+    .DESCRIPTION
+    Files under lib/ only define functions, so nothing here can initialise a
+    $script: variable at load, and reading one that was never assigned is an
+    error under Set-StrictMode -- which apply.ps1 inherits from the user's
+    $PROFILE, because it dot-sources this library rather than importing it.
+    Test-Path on the variable: drive asks without reading.
+    #>
+    if (-not (Test-Path -LiteralPath 'variable:script:TStylesPendingScenes')) {
+        $script:TStylesPendingScenes = @{}
+    }
+    # The comma keeps an empty table from being unrolled into nothing.
+    return ,$script:TStylesPendingScenes
 }
 
 function Get-StyleActiveScene {

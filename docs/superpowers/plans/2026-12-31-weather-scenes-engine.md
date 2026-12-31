@@ -27,6 +27,9 @@
 - **Missing scene art:** none after all. An earlier draft of this plan dropped the spec's fallback; the build follows the spec: a scene with no picture shows the style's own. The scene cache is `cache/<style>/scenes/<scene>/`, inside the style's cache folder, rather than a sibling `cache/<style>-<scene>/`.
 - **Picker:** the spec says the picker preview chooses a scene from stored data or the clock. In this pull request the picker never chooses; it previews and commits the scene last applied (or `day`). When the picker chooses is decided in a later pull request, because a choice made at preview and cancelled with Esc must be undone with the rest of the preview.
 - **Sunrise formula and prefetch of the other seven files:** moved to pull requests 2 and 3, which own the coordinates and the art.
+- **Scene theme fields (found in review):** a scene's `theme.json` can change only fields the style's own `theme.json` has. The spec says "the fields that differ"; a field named by the scene alone would stay on the Windows Terminal profile after the scene changed, so it is ignored.
+- **Who downloads a scene's picture (found in review):** only the apply that chose the scene. The picker shows it once it is on disk and the style's own until then, so a preview never waits on the network.
+- **The tuner (found in review):** `tstyles tune` works on a style's own files, its `day` scene. A save over another style removes that style's scenes; a save over the style being tuned keeps them. The spec left this to the builder.
 
 ## Review Focus
 

@@ -143,6 +143,83 @@ Describe 'the scene a style wears' {
         }
     }
 
+    Context 'under Set-StrictMode -Version Latest' {
+        # apply.ps1 dot-sources the library, so its functions run under
+        # whatever strict mode the user's $PROFILE turned on (a module's do
+        # not). Reading a variable or a property that is not there is an error
+        # then, and it stopped `apply.ps1 -Style <a style with scenes>` dead.
+        # A clean runspace with lib/scenes.ps1 alone, so nothing else defines
+        # what it forgot to.
+        BeforeAll {
+            function script:Invoke-ScenesStrict([string]$Body) {
+                $ps = [powershell]::Create()
+                try {
+                    [void]$ps.AddScript(@"
+Set-StrictMode -Version Latest
+`$ErrorActionPreference = 'Stop'
+`$script:TStylesDataRoot = '$($script:root -replace "'", "''")'
+. '$((Join-Path $script:repoRoot 'lib/scenes.ps1') -replace "'", "''")'
+`$fx = '$($script:fx -replace "'", "''")'
+$Body
+"@)
+                    $out = @($ps.Invoke())
+                    [pscustomobject]@{ Output = $out; Errors = @($ps.Streams.Error | ForEach-Object { "$_" }) }
+                } catch {
+                    [pscustomobject]@{ Output = @(); Errors = @("$($_.Exception.InnerException.Message)$($_.Exception.Message)") }
+                } finally { $ps.Dispose() }
+            }
+        }
+
+        It 'chooses, holds and lets go of a scene' {
+            $r = Invoke-ScenesStrict @'
+$chosen = Update-StyleScene -StyleDir $fx -Now ([datetime]::new(2026, 6, 15, 23, 0, 0))
+$during = Get-StyleActiveScene -StyleDir $fx
+Clear-PendingStyleScene -StyleName 'fx'
+$after = Get-StyleActiveScene -StyleDir $fx
+"$($chosen.Scene)|$during|$after"
+'@
+            $r.Errors | Should -BeNullOrEmpty
+            $r.Output[0] | Should -BeExactly 'night|night|'
+        }
+
+        It 'asks for a held scene before any was ever held' {
+            $r = Invoke-ScenesStrict @'
+$held = Get-PendingStyleScene -StyleName 'fx'
+Clear-PendingStyleScene -StyleName 'fx'
+[string]($null -eq $held)
+'@
+            $r.Errors | Should -BeNullOrEmpty
+            $r.Output[0] | Should -BeExactly 'True'
+        }
+
+        It 'writes and reads the record' {
+            $r = Invoke-ScenesStrict @'
+Set-StyleSceneRecord -StyleName 'fx' -Scene 'rain' -Time 'night'
+Set-StyleSceneRecord -StyleName 'other' -Scene 'dusk' -Time 'dusk'
+(Get-StyleSceneRecord -StyleName 'fx').Scene
+'@
+            $r.Errors | Should -BeNullOrEmpty
+            $r.Output[0] | Should -BeExactly 'rain'
+        }
+
+        It 'reads a record entry that lacks <Missing>' -ForEach @(
+            @{ Missing = 'time';     Json = '{"fx":{"scene":"rain","chosenAt":"2026-06-15T21:30:00.0000000Z"}}'; Want = 'rain' }
+            @{ Missing = 'chosenAt'; Json = '{"fx":{"scene":"rain","time":"night"}}';                            Want = 'rain' }
+            @{ Missing = 'scene';    Json = '{"fx":{"time":"night"}}';                                           Want = '' }
+        ) {
+            [System.IO.File]::WriteAllText((Join-Path $script:root 'style-scenes.json'), $Json,
+                [System.Text.UTF8Encoding]::new($false))
+            $r = Invoke-ScenesStrict @'
+$rec = Get-StyleSceneRecord -StyleName 'fx'
+$scene = if ($rec) { $rec.Scene } else { '' }
+Set-StyleSceneRecord -StyleName 'other' -Scene 'dusk' -Time 'dusk'
+"$scene|$(Get-StyleActiveScene -StyleDir $fx)"
+'@
+            $r.Errors | Should -BeNullOrEmpty
+            $r.Output[0] | Should -BeExactly "$Want|$Want"
+        }
+    }
+
     Context 'Get-StyleActiveScene' {
         It 'is the recorded scene' {
             InModuleScope TerminalStyles -Parameters @{ D = $script:fx } {

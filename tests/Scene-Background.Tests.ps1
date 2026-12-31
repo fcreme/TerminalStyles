@@ -61,7 +61,7 @@ Describe 'a scene''s background' {
             Set-FixtureFile $want
             Set-FixtureFile (Join-Path $script:cache 'background.gif')
             $got = InModuleScope TerminalStyles -Parameters @{ D = $script:fx } { Get-StyleBundledBackground -StyleDir $D -NoFetch }
-            $got | Should -Be ([System.IO.Path]::GetFullPath($want))
+            [System.IO.Path]::GetFullPath($got) | Should -Be ([System.IO.Path]::GetFullPath($want))
         }
 
         It 'prefers a file in the style''s own scene folder to the cache' {
@@ -69,7 +69,7 @@ Describe 'a scene''s background' {
             Set-FixtureFile $want
             Set-FixtureFile (Join-Path $script:cache 'scenes/rain/background.gif')
             $got = InModuleScope TerminalStyles -Parameters @{ D = $script:fx } { Get-StyleBundledBackground -StyleDir $D -NoFetch }
-            $got | Should -Be ([System.IO.Path]::GetFullPath($want))
+            [System.IO.Path]::GetFullPath($got) | Should -Be ([System.IO.Path]::GetFullPath($want))
         }
 
         It 'prefers the scene''s file to a background in the style folder' {
@@ -77,14 +77,14 @@ Describe 'a scene''s background' {
             Set-FixtureFile $want
             Set-FixtureFile (Join-Path $script:fx 'background.gif')
             $got = InModuleScope TerminalStyles -Parameters @{ D = $script:fx } { Get-StyleBundledBackground -StyleDir $D -NoFetch }
-            $got | Should -Be ([System.IO.Path]::GetFullPath($want))
+            [System.IO.Path]::GetFullPath($got) | Should -Be ([System.IO.Path]::GetFullPath($want))
         }
 
         It 'falls back to the style''s own background when the scene has none' {
             $want = Join-Path $script:cache 'background.gif'
             Set-FixtureFile $want
             $got = InModuleScope TerminalStyles -Parameters @{ D = $script:fx } { Get-StyleBundledBackground -StyleDir $D -NoFetch }
-            $got | Should -Be ([System.IO.Path]::GetFullPath($want))
+            [System.IO.Path]::GetFullPath($got) | Should -Be ([System.IO.Path]::GetFullPath($want))
         }
 
         It 'does not use another scene''s file' {
@@ -101,6 +101,25 @@ Describe 'a scene''s background' {
             }
         }
 
+        It 'does not reach for the network for a scene nobody is applying, even without -NoFetch' {
+            # The Windows Terminal picker previews through the same merge an
+            # apply uses, with no -NoFetch, on its input thread, trusting
+            # Test-StyleResolved -- which knows only the style's own picture.
+            # A scene's picture is therefore downloaded by the apply that
+            # chose the scene and by nothing else: here the style's own
+            # picture is on disk, the scene's is not, and no apply is under
+            # way.
+            $want = Join-Path $script:fx 'background.gif'
+            Set-FixtureFile $want
+            $got = InModuleScope TerminalStyles -Parameters @{ D = $script:fx } {
+                Mock Invoke-WebRequest { throw 'no network in tests' }
+                $p = Get-StyleBundledBackground -StyleDir $D
+                Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+                $p
+            }
+            [System.IO.Path]::GetFullPath($got) | Should -Be ([System.IO.Path]::GetFullPath($want))
+        }
+
         It 'downloads fx-rain from the gifs branch into the scene''s cache folder' {
             $r = InModuleScope TerminalStyles -Parameters @{ D = $script:fx } {
                 $script:sceneTestUris = [System.Collections.Generic.List[string]]::new()
@@ -108,11 +127,14 @@ Describe 'a scene''s background' {
                     $script:sceneTestUris.Add([string]$Uri)
                     if ($OutFile) { [System.IO.File]::WriteAllText($OutFile, 'gif-bytes') }
                 }
-                $path = Get-StyleBundledBackground -StyleDir $D
+                # The apply that chose the scene is the one that downloads it.
+                Set-PendingStyleScene -StyleName 'fx' -Scene 'rain' -Time 'night'
+                try { $path = Get-StyleBundledBackground -StyleDir $D }
+                finally { Clear-PendingStyleScene -StyleName 'fx' }
                 @{ Path = $path; Uris = @($script:sceneTestUris) }
             }
             $r.Uris[0] | Should -BeExactly 'https://raw.githubusercontent.com/fcreme/TerminalStyles/gifs/fx-rain.gif'
-            $r.Path    | Should -Be ([System.IO.Path]::GetFullPath((Join-Path $script:cache 'scenes/rain/background.gif')))
+            [System.IO.Path]::GetFullPath($r.Path) | Should -Be ([System.IO.Path]::GetFullPath((Join-Path $script:cache 'scenes/rain/background.gif')))
             Test-Path -LiteralPath $r.Path | Should -BeTrue
         }
 
@@ -128,10 +150,13 @@ Describe 'a scene''s background' {
                     }
                     throw '404'
                 }
-                $path = Get-StyleBundledBackground -StyleDir $D
+                # The apply that chose the scene is the one that downloads it.
+                Set-PendingStyleScene -StyleName 'fx' -Scene 'rain' -Time 'night'
+                try { $path = Get-StyleBundledBackground -StyleDir $D }
+                finally { Clear-PendingStyleScene -StyleName 'fx' }
                 @{ Path = $path; Uris = @($script:sceneTestUris) }
             }
-            $r.Path | Should -Be ([System.IO.Path]::GetFullPath((Join-Path $script:cache 'background.gif')))
+            [System.IO.Path]::GetFullPath($r.Path) | Should -Be ([System.IO.Path]::GetFullPath((Join-Path $script:cache 'background.gif')))
             @($r.Uris | Where-Object { $_ -like '*/fx-rain.*' }).Count | Should -BeGreaterThan 0
         }
     }
@@ -142,7 +167,7 @@ Describe 'a scene''s background' {
             Set-FixtureFile $want
             Set-FixtureFile (Join-Path $script:cache 'scenes/rain/background.gif')
             $got = InModuleScope TerminalStyles -Parameters @{ D = $script:fx } { Get-StyleBundledBackground -StyleDir $D -NoFetch }
-            $got | Should -Be ([System.IO.Path]::GetFullPath($want))
+            [System.IO.Path]::GetFullPath($got) | Should -Be ([System.IO.Path]::GetFullPath($want))
         }
 
         It 'does the same for the day scene' {
@@ -153,7 +178,7 @@ Describe 'a scene''s background' {
                 Set-StyleSceneRecord -StyleName 'fx' -Scene 'day' -Time 'day'
                 Get-StyleBundledBackground -StyleDir $D -NoFetch
             }
-            $got | Should -Be ([System.IO.Path]::GetFullPath($want))
+            [System.IO.Path]::GetFullPath($got) | Should -Be ([System.IO.Path]::GetFullPath($want))
         }
     }
 
@@ -166,7 +191,7 @@ Describe 'a scene''s background' {
                 Set-StyleSceneRecord -StyleName 'fx' -Scene 'rain' -Time 'night'
                 Get-StyleBundledBackground -StyleDir $D -NoFetch
             }
-            $got | Should -Be ([System.IO.Path]::GetFullPath($want))
+            [System.IO.Path]::GetFullPath($got) | Should -Be ([System.IO.Path]::GetFullPath($want))
         }
 
         It 'reads its own colours, not the base''s scene' {

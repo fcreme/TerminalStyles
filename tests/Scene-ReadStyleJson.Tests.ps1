@@ -91,8 +91,14 @@ Describe 'Read-StyleJson and scenes' {
         It 'lays the scene''s theme fields over the style''s' {
             $t = InModuleScope TerminalStyles -Parameters @{ D = $script:fx } { Read-StyleJson -StyleDir $D -FileName 'theme.json' }
             $t.tabColor               | Should -BeExactly '#bbbbbb' -Because 'the scene names it'
-            $t.cursorColor            | Should -BeExactly '#cccccc' -Because 'a field only the scene has is added'
+            $t.PSObject.Properties['cursorColor'] | Should -BeNullOrEmpty -Because 'a field the style''s own theme.json does not have is ignored: the next scene could not take it off the profile again'
             $t.backgroundImageOpacity | Should -Be 0.4              -Because 'a field the scene does not name is the style''s'
+        }
+
+        It 'ignores a scene''s theme.json when the style has none of its own' {
+            Remove-Item -LiteralPath (Join-Path $script:fx 'theme.json') -Force
+            InModuleScope TerminalStyles -Parameters @{ D = $script:fx } { Read-StyleJson -StyleDir $D -FileName 'theme.json' } |
+                Should -BeNullOrEmpty
         }
 
         It 'keeps the style''s colorScheme, not the one in the scene''s theme' {
@@ -160,8 +166,14 @@ Describe 'Read-StyleJson and scenes' {
             Set-FixtureFile (Join-Path $script:fx 'scenes/rain/scheme.json') '['
             $r = InModuleScope TerminalStyles -Parameters @{ D = $script:fx } { Get-StyleUnreadableFile -StyleDir $D }
             $r | Should -Not -BeNullOrEmpty
-            $r.File    | Should -BeExactly 'scheme.json'
+            $r.File    | Should -BeExactly 'scenes/rain/scheme.json' -Because 'the list and the picker print File, and the broken file is the scene''s'
             $r.Message | Should -Match ([regex]::Escape("fx's scenes/rain/scheme.json"))
+        }
+
+        It 'Get-StyleUnreadableFile still reports the style''s own file by its bare name' {
+            Set-FixtureFile (Join-Path $script:fx 'theme.json') '['
+            $r = InModuleScope TerminalStyles -Parameters @{ D = $script:fx } { Get-StyleUnreadableFile -StyleDir $D }
+            $r.File | Should -BeExactly 'theme.json'
         }
 
         It 'does not report a broken scene the style is not wearing' {

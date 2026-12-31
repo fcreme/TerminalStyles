@@ -126,8 +126,12 @@ documented so one can be built on it.
   written under the style's own scheme name, so Windows Terminal holds one
   scheme for the style however many scenes it has worn.
 - A scene's **theme.json** holds only the fields that differ from the
-  style's `theme.json`; every other field is the style's. `colorScheme` in
-  it is ignored, for the same reason as the scheme's `name`.
+  style's `theme.json`; every other field is the style's. It can change
+  only fields the style's own `theme.json` has: a field that appears in the
+  scene's file alone is ignored, because the next scene would have no value
+  to put back. To vary a field by scene, give it a value in the style's own
+  `theme.json` first. `colorScheme` in it is ignored, for the same reason
+  as the scheme's `name`.
 - **When the scene is chosen.** `tstyles <name>`, `tstyles random` and
   `apply.ps1` choose it from the computer's clock each time they apply the
   style: `dawn` from 06:00, `day` from 07:30, `dusk` from 18:00 and `night`
@@ -149,12 +153,17 @@ documented so one can be built on it.
 - A scene can have its own **background**: `scenes/<scene>/background.gif`
   (`.png`, `.jpg` and `.jpeg` too), found the same way as the style's own.
   A bundled style's scene backgrounds live on the `gifs` branch, flat-named
-  `<style>-<scene>.<ext>`, and are downloaded on first use into
-  `cache\<style>\scenes\<scene>\` in the data dir. A scene with no
-  background of its own shows the style's.
-- A style tuned from one with scenes (`tstyles tune`) has no scenes: it
-  keeps the colors it was saved with and shows the base style's own
-  background, whatever scene the base is wearing.
+  `<style>-<scene>.<ext>`, and are downloaded into
+  `cache\<style>\scenes\<scene>\` in the data dir by the apply that
+  chooses the scene. The picker never downloads one: it shows a scene's
+  background once it is there. A scene with no background of its own, or
+  whose background has not arrived, shows the style's.
+- `tstyles tune` works on a style's own files, its `day` scene, whatever
+  scene the style is wearing. A style saved from one with scenes has no
+  scenes: it keeps the colors it was saved with and shows the base style's
+  own background. Saving over the style being tuned changes its own colors
+  and keeps its scenes; saving over another style removes that style's
+  scenes with the rest of it, and the question before the save says which.
 - `profile.ps1` and `prompt.sh` are shared by every scene. A prompt that
   uses the terminal's 16 palette colors follows the scene; one with fixed
   RGB colors does not.

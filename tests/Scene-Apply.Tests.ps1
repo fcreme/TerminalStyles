@@ -84,11 +84,16 @@ Describe 'applying a style with scenes' {
         }
 
         Context 'Set-CurrentStyleRecord' {
-            It 'makes a held choice the record, and lets go of it' {
+            It 'makes a held choice the record, and goes on holding it for the rest of the apply' {
+                # Letting go is the apply's own finally. Dropped here, the half
+                # of an apply that runs after this line -- the prompt, the
+                # staged shell state, the "Style applied" label -- read the
+                # record instead, and when that write had failed they read the
+                # PREVIOUS scene.
                 Set-PendingStyleScene -StyleName 'fx' -Scene 'night' -Time 'night'
                 Set-CurrentStyleRecord -StyleName 'fx' -Kind 'AppleTerminal'
                 (Get-StyleSceneRecord -StyleName 'fx').Scene | Should -BeExactly 'night'
-                Get-PendingStyleScene -StyleName 'fx' | Should -BeNullOrEmpty
+                (Get-PendingStyleScene -StyleName 'fx').Scene | Should -BeExactly 'night'
             }
 
             It 'leaves the scene record alone when nothing is held' {
@@ -158,6 +163,15 @@ Describe 'applying a style with scenes' {
                 Mock Get-SceneForMoment { [pscustomobject]@{ Scene = 'dusk'; Time = 'dusk' } }
                 Apply-StyleDirect -StyleName 'fx'
                 $script:seen | Should -BeExactly '#abcdef'
+            }
+
+            It 'names the scene it applied even when the scene record could not be written' {
+                Set-StyleSceneRecord -StyleName 'fx' -Scene 'dusk' -Time 'dusk'
+                Mock Set-StyleSceneRecord { }
+                Mock Get-SceneForMoment { [pscustomobject]@{ Scene = 'night'; Time = 'night' } }
+                Apply-StyleDirect -StyleName 'fx'
+                $script:hostLines | Should -Contain 'fx (night)'
+                $script:hostLines | Should -Not -Contain 'fx (dusk)'
             }
 
             It 'lets go of the choice after a successful apply' {

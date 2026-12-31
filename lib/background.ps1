@@ -437,8 +437,16 @@ function Get-StyleBundledBackground {
         if ($sceneSource) {
             $sceneOwn = Get-BackgroundFileIn -Directory $sceneSource.Local
             if ($sceneOwn) { return $sceneOwn }
+            # Downloaded only by the apply that chose this scene (it holds the
+            # choice: Get-PendingStyleScene). The Windows Terminal picker
+            # previews through the same merge an apply uses, on its input
+            # thread and with no -NoFetch, trusting Test-StyleResolved -- and
+            # that predicate and the picker's download job know only the
+            # style's own picture. Anyone else gets the scene's picture once
+            # it is on disk and the style's own until then.
+            $applying = [bool](Get-PendingStyleScene -StyleName (Split-Path -Leaf $StyleDir))
             $sceneCached = Resolve-CachedStyleBackground -CacheDir $sceneSource.Cache `
-                               -RemoteName $sceneSource.RemoteName -NoFetch:$NoFetch
+                               -RemoteName $sceneSource.RemoteName -NoFetch:($NoFetch -or -not $applying)
             if ($sceneCached) { return $sceneCached }
         }
     }

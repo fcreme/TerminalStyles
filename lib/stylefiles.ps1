@@ -42,8 +42,10 @@ function Read-StyleJson {
                    finds a scheme by exact name: one name per style means one
                    scheme in settings.json however many scenes were worn.
       theme.json   the style's, with each field the scene's file names laid
-                   over it -- except colorScheme, for the same reason. A scene
-                   with no theme.json changes nothing here.
+                   over it -- except colorScheme, for the same reason, and
+                   except a field the style's own theme.json does not have,
+                   which is ignored. A scene with no theme.json changes
+                   nothing here.
 
     A scene's file that cannot be read fails exactly as the style's own does,
     naming it ("fx's scenes/rain/scheme.json"), and Get-StyleUnreadableFile
@@ -104,12 +106,16 @@ function Read-StyleJson {
         return $over
     }
 
-    # theme.json: the style's fields, the scene's laid over them.
-    if ($null -eq $own) { $own = [pscustomobject]@{} }
+    # theme.json: the style's fields, the scene's laid over them -- and only
+    # over fields the style's own file HAS. A field the scene alone named would
+    # be written to the Windows Terminal profile by this scene and left there
+    # by the next: the merge writes the fields a theme declares and takes none
+    # back, so day's colours kept night's tabColor. A style whose theme.json
+    # declares the field gives every scene a value to write over it.
+    if ($null -eq $own) { return $null }
     foreach ($p in $over.PSObject.Properties) {
         if ($p.Name -eq 'colorScheme') { continue }
         if ($own.PSObject.Properties[$p.Name]) { $own.($p.Name) = $p.Value }
-        else { $own | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value }
     }
     $own
 }
@@ -124,6 +130,8 @@ function Get-StyleUnreadableFile {
     optional; a missing scheme.json is the caller's own case, since a style
     without one is not a style). Returns @{ File; Message }, Message being
     Read-StyleJson's, so whoever refuses the style says exactly what it says.
+    File is `scenes/<scene>/<file>` when the unreadable file is the worn
+    scene's.
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$StyleDir)
@@ -132,7 +140,20 @@ function Get-StyleUnreadableFile {
         try {
             [void](Read-StyleJson -StyleDir $StyleDir -FileName $file)
         } catch {
-            return [pscustomobject]@{ File = $file; Message = "$($_.Exception.Message)" }
+            $message = "$($_.Exception.Message)"
+            # Which file it was. When the style's own reads cleanly, it is the
+            # file of the scene the style wears: named as such, because the
+            # list and the picker print File ("unreadable scheme.json") and
+            # sent people to a file with nothing wrong in it. Asked only on
+            # the failure path, so a readable style is parsed once.
+            $ownIsBroken = $false
+            try { [void](Read-StyleJson -StyleDir $StyleDir -FileName $file -NoScene) } catch { $ownIsBroken = $true }
+            $name = $file
+            if (-not $ownIsBroken) {
+                $scene = Get-StyleActiveScene -StyleDir $StyleDir
+                if ($scene) { $name = "scenes/$scene/$file" }
+            }
+            return [pscustomobject]@{ File = $name; Message = $message }
         }
     }
     return $null
