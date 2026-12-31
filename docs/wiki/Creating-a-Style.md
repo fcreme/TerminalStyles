@@ -100,6 +100,44 @@ on the `gifs` branch, and the maintainer curates what gets bundled.
   .png > .jpg > .jpeg`. Only contribute images you have the right to
   redistribute.
 
+## Scenes
+
+A style can hold **scenes**: variants of itself, each with its own colors,
+that it changes between. No bundled style has scenes yet; the format is
+documented so one can be built on it.
+
+```
+<name>/
+├── scheme.json            # the style's own files are the `day` scene
+├── theme.json
+└── scenes/
+    ├── night/
+    │   ├── scheme.json    # a complete color scheme (this file makes the scene exist)
+    │   └── theme.json     # only the fields that differ from the style's (optional)
+    └── dusk/
+        └── scheme.json
+```
+
+- A scene's name is one of `dawn`, `day`, `dusk`, `night`, `rain`, `snow`,
+  `storm`, `fog`, in lower case. `day` is always the style's own top-level
+  files; a `scenes/day/` folder is ignored.
+- A scene's **scheme.json** is a complete color scheme, not a patch: every
+  color the style needs is in it. Its `name` is ignored. The scene is
+  written under the style's own scheme name, so Windows Terminal holds one
+  scheme for the style however many scenes it has worn.
+- A scene's **theme.json** holds only the fields that differ from the
+  style's `theme.json`; every other field is the style's. `colorScheme` in
+  it is ignored, for the same reason as the scheme's `name`.
+- A style does not need every scene. One it lacks falls back: a weather
+  scene to the scene for the time of day, and that to `day`.
+- A scene's file that will not parse is refused the same way as the
+  style's own, naming it (`<name>'s scenes/night/scheme.json`), when the
+  style is wearing that scene. A broken scene the style is not wearing does
+  not stop it applying.
+- `profile.ps1` and `prompt.sh` are shared by every scene. A prompt that
+  uses the terminal's 16 palette colors follows the scene; one with fixed
+  RGB colors does not.
+
 After adding a new style, regenerate the screenshot gallery so your
 theme shows up on the [Styles](Styles.md) page:
 
