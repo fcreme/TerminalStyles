@@ -315,3 +315,35 @@ function Get-StyleActiveScene {
     if (-not (Test-StyleSceneAvailable -StyleDir $StyleDir -Scene $scene)) { return $null }
     return $scene
 }
+
+function Get-StyleSceneBackgroundSource {
+    <#
+    .SYNOPSIS
+    Where the picture of the scene a style wears is looked for, or $null when
+    it wears none.
+
+    .DESCRIPTION
+      Local       <style>/scenes/<scene>/        a background.<ext> placed there
+      Cache       <data dir>/cache/<style>/scenes/<scene>/
+      RemoteName  <style>-<scene>                its flat name on the gifs branch
+
+    The cache is INSIDE the style's own cache folder on purpose: whatever is
+    done with cache/<style> -- `tstyles delete`, uninstall -- then covers its
+    scenes with no code of its own, and nothing that lists cache/ sees a
+    "style" called fx-rain.
+
+    Asked of the folder given, never of a tuned style's base: a style tuned
+    from one with scenes has no scenes folder, so it gets $null here and shows
+    the base's own picture, which does not change under its fixed colours.
+    #>
+    param([Parameter(Mandatory)][string]$StyleDir)
+    $scene = Get-StyleActiveScene -StyleDir $StyleDir
+    if (-not $scene) { return $null }
+    $name = Split-Path -Leaf $StyleDir
+    [pscustomobject]@{
+        Scene      = $scene
+        Local      = Join-Path (Join-Path $StyleDir 'scenes') $scene
+        Cache      = Join-Path (Join-Path (Get-StyleCacheDir -StyleName $name) 'scenes') $scene
+        RemoteName = "$name-$scene"
+    }
+}

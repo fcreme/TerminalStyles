@@ -134,6 +134,15 @@ documented so one can be built on it.
   style's own, naming it (`<name>'s scenes/night/scheme.json`), when the
   style is wearing that scene. A broken scene the style is not wearing does
   not stop it applying.
+- A scene can have its own **background**: `scenes/<scene>/background.gif`
+  (`.png`, `.jpg` and `.jpeg` too), found the same way as the style's own.
+  A bundled style's scene backgrounds live on the `gifs` branch, flat-named
+  `<style>-<scene>.<ext>`, and are downloaded on first use into
+  `cache\<style>\scenes\<scene>\` in the data dir. A scene with no
+  background of its own shows the style's.
+- A style tuned from one with scenes (`tstyles tune`) has no scenes: it
+  keeps the colors it was saved with and shows the base style's own
+  background, whatever scene the base is wearing.
 - `profile.ps1` and `prompt.sh` are shared by every scene. A prompt that
   uses the terminal's 16 palette colors follows the scene; one with fixed
   RGB colors does not.

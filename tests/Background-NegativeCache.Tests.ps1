@@ -336,12 +336,16 @@ Describe 'tstyles uninstall -DeleteData is reachable' {
 Describe 'a fetch cannot leave a truncated cache entry' {
     InModuleScope TerminalStyles {
 
+        # The download lives in Resolve-CachedStyleBackground, which
+        # Get-StyleBundledBackground calls for a style's own picture and for a
+        # scene's, so these read THAT function: against the caller they would
+        # pass or fail on text that is no longer there.
         It 'the synchronous fetch downloads to a .part and renames' {
             # Every reader treats a file at the cache path as a complete entry
             # and nothing revalidates it, so a partial write is permanent. The
             # catch cleans up after a network error, but a Ctrl+C or killed
             # process never reaches it. Matches the picker prefetch's approach.
-            $src = (Get-Command Get-StyleBundledBackground).ScriptBlock.ToString()
+            $src = (Get-Command Resolve-CachedStyleBackground).ScriptBlock.ToString()
             # Prefix only -- see the note in Picker-ShellStateStaging: the
             # synchronous and prefetch writers must NOT share a temp name.
             $src | Should -Match '\$part = "\$local\.part'
@@ -350,12 +354,12 @@ Describe 'a fetch cannot leave a truncated cache entry' {
         }
 
         It 'never writes the download straight to the cache path' {
-            $src = (Get-Command Get-StyleBundledBackground).ScriptBlock.ToString()
+            $src = (Get-Command Resolve-CachedStyleBackground).ScriptBlock.ToString()
             $src | Should -Not -Match '-OutFile \$local\b'
         }
 
         It 'still returns the final path, not the .part' {
-            $src = (Get-Command Get-StyleBundledBackground).ScriptBlock.ToString()
+            $src = (Get-Command Resolve-CachedStyleBackground).ScriptBlock.ToString()
             $src | Should -Match 'return \$local'
             $src | Should -Not -Match 'return \$part'
         }
