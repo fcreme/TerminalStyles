@@ -180,6 +180,25 @@ Describe 'the scene a style wears' {
                 Should -BeNullOrEmpty
         }
 
+        It 'is null for a recorded name that is not a lower-case scene name (<Scene>)' -ForEach @(
+            @{ Scene = 'RAIN' }
+            @{ Scene = '../decoy' }
+            @{ Scene = '..\decoy' }
+            @{ Scene = 'rain/..' }
+        ) {
+            # style-scenes.json is a file anyone can edit. A name from it is
+            # joined into a path, so it must not climb out of scenes/, and on a
+            # file system that ignores case 'RAIN' must not pass for 'rain' and
+            # then ask the gifs branch for fx-RAIN.
+            $decoy = Join-Path $script:fx 'decoy'
+            New-Item -ItemType Directory -Path $decoy -Force | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $decoy 'scheme.json'), '{ "name": "fx" }')
+            InModuleScope TerminalStyles -Parameters @{ D = $script:fx; S = $Scene } {
+                Set-StyleSceneRecord -StyleName 'fx' -Scene $S -Time 'night'
+                Get-StyleActiveScene -StyleDir $D
+            } | Should -BeNullOrEmpty
+        }
+
         It 'is null for a style with no scenes folder, whatever the record says' {
             InModuleScope TerminalStyles -Parameters @{ D = $script:plain } {
                 Set-StyleSceneRecord -StyleName 'plain' -Scene 'rain' -Time 'night'

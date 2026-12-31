@@ -214,13 +214,17 @@ function Show-CurrentStyle {
                     $swatch = Get-SchemeSwatchOrNote -Scheme $scheme
                 } catch { $swatch = Get-UnreadableSchemeSwatch }
             }
+            # The scene, on the row a person reads ("fx (night, rain)"). The
+            # redirected branch above stays the bare name: a script compares it
+            # to a style name.
+            $shown = Get-StyleAppliedLabel -StyleName $current
             if ($swatch) {
-                Write-Host ("{0,-16}  {1}" -f $current, $swatch)
+                Write-Host ("{0,-16}  {1}" -f $shown, $swatch)
             } else {
                 # No scheme.json at all: the name still answers the question the
                 # command was asked, and there is nothing to say about a file
                 # that is not there.
-                Write-Host $current
+                Write-Host $shown
             }
         }
     } elseif (-not $OutputRedirected) {
@@ -1227,7 +1231,7 @@ function Apply-StyleNonWT {
 
     Write-Host ""
     Write-Host "  Style applied: " -NoNewline
-    Write-Host $StyleName -ForegroundColor Green
+    Write-Host (Get-StyleAppliedLabel -StyleName $StyleName) -ForegroundColor Green
     Write-Host "  Terminal:      " -NoNewline
     Write-Host (Get-TerminalDisplayName -Kind $kind) -ForegroundColor Cyan
     $promptNote = Get-CurrentStylePromptFailureNote -Result $promptResult
@@ -1370,190 +1374,206 @@ function Apply-StyleDirect {
         Write-Error "Style '$StyleName' not found. Run 'tstyles list' to see available styles."
         return
     }
-    # A style whose JSON will not parse is refused here, before either path
-    # touches anything. Windows Terminal's spent settings.json.bak (the undo of
-    # the user's LAST apply) before the merge threw; the other terminals
-    # recorded the style and printed "Style applied" over a parse error.
-    $unreadable = Get-StyleUnreadableFile -StyleDir $styleDir
-    if ($unreadable) {
-        Write-Error $unreadable.Message
-        return
-    }
-
-    Show-UpdateNoticeIfAvailable
-
-    # Non-WT hosts have no settings.json; hand off before we go looking for one.
-    if ((Get-TerminalKind) -ne 'WindowsTerminal') {
-        Apply-StyleNonWT -StyleName $StyleName -StyleDir $styleDir -KeepPrompt:$KeepPrompt -NewWindow:$NewWindow
-        return
-    }
-
-    $settingsPath = Find-WTSettingsPath
-    if (-not $settingsPath) { return }  # Find-WTSettingsPath has already said why.
-    # A preview a closed picker or tuner left goes back before the file is read
-    # or its .bak rolled, or the .bak would copy that preview over the user's
-    # only copy (Restore-AbandonedFilePreview).
-    Show-FilePreviewResult -Result (Restore-AbandonedFilePreview -Kind WindowsTerminal -Path $settingsPath)
-
-    $originalJson = [System.IO.File]::ReadAllText($settingsPath, [System.Text.UTF8Encoding]::new($false))
-    $settings = ConvertFrom-JsoncText $originalJson
-
-    if (-not $Target) { $Target = Get-CurrentWTProfileName -Settings $settings }
-    if (-not $Target) {
-        Write-Error "Could not auto-detect a Windows Terminal profile. Pass -Target <name>."
-        return
-    }
-
-    # Validate the target BEFORE anything is written. Merge-StyleIntoSettings
-    # returns the settings untouched when the named profile does not exist, but
-    # this function used to write and report success regardless -- so a typo in
-    # -Target printed "Style applied" in green having applied nothing. Worse,
-    # the write was not a no-op: Write-SettingsFile re-serializes the PARSED
-    # object, and ConvertFrom-JsoncText has already stripped every comment the user
-    # wrote in their settings.json. A misspelled profile name silently and
-    # irreversibly deleted their JSONC comments.
-    $resolvedTarget = Resolve-WTProfileTarget -Settings $settings -TargetName $Target
-    if (-not $resolvedTarget.Ok) {
-        Write-Error (Get-WTTargetNotFoundMessage -ResolvedTarget $resolvedTarget -TargetName $Target)
-        return
-    }
-
-    # Say so when the name was not unique -- through the shared note, which is
-    # the same sentence reset, font, the picker and apply.ps1 now print. This
-    # was the only caller that said anything, and it was the inline version that
-    # claimed the session's profile even when the tie could not be broken.
-    Write-AmbiguousTargetNote -ResolvedTarget $resolvedTarget -TargetName $Target -Verb 'Applied to'
-
-    # The style half of the same rule. Merge-StyleIntoSettings returns the
-    # settings UNTOUCHED for a style with no theme.json -- deliberately, since a
-    # scheme is only reachable through a profile's colorScheme key -- and this
-    # function used to write them anyway, which re-serializes the parsed object
-    # and drops every JSONC comment the user wrote. So applying a scheme-only
-    # style (legal: README documents theme.json as optional) destroyed the
-    # comments, applied nothing, and reported "Style applied" in green. Same
-    # defect the -Target guard above was added for, through the door beside it.
-    $payload = Get-StyleSettingsPayload -StyleDir $styleDir
-    if ($payload.Missing -eq 'scheme.json') {
-        Write-Error "Style '$StyleName' has no scheme.json -- nothing to apply."
-        return
-    }
-    # The gate at the top refused this already; a file that broke since must
-    # not read as "ships no theme.json" in the branch below.
-    if ($payload.Unreadable) {
-        Write-Error $payload.Unreadable
-        return
-    }
-    # The merge's report (Merge-StyleIntoSettings -Report), read after "Style
-    # applied" below, so both arms have it: one that writes nothing leaves it
-    # empty.
-    $bgReport = @{}
-    if (-not $payload.Ok) {
-        # Nothing for Windows Terminal's settings.json -- no theme.json, or
-        # none of its keys an apply may write -- but the prompt/banner half
-        # below is still the style's whole job off WT. Said by the printer
-        # the picker and apply.ps1 share.
-        Write-StyleSettingsNote -StyleName $StyleName -Payload $payload
-    } else {
-        # Rolling backup: the on-disk settings.json to settings.json.bak before
-        # any mutation. One file, overwritten on each direct apply -- a one-line
-        # undo without filling LocalState with timestamped backups. Taken only
-        # now, because taking it consumes the user's undo of their LAST apply,
-        # so a command that turns out to write nothing must not spend it.
-        try {
-            Save-SettingsBackup -Path $settingsPath -ResolvedTarget $resolvedTarget
-        } catch {
-            # One sentence, one place: three of the five callers of the single
-            # rolling .bak used to swallow this failure entirely.
-            Write-Host (Get-BackupFailureNote -Reason "$_") -ForegroundColor Yellow
+    # SCENES. A style that holds scenes (lib/scenes.ps1) has the one for this
+    # moment chosen HERE, before the first style file is read: the unreadable-
+    # file check just below, the colours, the theme fields and the background
+    # are then all the scene's, through Read-StyleJson and
+    # Get-StyleBundledBackground, and nothing further down knows scenes exist.
+    # The choice is held in memory, not written. Set-CurrentStyleRecord, where
+    # this apply reports success, makes it the style's recorded scene; the
+    # finally lets go of it on every other way out -- nine returns and any
+    # throw -- so an apply that changed nothing leaves `tstyles current`, the
+    # list and the next tab on the scene that is really applied. For a style
+    # with no scenes folder this is one Test-Path and nothing is held.
+    [void](Update-StyleScene -StyleDir $styleDir)
+    try {
+        # A style whose JSON will not parse is refused here, before either path
+        # touches anything. Windows Terminal's spent settings.json.bak (the undo of
+        # the user's LAST apply) before the merge threw; the other terminals
+        # recorded the style and printed "Style applied" over a parse error.
+        $unreadable = Get-StyleUnreadableFile -StyleDir $styleDir
+        if ($unreadable) {
+            Write-Error $unreadable.Message
+            return
         }
 
-        # Into a SEPARATE variable, and checked before the write. This was
-        # `$settings = Merge-...` followed by the write, and PowerShell does not
-        # abandon the command when the merge fails: a method call on a
-        # null-valued expression aborts only that STATEMENT, and
-        # $ErrorActionPreference is 'Continue' in an interactive shell. So the
-        # assignment never happened, $settings still held the parsed-but-
-        # unmerged object, and Write-SettingsFile re-serialized THAT -- which
-        # deleted every JSONC comment in the user's settings.json, printed
-        # "Style applied" in green, and recorded a style no profile had
-        # received. That is the exact failure the -Target guard above exists to
-        # prevent; it came back through the merge. The resolver no longer hands
-        # this path a target the merge cannot write, and this makes sure the
-        # next throw inside the merge costs an error message instead of the
-        # user's comments.
-        $merged = $null
-        try {
-            $merged = Merge-StyleIntoSettings -Settings $settings -StyleDir $styleDir `
-                -TargetName $Target -BackgroundImage $BackgroundImage `
-                -BackgroundImageProvided $BackgroundImageProvided -Report $bgReport
-        } catch {
+        Show-UpdateNoticeIfAvailable
+
+        # Non-WT hosts have no settings.json; hand off before we go looking for one.
+        if ((Get-TerminalKind) -ne 'WindowsTerminal') {
+            Apply-StyleNonWT -StyleName $StyleName -StyleDir $styleDir -KeepPrompt:$KeepPrompt -NewWindow:$NewWindow
+            return
+        }
+
+        $settingsPath = Find-WTSettingsPath
+        if (-not $settingsPath) { return }  # Find-WTSettingsPath has already said why.
+        # A preview a closed picker or tuner left goes back before the file is read
+        # or its .bak rolled, or the .bak would copy that preview over the user's
+        # only copy (Restore-AbandonedFilePreview).
+        Show-FilePreviewResult -Result (Restore-AbandonedFilePreview -Kind WindowsTerminal -Path $settingsPath)
+
+        $originalJson = [System.IO.File]::ReadAllText($settingsPath, [System.Text.UTF8Encoding]::new($false))
+        $settings = ConvertFrom-JsoncText $originalJson
+
+        if (-not $Target) { $Target = Get-CurrentWTProfileName -Settings $settings }
+        if (-not $Target) {
+            Write-Error "Could not auto-detect a Windows Terminal profile. Pass -Target <name>."
+            return
+        }
+
+        # Validate the target BEFORE anything is written. Merge-StyleIntoSettings
+        # returns the settings untouched when the named profile does not exist, but
+        # this function used to write and report success regardless -- so a typo in
+        # -Target printed "Style applied" in green having applied nothing. Worse,
+        # the write was not a no-op: Write-SettingsFile re-serializes the PARSED
+        # object, and ConvertFrom-JsoncText has already stripped every comment the user
+        # wrote in their settings.json. A misspelled profile name silently and
+        # irreversibly deleted their JSONC comments.
+        $resolvedTarget = Resolve-WTProfileTarget -Settings $settings -TargetName $Target
+        if (-not $resolvedTarget.Ok) {
+            Write-Error (Get-WTTargetNotFoundMessage -ResolvedTarget $resolvedTarget -TargetName $Target)
+            return
+        }
+
+        # Say so when the name was not unique -- through the shared note, which is
+        # the same sentence reset, font, the picker and apply.ps1 now print. This
+        # was the only caller that said anything, and it was the inline version that
+        # claimed the session's profile even when the tie could not be broken.
+        Write-AmbiguousTargetNote -ResolvedTarget $resolvedTarget -TargetName $Target -Verb 'Applied to'
+
+        # The style half of the same rule. Merge-StyleIntoSettings returns the
+        # settings UNTOUCHED for a style with no theme.json -- deliberately, since a
+        # scheme is only reachable through a profile's colorScheme key -- and this
+        # function used to write them anyway, which re-serializes the parsed object
+        # and drops every JSONC comment the user wrote. So applying a scheme-only
+        # style (legal: README documents theme.json as optional) destroyed the
+        # comments, applied nothing, and reported "Style applied" in green. Same
+        # defect the -Target guard above was added for, through the door beside it.
+        $payload = Get-StyleSettingsPayload -StyleDir $styleDir
+        if ($payload.Missing -eq 'scheme.json') {
+            Write-Error "Style '$StyleName' has no scheme.json -- nothing to apply."
+            return
+        }
+        # The gate at the top refused this already; a file that broke since must
+        # not read as "ships no theme.json" in the branch below.
+        if ($payload.Unreadable) {
+            Write-Error $payload.Unreadable
+            return
+        }
+        # The merge's report (Merge-StyleIntoSettings -Report), read after "Style
+        # applied" below, so both arms have it: one that writes nothing leaves it
+        # empty.
+        $bgReport = @{}
+        if (-not $payload.Ok) {
+            # Nothing for Windows Terminal's settings.json -- no theme.json, or
+            # none of its keys an apply may write -- but the prompt/banner half
+            # below is still the style's whole job off WT. Said by the printer
+            # the picker and apply.ps1 share.
+            Write-StyleSettingsNote -StyleName $StyleName -Payload $payload
+        } else {
+            # Rolling backup: the on-disk settings.json to settings.json.bak before
+            # any mutation. One file, overwritten on each direct apply -- a one-line
+            # undo without filling LocalState with timestamped backups. Taken only
+            # now, because taking it consumes the user's undo of their LAST apply,
+            # so a command that turns out to write nothing must not spend it.
+            try {
+                Save-SettingsBackup -Path $settingsPath -ResolvedTarget $resolvedTarget
+            } catch {
+                # One sentence, one place: three of the five callers of the single
+                # rolling .bak used to swallow this failure entirely.
+                Write-Host (Get-BackupFailureNote -Reason "$_") -ForegroundColor Yellow
+            }
+
+            # Into a SEPARATE variable, and checked before the write. This was
+            # `$settings = Merge-...` followed by the write, and PowerShell does not
+            # abandon the command when the merge fails: a method call on a
+            # null-valued expression aborts only that STATEMENT, and
+            # $ErrorActionPreference is 'Continue' in an interactive shell. So the
+            # assignment never happened, $settings still held the parsed-but-
+            # unmerged object, and Write-SettingsFile re-serialized THAT -- which
+            # deleted every JSONC comment in the user's settings.json, printed
+            # "Style applied" in green, and recorded a style no profile had
+            # received. That is the exact failure the -Target guard above exists to
+            # prevent; it came back through the merge. The resolver no longer hands
+            # this path a target the merge cannot write, and this makes sure the
+            # next throw inside the merge costs an error message instead of the
+            # user's comments.
             $merged = $null
-            Write-Error "Could not apply '$StyleName' to '$Target': $_"
+            try {
+                $merged = Merge-StyleIntoSettings -Settings $settings -StyleDir $styleDir `
+                    -TargetName $Target -BackgroundImage $BackgroundImage `
+                    -BackgroundImageProvided $BackgroundImageProvided -Report $bgReport
+            } catch {
+                $merged = $null
+                Write-Error "Could not apply '$StyleName' to '$Target': $_"
+            }
+            if ($null -eq $merged) { return }
+            $settings = $merged
+            Write-SettingsFile -Path $settingsPath -Settings $settings
+            # The keys of theme.json the merge did not write (Select-StyleThemeFields),
+            # and an offered image it did not write (its report), named once;
+            # nothing when there were none.
+            Write-StyleSettingsNote -StyleName $StyleName -Payload $payload -BackgroundNotWritten $bgReport['BackgroundNotWritten']
         }
-        if ($null -eq $merged) { return }
-        $settings = $merged
-        Write-SettingsFile -Path $settingsPath -Settings $settings
-        # The keys of theme.json the merge did not write (Select-StyleThemeFields),
-        # and an offered image it did not write (its report), named once;
-        # nothing when there were none.
-        Write-StyleSettingsNote -StyleName $StyleName -Payload $payload -BackgroundNotWritten $bgReport['BackgroundNotWritten']
-    }
 
-    # Detect pwsh target for profile.ps1 install + live reload
-    $isPwshTarget = $false
-    if ($Target -eq 'defaults') {
-        $isPwshTarget = $true
-    } else {
-        # Same resolver as the merge, so the pwsh detection inspects the
-        # profile the style was actually written to. With two same-named
-        # profiles this read the wrong one's commandline and could install (or
-        # skip) the prompt on the strength of it.
-        $entry = (Resolve-WTProfileTarget -Settings $settings -TargetName $Target).Entry
-        $isPwshTarget = Test-WTProfileRunsPowerShell -Entry $entry
-    }
+        # Detect pwsh target for profile.ps1 install + live reload
+        $isPwshTarget = $false
+        if ($Target -eq 'defaults') {
+            $isPwshTarget = $true
+        } else {
+            # Same resolver as the merge, so the pwsh detection inspects the
+            # profile the style was actually written to. With two same-named
+            # profiles this read the wrong one's commandline and could install (or
+            # skip) the prompt on the strength of it.
+            $entry = (Resolve-WTProfileTarget -Settings $settings -TargetName $Target).Entry
+            $isPwshTarget = Test-WTProfileRunsPowerShell -Entry $entry
+        }
 
-    # The prompt rule: Set-CurrentStylePrompt.
-    $promptResult = $null
-    if ($isPwshTarget) {
-        $promptResult = Set-CurrentStylePrompt -StyleDir $styleDir -KeepPrompt:$KeepPrompt
-    }
+        # The prompt rule: Set-CurrentStylePrompt.
+        $promptResult = $null
+        if ($isPwshTarget) {
+            $promptResult = Set-CurrentStylePrompt -StyleDir $styleDir -KeepPrompt:$KeepPrompt
+        }
 
-    # Record the choice. Get-CurrentStyleName asks this record first, and
-    # byte-compares current-style.ps1 against each style's profile.ps1 only when
-    # the loaded prompt is not the recorded style's. It is also the only answer
-    # when there is nothing to compare -- exactly the case for a
-    # style that ships no profile.ps1, and for -KeepPrompt. Without it the
-    # branch above DELETES current-style.ps1 and nothing else remembers, so
-    # `tstyles current` printed "(no bundled style currently active)", `tstyles
-    # list` showed no `*`, the picker opened at index 0 and a bare `tstyles
-    # tune` errored "No active style detected" -- all while settings.json
-    # plainly carried the style's colorScheme. Tuned styles reach that state
-    # routinely: Save-TunedStyle only writes profile.ps1 when the base has one.
-    # Best-effort by contract (Set-CurrentStyleRecord is try//catch internally),
-    # so it cannot take down an apply that has already succeeded.
-    Set-CurrentStyleRecord -StyleName $StyleName -Kind 'WindowsTerminal'
+        # Record the choice. Get-CurrentStyleName asks this record first, and
+        # byte-compares current-style.ps1 against each style's profile.ps1 only when
+        # the loaded prompt is not the recorded style's. It is also the only answer
+        # when there is nothing to compare -- exactly the case for a
+        # style that ships no profile.ps1, and for -KeepPrompt. Without it the
+        # branch above DELETES current-style.ps1 and nothing else remembers, so
+        # `tstyles current` printed "(no bundled style currently active)", `tstyles
+        # list` showed no `*`, the picker opened at index 0 and a bare `tstyles
+        # tune` errored "No active style detected" -- all while settings.json
+        # plainly carried the style's colorScheme. Tuned styles reach that state
+        # routinely: Save-TunedStyle only writes profile.ps1 when the base has one.
+        # Best-effort by contract (Set-CurrentStyleRecord is try//catch internally),
+        # so it cannot take down an apply that has already succeeded.
+        Set-CurrentStyleRecord -StyleName $StyleName -Kind 'WindowsTerminal'
 
-    Write-Host ""
-    Write-Host "  Style applied: " -NoNewline
-    Write-Host $StyleName -ForegroundColor Green
-    # The merge cleared the image tstyles put on profiles.defaults, which every
-    # profile inheriting it loses: said under the line that names the apply.
-    if ($bgReport['DefaultsBackgroundCleared']) { Write-WTDefaultsBackgroundClearedNote }
-    if ($promptResult) {
-        $promptNote = Get-CurrentStylePromptFailureNote -Result $promptResult
-        if ($promptNote) { Write-Host $promptNote -ForegroundColor Yellow }
-    }
-    Write-Host ""
+        Write-Host ""
+        Write-Host "  Style applied: " -NoNewline
+        Write-Host (Get-StyleAppliedLabel -StyleName $StyleName) -ForegroundColor Green
+        # The merge cleared the image tstyles put on profiles.defaults, which every
+        # profile inheriting it loses: said under the line that names the apply.
+        if ($bgReport['DefaultsBackgroundCleared']) { Write-WTDefaultsBackgroundClearedNote }
+        if ($promptResult) {
+            $promptNote = Get-CurrentStylePromptFailureNote -Result $promptResult
+            if ($promptNote) { Write-Host $promptNote -ForegroundColor Yellow }
+        }
+        Write-Host ""
 
-    # Live reload of the style's prompt into this session. Reached only with
-    # the kind WindowsTerminal -- every other kind returned into
-    # Apply-StyleNonWT above -- so it does not ask about the terminal again. It
-    # used to, through Test-InWindowsTerminal, which read WT_SESSION by itself:
-    # a second copy of Get-TerminalKind's rule, answering yes in every process
-    # a WT tab starts.
-    if ($isPwshTarget -and (Test-Path -LiteralPath $script:TStylesCurrent) -and
-        -not ($promptResult -and $promptResult.Status -eq 'failed')) {
-        . $script:TStylesCurrent
+        # Live reload of the style's prompt into this session. Reached only with
+        # the kind WindowsTerminal -- every other kind returned into
+        # Apply-StyleNonWT above -- so it does not ask about the terminal again. It
+        # used to, through Test-InWindowsTerminal, which read WT_SESSION by itself:
+        # a second copy of Get-TerminalKind's rule, answering yes in every process
+        # a WT tab starts.
+        if ($isPwshTarget -and (Test-Path -LiteralPath $script:TStylesCurrent) -and
+            -not ($promptResult -and $promptResult.Status -eq 'failed')) {
+            . $script:TStylesCurrent
+        }
+    } finally {
+        Clear-PendingStyleScene -StyleName (Split-Path -Leaf $styleDir)
     }
 }
 

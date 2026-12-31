@@ -24,7 +24,7 @@
 
 ## Deviations from the spec, to tell the maintainer
 
-- **Missing scene art:** the spec says a scene with no file on `gifs` falls back to `weather.gif`. This plan does not: such a scene shows no image and gives the notice any style gives. The cache directory is read by the WezTerm writer too, and a fallback would make "where the file is" and "where the writer looks" disagree. All eight scenes ship art, so the case should not arise.
+- **Missing scene art:** none after all. An earlier draft of this plan dropped the spec's fallback; the build follows the spec: a scene with no picture shows the style's own. The scene cache is `cache/<style>/scenes/<scene>/`, inside the style's cache folder, rather than a sibling `cache/<style>-<scene>/`.
 - **Picker:** the spec says the picker preview chooses a scene from stored data or the clock. In this pull request the picker never chooses; it previews and commits the scene last applied (or `day`). When the picker chooses is decided in a later pull request, because a choice made at preview and cancelled with Esc must be undone with the rest of the preview.
 - **Sunrise formula and prefetch of the other seven files:** moved to pull requests 2 and 3, which own the coordinates and the art.
 

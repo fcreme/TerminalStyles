@@ -132,6 +132,13 @@ if (-not $styleDir) {
 }
 Write-Host "Style: $Style" -ForegroundColor Green
 
+# A style that holds scenes has the one for this moment chosen here, before the
+# first style file is read, as `tstyles <name>` does (Update-StyleScene): every
+# read below is then the scene's. The choice is held in this script's own
+# scope and Set-CurrentStyleRecord, at the end, is what keeps it -- so a run
+# that throws on the way records no scene, and there is nothing to undo.
+[void](Update-StyleScene -StyleDir $styleDir)
+
 # A style whose scheme.json or theme.json will not parse is refused here:
 # before the settings file is looked at (Restore-AbandonedFilePreview below can
 # write it), before either question, and before the bundled background is

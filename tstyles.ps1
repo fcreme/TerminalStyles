@@ -2663,7 +2663,10 @@ function Invoke-TerminalStyle {
         $appliedLabel = "  Style applied: "; $appliedColor = 'Green'
         if ($wezCommit) { $appliedLabel = $wezCommit.Label; $appliedColor = $wezCommit.NameColor }
         Write-Host $appliedLabel -NoNewline
-        Write-Host $selectedStyle.Name -ForegroundColor $appliedColor
+        # With the scene, for a style that has scenes. The picker does not
+        # choose one: this is the scene the style last wore, which is the one
+        # whose colours were previewed and written.
+        Write-Host (Get-StyleAppliedLabel -StyleName $selectedStyle.Name) -ForegroundColor $appliedColor
         if ($promptResult) {
             $promptNote = Get-CurrentStylePromptFailureNote -Result $promptResult
             if ($promptNote) { Write-Host $promptNote -ForegroundColor Yellow }

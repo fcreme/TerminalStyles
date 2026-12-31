@@ -23,7 +23,8 @@ Describe 'Published theme catalogue' {
         $page.Contains('rel="canonical" href="' + $url + '"') | Should -BeTrue
         $page.Contains("?theme=$Theme#demo") | Should -BeTrue
         $page.Contains('data-copy="tstyles ' + $Theme + '"') | Should -BeTrue
-        $scheme = Read-StyleJson -StyleDir (Join-Path $root "styles/$Theme") -FileName 'scheme.json'
+        # As scripts/build-theme-pages.py reads it: the style's own files.
+        $scheme = Read-StyleJson -StyleDir (Join-Path $root "styles/$Theme") -FileName 'scheme.json' -NoScene
         $expected = New-StyleShareCard -Name $Theme -Scheme $scheme
         $actual = [IO.File]::ReadAllText((Join-Path $dir 'palette.svg'))
         $actual.Replace("`r`n","`n") | Should -BeExactly $expected.Replace("`r`n","`n")
@@ -40,7 +41,8 @@ Describe 'Theme studio' {
         $map.urlset.url.loc | Should -Contain 'https://fcreme.github.io/TerminalStyles/studio/'
     }
     It 'includes every editable color from <Theme>' -ForEach $cases {
-        $scheme = Read-StyleJson -StyleDir (Join-Path $root "styles/$Theme") -FileName 'scheme.json'
+        # As scripts/build-theme-pages.py reads it: the style's own files.
+        $scheme = Read-StyleJson -StyleDir (Join-Path $root "styles/$Theme") -FileName 'scheme.json' -NoScene
         $colors = $data.$Theme
         @($colors.PSObject.Properties).Count | Should -Be 20
         foreach ($key in $colors.PSObject.Properties.Name) {

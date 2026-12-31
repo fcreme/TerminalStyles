@@ -128,6 +128,18 @@ documented so one can be built on it.
 - A scene's **theme.json** holds only the fields that differ from the
   style's `theme.json`; every other field is the style's. `colorScheme` in
   it is ignored, for the same reason as the scheme's `name`.
+- **When the scene is chosen.** `tstyles <name>`, `tstyles random` and
+  `apply.ps1` choose it from the computer's clock each time they apply the
+  style: `dawn` from 06:00, `day` from 07:30, `dusk` from 18:00 and `night`
+  from 19:30. It does not change while a tab sits open; apply the style
+  again to move it on. The picker does not choose: it previews and applies
+  the scene the style last wore. `rain`, `snow`, `storm` and `fog` are
+  reserved for weather, which nothing supplies yet, so a scene folder with
+  one of those names is valid and is not chosen in this version.
+- The line under "Style applied" and `tstyles current` name the scene, as
+  in `<name> (dusk)`. Piped or redirected, `tstyles current` prints the bare
+  style name. The scene is remembered in `style-scenes.json` in the data
+  dir, written only when an apply succeeds.
 - A style does not need every scene. One it lacks falls back: a weather
   scene to the scene for the time of day, and that to `day`.
 - A scene's file that will not parse is refused the same way as the

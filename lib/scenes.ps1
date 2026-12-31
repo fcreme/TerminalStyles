@@ -109,7 +109,10 @@ function Test-StyleSceneAvailable {
         [Parameter(Mandatory)][AllowEmptyString()][string]$Scene
     )
     if ($Scene -eq 'day') { return $true }
-    if ($Scene -notmatch '^[a-z][a-z0-9-]*$') { return $false }
+    # -cnotmatch: scene names are lower case, and on a file system that ignores
+    # case 'RAIN' would otherwise find scenes/rain and then name a cache folder
+    # and a gifs file that do not exist.
+    if ($Scene -cnotmatch '^[a-z][a-z0-9-]*$') { return $false }
     $file = Join-Path (Join-Path (Join-Path $StyleDir 'scenes') $Scene) 'scheme.json'
     return (Test-Path -LiteralPath $file -PathType Leaf)
 }
@@ -346,4 +349,69 @@ function Get-StyleSceneBackgroundSource {
         Cache      = Join-Path (Join-Path (Get-StyleCacheDir -StyleName $name) 'scenes') $scene
         RemoteName = "$name-$scene"
     }
+}
+
+function Update-StyleScene {
+    <#
+    .SYNOPSIS
+    Chooses the scene for an apply that is starting, and holds it: @{ Scene;
+    Time }, or $null for a style with no scenes.
+
+    .DESCRIPTION
+    Called once, by whatever applies a style, before the first style file is
+    read -- so the unreadable-file check, the colours, the theme fields and the
+    background all belong to the scene being applied. The choice is held in
+    memory (Set-PendingStyleScene), not written: Set-CurrentStyleRecord writes
+    it when the apply succeeds, and the caller lets go of it on every way out.
+
+    Only the clock decides today. -Now is the seam the tests use; callers leave
+    it unbound.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$StyleDir,
+        [datetime]$Now = (Get-Date)
+    )
+    if (-not (Test-StyleHasScenes -StyleDir $StyleDir)) { return $null }
+    $choice   = Get-SceneForMoment -Now $Now
+    $resolved = Resolve-StyleScene -StyleDir $StyleDir -Choice $choice
+    Set-PendingStyleScene -StyleName (Split-Path -Leaf $StyleDir) -Scene $resolved.Scene -Time $resolved.Time
+    $resolved
+}
+
+function Get-StyleAppliedLabel {
+    <#
+    .SYNOPSIS
+    A style's name as it is shown once applied: "fx", "fx (dusk)" or
+    "fx (night, rain)".
+
+    .DESCRIPTION
+    The scene named is the one whose files are being read
+    (Get-StyleActiveScene), never the one the clock would pick now and never
+    one the style could not show: the line under "Style applied" and the row
+    `tstyles current` prints are claims about what is on screen.
+
+      no scenes folder, or no scene ever chosen   the bare name
+      a time-of-day scene                         name (dusk)
+      a weather scene                             name (night, rain)
+
+    A recorded scene whose folder has gone reads as `day`, because the style's
+    own files are then what is read. The bare name stays the style's identity
+    everywhere it is one: current-style.json, redirected `tstyles current`,
+    and every command that takes a style name.
+    #>
+    param([Parameter(Mandatory)][string]$StyleName)
+    $dir = Get-StyleDir -StyleName $StyleName
+    if (-not $dir -or -not (Test-StyleHasScenes -StyleDir $dir)) { return $StyleName }
+
+    $held = Get-PendingStyleScene -StyleName $StyleName
+    if (-not $held) { $held = Get-StyleSceneRecord -StyleName $StyleName }
+    if (-not $held) { return $StyleName }
+
+    $scene = Get-StyleActiveScene -StyleDir $dir
+    if (-not $scene) { $scene = 'day' }
+    $times = 'dawn', 'day', 'dusk', 'night'
+    if ($scene -in $times) { return "$StyleName ($scene)" }
+    $time = [string]$held.Time
+    if ($time -in $times) { return "$StyleName ($time, $scene)" }
+    return "$StyleName ($scene)"
 }

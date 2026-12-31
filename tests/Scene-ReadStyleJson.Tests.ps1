@@ -171,6 +171,46 @@ Describe 'Read-StyleJson and scenes' {
         }
     }
 
+    Context '-NoScene: the style''s own files, whatever scene it wears' {
+        BeforeEach {
+            InModuleScope TerminalStyles { Set-StyleSceneRecord -StyleName 'fx' -Scene 'rain' -Time 'night' }
+        }
+
+        It 'reads the style''s own scheme' {
+            $s = InModuleScope TerminalStyles -Parameters @{ D = $script:fx } { Read-StyleJson -StyleDir $D -FileName 'scheme.json' -NoScene }
+            $s.background | Should -BeExactly '#111111'
+        }
+
+        It 'reads the style''s own theme' {
+            $t = InModuleScope TerminalStyles -Parameters @{ D = $script:fx } { Read-StyleJson -StyleDir $D -FileName 'theme.json' -NoScene }
+            $t.tabColor | Should -BeExactly '#aaaaaa'
+            $t.PSObject.Properties['cursorColor'] | Should -BeNullOrEmpty
+        }
+
+        It 'works with lib/stylefiles.ps1 loaded on its own, as the site builder loads it' {
+            # scripts/build-theme-pages.py and tests/Theme-Pages.Tests.ps1 dot-source
+            # three files of the library and nothing else: no lib/scenes.ps1, no data
+            # root. The published pages show a style's own colours, so they pass
+            # -NoScene, and that path must not reach for anything in scenes.ps1 --
+            # including for a style that HAS a scenes folder. A fresh runspace,
+            # so this module's functions are not there to hide a missing one.
+            $ps = [powershell]::Create()
+            try {
+                [void]$ps.AddScript({
+                    param($Root, $StyleDir)
+                    $ErrorActionPreference = 'Stop'
+                    . (Join-Path $Root 'lib/share.ps1')
+                    . (Join-Path $Root 'lib/wtsettings.ps1')
+                    . (Join-Path $Root 'lib/stylefiles.ps1')
+                    (Read-StyleJson -StyleDir $StyleDir -FileName 'scheme.json' -NoScene).background
+                }).AddArgument($script:repoRoot).AddArgument($script:fx)
+                $out = @($ps.Invoke())
+                $ps.HadErrors | Should -BeFalse -Because ($ps.Streams.Error | Out-String)
+                $out[0] | Should -BeExactly '#111111'
+            } finally { $ps.Dispose() }
+        }
+    }
+
     Context 'a style with no scenes folder' {
         It 'reads exactly what it did before, whatever the record says' {
             $r = InModuleScope TerminalStyles -Parameters @{ D = $script:plain } {

@@ -49,11 +49,19 @@ function Read-StyleJson {
     naming it ("fx's scenes/rain/scheme.json"), and Get-StyleUnreadableFile
     reports it with no code of its own. Only the scene being worn is read: a
     broken scene the style is not wearing does not stop the style applying.
+    -NoScene asks for the style's own files regardless.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$StyleDir,
-        [Parameter(Mandatory)][string]$FileName
+        [Parameter(Mandatory)][string]$FileName,
+        # The style's own files, whatever scene it wears. For a reader whose
+        # answer must not depend on this machine's clock or last apply -- the
+        # published theme pages are built from the style as it ships -- and for
+        # one that loads this file on its own, without lib/scenes.ps1
+        # (scripts/build-theme-pages.py): with -NoScene nothing in that file is
+        # reached for.
+        [switch]$NoScene
     )
 
     $style  = Split-Path -Leaf $StyleDir
@@ -75,6 +83,7 @@ function Read-StyleJson {
     }
 
     $own = & $readOne (Join-Path $StyleDir $FileName) "$style's $FileName"
+    if ($NoScene) { return $own }
 
     $scene = Get-StyleActiveScene -StyleDir $StyleDir
     if (-not $scene) { return $own }

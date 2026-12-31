@@ -164,7 +164,9 @@ if __name__ == "__main__":
         foreach ($style in Get-ChildItem ./styles -Directory) {
             $file = Join-Path $style.FullName 'scheme.json'
             if (!(Test-Path -LiteralPath $file)) { continue }
-            $scheme = Read-StyleJson -StyleDir $style.FullName -FileName 'scheme.json'
+            # -NoScene: the page shows the style as it ships, and this loads
+            # stylefiles.ps1 without the rest of the library.
+            $scheme = Read-StyleJson -StyleDir $style.FullName -FileName 'scheme.json' -NoScene
             $card = New-StyleShareCard -Name $style.Name -Scheme $scheme
             $out = Join-Path $PWD "docs/themes/$($style.Name)/palette.svg"
             [IO.File]::WriteAllText($out, ($card -replace "`r`n","`n"), [Text.UTF8Encoding]::new($false))
