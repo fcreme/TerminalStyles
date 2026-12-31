@@ -414,11 +414,42 @@ function Get-StyleBundledBackground {
     # one rule, which is the drift this repo keeps paying for. A switch cannot
     # drift. It is threaded through the inheritance hop too, or a tuned style
     # would fetch its base's background on the thread we just protected.
+    #
+    # SCENES. A style wearing a scene (lib/scenes.ps1) is asked for that
+    # scene's picture first -- tier 0 below -- by the same two rules as the
+    # style's own: a file in the scene's folder, else the scene's cache and the
+    # gifs branch, where it is flat-named <style>-<scene>. A scene with no
+    # picture is not an error and not a blank window: the answer falls through
+    # to the style's own background, tiers 1-4, exactly as if it wore none.
+    # -NoScene skips tier 0. The inheritance hop passes it, so a style tuned
+    # from one with scenes shows the base's own picture: the tuned style's
+    # colours are fixed, and a picture that changed under them would not match.
     param(
         [Parameter(Mandatory)][string]$StyleDir,
         [switch]$NoInherit,
-        [switch]$NoFetch
+        [switch]$NoFetch,
+        [switch]$NoScene
     )
+
+    # 0. The scene the style wears, when that scene has a picture of its own
+    if (-not $NoScene) {
+        $sceneSource = Get-StyleSceneBackgroundSource -StyleDir $StyleDir
+        if ($sceneSource) {
+            $sceneOwn = Get-BackgroundFileIn -Directory $sceneSource.Local
+            if ($sceneOwn) { return $sceneOwn }
+            # Downloaded only by the apply that chose this scene (it holds the
+            # choice: Get-PendingStyleScene). The Windows Terminal picker
+            # previews through the same merge an apply uses, on its input
+            # thread and with no -NoFetch, trusting Test-StyleResolved -- and
+            # that predicate and the picker's download job know only the
+            # style's own picture. Anyone else gets the scene's picture once
+            # it is on disk and the style's own until then.
+            $applying = [bool](Get-PendingStyleScene -StyleName (Split-Path -Leaf $StyleDir))
+            $sceneCached = Resolve-CachedStyleBackground -CacheDir $sceneSource.Cache `
+                               -RemoteName $sceneSource.RemoteName -NoFetch:($NoFetch -or -not $applying)
+            if ($sceneCached) { return $sceneCached }
+        }
+    }
 
     # 1. In the style's own folder
     $bundled = Get-BackgroundFileIn -Directory $StyleDir
@@ -428,11 +459,35 @@ function Get-StyleBundledBackground {
     # resolving a base, so inheritance is strictly one hop -- no cycles).
     if (-not $NoInherit) {
         $baseDir = Get-TunedBaseDir -StyleDir $StyleDir
-        if ($baseDir) { return (Get-StyleBundledBackground -StyleDir $baseDir -NoInherit -NoFetch:$NoFetch) }
+        if ($baseDir) { return (Get-StyleBundledBackground -StyleDir $baseDir -NoInherit -NoScene -NoFetch:$NoFetch) }
     }
 
+    # 3 and 4: the cache, then the gifs branch
     $styleName = Split-Path -Leaf $StyleDir
-    $cacheDir  = Get-StyleCacheDir -StyleName $styleName
+    return (Resolve-CachedStyleBackground -CacheDir (Get-StyleCacheDir -StyleName $styleName) `
+                -RemoteName $styleName -NoFetch:$NoFetch)
+}
+
+function Resolve-CachedStyleBackground {
+    <#
+    .SYNOPSIS
+    A background from a cache folder, downloading it from the gifs branch when
+    it is not there yet. Tiers 3 and 4 of Get-StyleBundledBackground.
+
+    .DESCRIPTION
+    Split out of Get-StyleBundledBackground so that a style's own picture and
+    a scene's go through ONE copy of the cache, refresh, negative-marker and
+    download rules; the body is that function's, unchanged. -RemoteName is the
+    file's name on the gifs branch without its extension: the style's name, or
+    <style>-<scene> for a scene.
+    #>
+    param(
+        [Parameter(Mandatory)][string]$CacheDir,
+        [Parameter(Mandatory)][string]$RemoteName,
+        [switch]$NoFetch
+    )
+    $styleName = $RemoteName
+    $cacheDir  = $CacheDir
 
     # 3. Cached (under data root)
     $cached = Get-BackgroundFileIn -Directory $cacheDir

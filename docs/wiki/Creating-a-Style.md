@@ -100,6 +100,74 @@ on the `gifs` branch, and the maintainer curates what gets bundled.
   .png > .jpg > .jpeg`. Only contribute images you have the right to
   redistribute.
 
+## Scenes
+
+A style can hold **scenes**: variants of itself, each with its own colors,
+that it changes between. No bundled style has scenes yet; the format is
+documented so one can be built on it.
+
+```
+<name>/
+├── scheme.json            # the style's own files are the `day` scene
+├── theme.json
+└── scenes/
+    ├── night/
+    │   ├── scheme.json    # a complete color scheme (this file makes the scene exist)
+    │   └── theme.json     # only the fields that differ from the style's (optional)
+    └── dusk/
+        └── scheme.json
+```
+
+- A scene's name is one of `dawn`, `day`, `dusk`, `night`, `rain`, `snow`,
+  `storm`, `fog`, in lower case. `day` is always the style's own top-level
+  files; a `scenes/day/` folder is ignored.
+- A scene's **scheme.json** is a complete color scheme, not a patch: every
+  color the style needs is in it. Its `name` is ignored. The scene is
+  written under the style's own scheme name, so Windows Terminal holds one
+  scheme for the style however many scenes it has worn.
+- A scene's **theme.json** holds only the fields that differ from the
+  style's `theme.json`; every other field is the style's. It can change
+  only fields the style's own `theme.json` has: a field that appears in the
+  scene's file alone is ignored, because the next scene would have no value
+  to put back. To vary a field by scene, give it a value in the style's own
+  `theme.json` first. `colorScheme` in it is ignored, for the same reason
+  as the scheme's `name`.
+- **When the scene is chosen.** `tstyles <name>`, `tstyles random` and
+  `apply.ps1` choose it from the computer's clock each time they apply the
+  style: `dawn` from 06:00, `day` from 07:30, `dusk` from 18:00 and `night`
+  from 19:30. It does not change while a tab sits open; apply the style
+  again to move it on. The picker does not choose: it previews and applies
+  the scene the style last wore. `rain`, `snow`, `storm` and `fog` are
+  reserved for weather, which nothing supplies yet, so a scene folder with
+  one of those names is valid and is not chosen in this version.
+- The line under "Style applied" and `tstyles current` name the scene, as
+  in `<name> (dusk)`. Piped or redirected, `tstyles current` prints the bare
+  style name. The scene is remembered in `style-scenes.json` in the data
+  dir, written only when an apply succeeds.
+- A style does not need every scene. One it lacks falls back: a weather
+  scene to the scene for the time of day, and that to `day`.
+- A scene's file that will not parse is refused the same way as the
+  style's own, naming it (`<name>'s scenes/night/scheme.json`), when the
+  style is wearing that scene. A broken scene the style is not wearing does
+  not stop it applying.
+- A scene can have its own **background**: `scenes/<scene>/background.gif`
+  (`.png`, `.jpg` and `.jpeg` too), found the same way as the style's own.
+  A bundled style's scene backgrounds live on the `gifs` branch, flat-named
+  `<style>-<scene>.<ext>`, and are downloaded into
+  `cache\<style>\scenes\<scene>\` in the data dir by the apply that
+  chooses the scene. The picker never downloads one: it shows a scene's
+  background once it is there. A scene with no background of its own, or
+  whose background has not arrived, shows the style's.
+- `tstyles tune` works on a style's own files, its `day` scene, whatever
+  scene the style is wearing. A style saved from one with scenes has no
+  scenes: it keeps the colors it was saved with and shows the base style's
+  own background. Saving over the style being tuned changes its own colors
+  and keeps its scenes; saving over another style removes that style's
+  scenes with the rest of it, and the question before the save says which.
+- `profile.ps1` and `prompt.sh` are shared by every scene. A prompt that
+  uses the terminal's 16 palette colors follows the scene; one with fixed
+  RGB colors does not.
+
 After adding a new style, regenerate the screenshot gallery so your
 theme shows up on the [Styles](Styles.md) page:
 

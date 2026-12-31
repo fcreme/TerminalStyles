@@ -497,6 +497,22 @@ function Set-CurrentStyleRecord {
         $json = $record | ConvertTo-Json -Depth 5
         [System.IO.File]::WriteAllText((Get-CurrentStyleRecordPath), $json, [System.Text.UTF8Encoding]::new($false))
     } catch { }
+
+    # A scene chosen for this apply (lib/scenes.ps1) becomes the style's
+    # recorded scene HERE, the one place every apply reports success, and not
+    # where it was chosen: an apply that fails never reaches this line, so the
+    # record stays on the scene that is really applied. Its own try, so a
+    # style record that could not be written does not cost the scene.
+    #
+    # The choice is NOT let go of here: that is the apply's own finally. Half
+    # of an apply runs after this line -- the staged shell state, the prompt,
+    # the "Style applied" label -- and it has to go on reading the scene being
+    # applied. Dropped here, it read the record instead, and when this write
+    # had failed (it is best-effort) that was the PREVIOUS scene.
+    try {
+        $held = Get-PendingStyleScene -StyleName $StyleName
+        if ($held) { Set-StyleSceneRecord -StyleName $StyleName -Scene $held.Scene -Time $held.Time }
+    } catch { }
 }
 
 function Get-CurrentStyleRecord {

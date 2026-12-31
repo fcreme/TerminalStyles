@@ -1251,6 +1251,17 @@ function Get-WezTermBackgroundCandidates {
     [OutputType([string[]])]
     param([Parameter(Mandatory)][string]$StyleDir)
 
+    # The scene a style wears comes first, in Get-StyleBundledBackground's
+    # order: a file in the scene's folder is the answer; otherwise the scene's
+    # cache paths lead the list, and the style's own follow, so a scene whose
+    # picture never arrives shows the style's own, as it does everywhere else.
+    $sceneSource = Get-StyleSceneBackgroundSource -StyleDir $StyleDir
+    if ($sceneSource) {
+        $sceneOwn = Get-BackgroundFileIn -Directory $sceneSource.Local
+        if ($sceneOwn) { return $sceneOwn }
+        foreach ($ext in @(Get-BackgroundImageExtensions)) { Join-Path $sceneSource.Cache "background.$ext" }
+    }
+
     $own = Get-BackgroundFileIn -Directory $StyleDir
     if ($own) { return $own }
     $baseDir = Get-TunedBaseDir -StyleDir $StyleDir
