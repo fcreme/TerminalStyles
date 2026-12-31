@@ -40,7 +40,7 @@ body:
     id: light-or-dark
     attributes:
       label: Light or dark?
-      description: Light themes are especially wanted — only 1 of the 16 bundled themes is light.
+      description: Light themes are especially wanted — only 1 of the 20 bundled themes is light.
       options:
         - Dark
         - Light
