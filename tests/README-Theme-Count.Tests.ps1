@@ -32,6 +32,9 @@ BeforeAll {
     # The Gallery page is the manifest's Description, fixed for good once published.
     $script:Gallery = (Import-PowerShellDataFile -LiteralPath (Join-Path $script:Root 'TerminalStyles.psd1')).Description
     $script:CountingPages += @{ Name = 'TerminalStyles.psd1'; Text = $script:Gallery }
+    # The theme idea form counts too: it told readers there were 16 bundled
+    # themes long after the folder held more.
+    $script:CountingPages += @{ Name = '.github/ISSUE_TEMPLATE/theme_idea.yml'; Text = (Get-Content (Join-Path $script:Root '.github/ISSUE_TEMPLATE/theme_idea.yml') -Raw) }
 
     $script:Words = @{
         one = 1; two = 2; three = 3; four = 4; five = 5; six = 6; seven = 7; eight = 8
