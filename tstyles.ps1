@@ -1389,8 +1389,16 @@ function Invoke-TerminalStyle {
                     Write-Host $line -ForegroundColor Yellow
                 }
             }
-            if ($PSBoundParameters.ContainsKey('City')) {
-                Set-WeatherCity -Name $City -StyleName $styleMatch
+            # The city: set by -City, or asked for once by a style that
+            # follows the weather. Here and nowhere else, so nothing but a
+            # typed `tstyles <style>` ever asks.
+            $weatherStyleDir = Get-StyleDir -StyleName $styleMatch
+            if ($weatherStyleDir) {
+                if ($PSBoundParameters.ContainsKey('City')) {
+                    Set-WeatherCity -Name $City -StyleDir $weatherStyleDir
+                } else {
+                    Initialize-StyleWeather -StyleDir $weatherStyleDir
+                }
             }
             Apply-StyleDirect -StyleName $styleMatch -Target $Target `
                 -BackgroundImage $BackgroundImage -BackgroundImageProvided $bgProvided `

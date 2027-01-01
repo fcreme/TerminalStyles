@@ -33,6 +33,9 @@ Describe 'the stored city and the weather lookup' {
         New-Item -ItemType Directory -Force -Path $script:TStylesDataRoot | Out-Null
         $script:file = Join-Path $script:TStylesDataRoot 'weather.json'
         $script:noon = [datetime]::new(2026, 6, 21, 12, 0, 0, [System.DateTimeKind]::Utc)
+        # Nothing in this file may reach the real network, even a test that
+        # forgets to mock the weather request.
+        Mock Invoke-RestMethod { throw 'a test reached the real network' }
         function script:Set-WeatherFile([string]$Json) {
             [System.IO.File]::WriteAllText($script:file, $Json, [System.Text.UTF8Encoding]::new($false))
         }
@@ -142,6 +145,32 @@ Describe 'the stored city and the weather lookup' {
             }
         }
 
+        It 'names the region when the service gives one that is not the city''s own name' {
+            Mock Invoke-WeatherRequest {
+                [pscustomobject]@{ results = @([pscustomobject]@{
+                    name = 'Springfield'; admin1 = 'Illinois'; country = 'United States'; latitude = 39.8; longitude = -89.6 }) }
+            }
+            $r = Find-WeatherCity -Name 'Springfield'
+            Get-WeatherPlaceLabel -Place $r | Should -BeExactly 'Springfield, Illinois, United States'
+        }
+
+        It 'does not repeat a region that is the city''s own name' {
+            Mock Invoke-WeatherRequest {
+                [pscustomobject]@{ results = @([pscustomobject]@{
+                    name = 'Oslo'; admin1 = 'Oslo'; country = 'Norway'; latitude = 59.9; longitude = 10.7 }) }
+            }
+            Get-WeatherPlaceLabel -Place (Find-WeatherCity -Name 'Oslo') | Should -BeExactly 'Oslo, Norway'
+        }
+
+        It 'says error, not "no such place", when the answer is not the service''s (<Case>)' -ForEach @(
+            @{ Case = 'a web page';  Answer = { '<html>sign in to this network</html>' } }
+            @{ Case = 'nothing';     Answer = { } }
+            @{ Case = 'a number';    Answer = { 42 } }
+        ) {
+            Mock Invoke-WeatherRequest $Answer
+            (Find-WeatherCity -Name 'Madrid').Status | Should -BeExactly 'error'
+        }
+
         It 'says none when the service knows no such place' {
             Mock Invoke-WeatherRequest { [pscustomobject]@{ generationtime_ms = 0.5 } }
             (Find-WeatherCity -Name 'Qwertyuiop').Status | Should -BeExactly 'none'
@@ -185,6 +214,35 @@ Describe 'the stored city and the weather lookup' {
             $s.WeatherCode | Should -Be 63
             $s.FetchedAt   | Should -Be $script:noon
             $s.City        | Should -BeExactly 'Madrid'
+        }
+
+        It 'waits no more than 2 seconds for the weather unless told otherwise' {
+            Mock Invoke-WeatherRequest { [pscustomobject]@{ current = [pscustomobject]@{ weather_code = 3 } } }
+            [void](Get-WeatherCodeNow -Now $script:noon)
+            Should -Invoke Invoke-WeatherRequest -Times 1 -Exactly -ParameterFilter { $TimeoutSec -eq 2 }
+        }
+
+        It 'does not ask again for 5 minutes after a request that failed' {
+            Mock Invoke-WeatherRequest { throw 'timed out' }
+            Get-WeatherCodeNow -Now $script:noon | Should -BeNullOrEmpty
+            Get-WeatherCodeNow -Now $script:noon.AddMinutes(4) | Should -BeNullOrEmpty
+            Should -Invoke Invoke-WeatherRequest -Times 1 -Exactly
+            (Read-WeatherSettings).City | Should -BeExactly 'Madrid'
+        }
+
+        It 'asks again 5 minutes after a request that failed, and a success clears the failure' {
+            Mock Invoke-WeatherRequest { throw 'timed out' }
+            [void](Get-WeatherCodeNow -Now $script:noon)
+            Mock Invoke-WeatherRequest { [pscustomobject]@{ current = [pscustomobject]@{ weather_code = 45 } } }
+            Get-WeatherCodeNow -Now $script:noon.AddMinutes(5) | Should -Be 45
+            (Read-WeatherSettings).FailedAt | Should -BeNullOrEmpty
+        }
+
+        It 'does not trust a failure stamped in the future' {
+            Mock Invoke-WeatherRequest { throw 'timed out' }
+            [void](Get-WeatherCodeNow -Now $script:noon.AddDays(2))
+            Mock Invoke-WeatherRequest { [pscustomobject]@{ current = [pscustomobject]@{ weather_code = 1 } } }
+            Get-WeatherCodeNow -Now $script:noon | Should -Be 1
         }
 
         It 'reuses a code younger than 60 minutes without a request' {
@@ -259,6 +317,12 @@ Describe 'the stored city and the weather lookup' {
                 $UserAgent -ceq 'TerminalStyles-Weather' -and $TimeoutSec -eq 2 -and
                 "$Uri" -ceq 'https://api.open-meteo.com/v1/forecast?x=1'
             }
+        }
+
+        It 'follows no redirect, so the request stays with the host that was checked' {
+            Mock Invoke-RestMethod { 'ok' }
+            [void](Invoke-WeatherRequest -Uri 'https://api.open-meteo.com/v1/forecast?x=1')
+            Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $MaximumRedirection -eq 0 }
         }
 
         It 'refuses a host that is not Open-Meteo''s' {

@@ -77,7 +77,7 @@ function Get-TimeOfDayAtPlace {
     date, so nothing depends on which calendar day a sunrise falls on: a
     sunset just before midnight, or a city whose morning is this computer's
     evening, reads the same as any other. Where the sun does not rise or set
-    it is day or night throughout.
+    it is day or night for that whole solar day.
     #>
     param(
         [Parameter(Mandatory)][datetime]$Now,
@@ -86,17 +86,22 @@ function Get-TimeOfDayAtPlace {
     )
     $utc = $Now.ToUniversalTime()
     $events = [System.Collections.Generic.List[object]]::new()
-    $polar = $null
     foreach ($offset in -1, 0, 1) {
-        $sun = Get-SunTimes -Latitude $Latitude -Longitude $Longitude -Date $utc.Date.AddDays($offset)
+        $date = $utc.Date.AddDays($offset)
+        $sun = Get-SunTimes -Latitude $Latitude -Longitude $Longitude -Date $date
         if ($sun.Polar) {
-            if ($offset -eq 0 -or -not $polar) { $polar = $sun.Polar }
+            # A day the sun neither rises nor sets has no event of its own, so
+            # it gets one: a marker where that solar day begins (solar
+            # midnight at this longitude). Without it the first day of the
+            # midnight sun read as the night after yesterday's sunset, and the
+            # last as the night before tomorrow's sunrise.
+            $start = [datetime]::new($date.Year, $date.Month, $date.Day, 12, 0, 0, [System.DateTimeKind]::Utc).AddDays(-$Longitude / 360.0).AddHours(-12)
+            $events.Add([pscustomobject]@{ At = $start; Kind = "polar$($sun.Polar)" })
             continue
         }
         $events.Add([pscustomobject]@{ At = $sun.Sunrise; Kind = 'rise' })
         $events.Add([pscustomobject]@{ At = $sun.Sunset;  Kind = 'set' })
     }
-    if ($events.Count -eq 0) { return $polar }
 
     foreach ($e in $events) {
         if ($e.Kind -eq 'rise' -and $utc -ge $e.At.AddMinutes(-30) -and $utc -lt $e.At.AddMinutes(60)) { return 'dawn' }
@@ -109,12 +114,12 @@ function Get-TimeOfDayAtPlace {
     $last = $null
     foreach ($e in $sorted) { if ($e.At -le $utc) { $last = $e } }
     if ($last) {
-        if ($last.Kind -eq 'rise') { return 'day' }
+        if ($last.Kind -in 'rise', 'polarday') { return 'day' }
         return 'night'
     }
-    # Nothing behind us in three days: the first sunrise after a polar night,
-    # or the first sunset after a polar day, is still ahead.
-    if ($sorted[0].Kind -eq 'rise') { return 'night' }
+    # Nothing behind us in three days (not reachable while every day leaves an
+    # event or a marker): read the first thing ahead backwards.
+    if ($sorted[0].Kind -in 'rise', 'polarnight') { return 'night' }
     return 'day'
 }
 
@@ -159,7 +164,9 @@ function Read-WeatherSettings {
     <#
     .SYNOPSIS
     The city the user gave, and the last weather fetched for it: @{ City;
-    Country; Latitude; Longitude; Declined; WeatherCode; FetchedAt }.
+    Country; Latitude; Longitude; Declined; WeatherCode; FetchedAt; FailedAt }.
+    FailedAt is when the last request for the weather failed, if the last one
+    did.
 
     .DESCRIPTION
     Never throws. No file, an unreadable one, or coordinates that are not a
@@ -168,7 +175,7 @@ function Read-WeatherSettings {
     #>
     $out = [pscustomobject]@{
         City = $null; Country = $null; Latitude = $null; Longitude = $null
-        Declined = $false; WeatherCode = $null; FetchedAt = $null
+        Declined = $false; WeatherCode = $null; FetchedAt = $null; FailedAt = $null
     }
     $doc = $null
     try {
@@ -195,23 +202,28 @@ function Read-WeatherSettings {
     if ($country -is [string] -and $country) { $out.Country = $country }
 
     $code = Get-WeatherField -Object $doc -Name 'weatherCode'
-    $at   = Get-WeatherField -Object $doc -Name 'fetchedAt'
-    $when = $null
-    try {
-        # ConvertFrom-Json hands back a DateTime on pwsh 7 and the string on
-        # Windows PowerShell 5.1.
-        if ($at -is [datetime]) { $when = $at.ToUniversalTime() }
-        elseif ($at -is [string] -and $at) {
-            $when = [datetime]::Parse($at, [System.Globalization.CultureInfo]::InvariantCulture,
-                [System.Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
-        }
-    } catch { $when = $null }
+    $when = ConvertTo-WeatherTime -Value (Get-WeatherField -Object $doc -Name 'fetchedAt')
     $codeNumber = ConvertTo-WeatherCode -Value $code
     if ($null -ne $codeNumber -and $when) {
         $out.WeatherCode = $codeNumber
         $out.FetchedAt   = $when
     }
+    $out.FailedAt = ConvertTo-WeatherTime -Value (Get-WeatherField -Object $doc -Name 'failedAt')
     $out
+}
+
+function ConvertTo-WeatherTime {
+    # A stored time as a UTC DateTime, or $null. ConvertFrom-Json hands back a
+    # DateTime on pwsh 7 and the string on Windows PowerShell 5.1.
+    param($Value)
+    try {
+        if ($Value -is [datetime]) { return $Value.ToUniversalTime() }
+        if ($Value -is [string] -and $Value) {
+            return [datetime]::Parse($Value, [System.Globalization.CultureInfo]::InvariantCulture,
+                [System.Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
+        }
+    } catch { }
+    return $null
 }
 
 function ConvertTo-WeatherCode {
@@ -232,9 +244,10 @@ function Save-WeatherSettings {
     .DESCRIPTION
     Three shapes, and the file holds nothing beyond the one written:
       a place     -City -Country -Latitude -Longitude, with -WeatherCode and
-                  -FetchedAt when a code was fetched for it. Saving a place
-                  WITHOUT them drops any stored code: it belonged to the place
-                  before.
+                  -FetchedAt when a code was fetched for it, or -FailedAt
+                  when the last request for one failed. Saving a place
+                  WITHOUT them drops what was stored: it belonged to the
+                  place before.
       -Declined   the user said no; no place is kept.
     Coordinates are rounded to a tenth of a degree here, whatever was passed.
     Written to a temporary file and moved into place, so a reader never sees
@@ -248,6 +261,7 @@ function Save-WeatherSettings {
         [double]$Longitude,
         [Nullable[int]]$WeatherCode,
         [Nullable[datetime]]$FetchedAt,
+        [Nullable[datetime]]$FailedAt,
         [switch]$Declined
     )
     $doc = [ordered]@{}
@@ -264,6 +278,9 @@ function Save-WeatherSettings {
         if ($null -ne $WeatherCode -and $null -ne $FetchedAt) {
             $doc['weatherCode'] = [int]$WeatherCode
             $doc['fetchedAt']   = ([datetime]$FetchedAt).ToUniversalTime().ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
+        }
+        if ($null -ne $FailedAt) {
+            $doc['failedAt'] = ([datetime]$FailedAt).ToUniversalTime().ToString('o', [System.Globalization.CultureInfo]::InvariantCulture)
         }
     }
     $tmp = $null
@@ -349,7 +366,9 @@ function Invoke-WeatherRequest {
     }
     $restoreTls = Enable-Tls12
     try {
-        Invoke-RestMethod -Uri $Uri -UserAgent 'TerminalStyles-Weather' -TimeoutSec $TimeoutSec -ErrorAction Stop
+        # No redirect is followed: the host checked above is the host asked.
+        Invoke-RestMethod -Uri $Uri -UserAgent 'TerminalStyles-Weather' -TimeoutSec $TimeoutSec `
+            -MaximumRedirection 0 -ErrorAction Stop
     } finally {
         Restore-SecurityProtocol -Previous $restoreTls
     }
@@ -358,16 +377,22 @@ function Invoke-WeatherRequest {
 function Find-WeatherCity {
     <#
     .SYNOPSIS
-    Looks a city up by name: @{ Status; Name; Country; Latitude; Longitude }.
+    Looks a city up by name: @{ Status; Name; Region; Country; Latitude;
+    Longitude }.
 
     .DESCRIPTION
     Status is 'found', 'none' (the service knows no such place) or 'error'
-    (it could not be asked). The name typed is what is sent, and this is the
+    (it could not be asked, or what came back is not its answer -- a sign-in
+    page from the network, say -- which must not be reported as "no such
+    place"). Region is the state or province, when the service gives one that
+    is not just the city's name again: it is what tells two Springfields
+    apart. The name typed is what is sent, and this is the
     only request that carries it. The coordinates come back rounded to a tenth
     of a degree: that is all that is kept and all that is sent afterwards.
     #>
     param([Parameter(Mandatory)][AllowEmptyString()][string]$Name, [int]$TimeoutSec = 5)
-    $none = [pscustomobject]@{ Status = 'none'; Name = $null; Country = $null; Latitude = $null; Longitude = $null }
+    $none  = [pscustomobject]@{ Status = 'none';  Name = $null; Region = $null; Country = $null; Latitude = $null; Longitude = $null }
+    $error_ = [pscustomobject]@{ Status = 'error'; Name = $null; Region = $null; Country = $null; Latitude = $null; Longitude = $null }
     $asked = "$Name".Trim()
     if (-not $asked) { return $none }
 
@@ -375,9 +400,8 @@ function Find-WeatherCity {
            '&count=1&language=en&format=json'
     $answer = $null
     try { $answer = Invoke-WeatherRequest -Uri $uri -TimeoutSec $TimeoutSec }
-    catch {
-        return [pscustomobject]@{ Status = 'error'; Name = $null; Country = $null; Latitude = $null; Longitude = $null }
-    }
+    catch { return $error_ }
+    if ($null -eq $answer -or $answer -is [string] -or $answer -is [ValueType] -or $answer -is [array]) { return $error_ }
     $first = @(Get-WeatherField -Object $answer -Name 'results') | Where-Object { $null -ne $_ } | Select-Object -First 1
     if (-not $first) { return $none }
     $lat = ConvertTo-WeatherCoordinate -Value (Get-WeatherField -Object $first -Name 'latitude')  -Limit 90
@@ -386,7 +410,9 @@ function Find-WeatherCity {
     if ($null -eq $lat -or $null -eq $lon -or $found -isnot [string] -or -not $found) { return $none }
     $country = Get-WeatherField -Object $first -Name 'country'
     if ($country -isnot [string]) { $country = '' }
-    [pscustomobject]@{ Status = 'found'; Name = $found; Country = $country; Latitude = $lat; Longitude = $lon }
+    $region = Get-WeatherField -Object $first -Name 'admin1'
+    if ($region -isnot [string] -or $region -eq $found) { $region = '' }
+    [pscustomobject]@{ Status = 'found'; Name = $found; Region = $region; Country = $country; Latitude = $lat; Longitude = $lon }
 }
 
 function Get-WeatherCodeNow {
@@ -397,8 +423,11 @@ function Get-WeatherCodeNow {
     .DESCRIPTION
     A stored code younger than 60 minutes is returned with no request. Older,
     and the service is asked -- unless -NoNetwork, which is how `tstyles
-    random`, the picker and every apply that is not `tstyles <style>` call it.
-    What is sent is the stored coordinates, already rounded, and nothing else.
+    random` and every apply that is not `tstyles <style>` call it, or unless
+    the last request failed less than 5 minutes ago: an unreachable service
+    costs one wait, not one per command. What is sent is the stored
+    coordinates, already rounded, and nothing else. The wait is 2 seconds at
+    most.
 
     $null, and no error, when there is no city, the city was declined, the
     service could not be reached, or its answer is not a weather code. A code
@@ -408,7 +437,7 @@ function Get-WeatherCodeNow {
     param(
         [datetime]$Now = (Get-Date),
         [switch]$NoNetwork,
-        [int]$TimeoutSec = 5
+        [int]$TimeoutSec = 2
     )
     $s = Read-WeatherSettings
     if ($s.Declined -or $null -eq $s.Latitude) { return $null }
@@ -419,6 +448,10 @@ function Get-WeatherCodeNow {
         if ($age -ge 0 -and $age -lt 60) { return $s.WeatherCode }
     }
     if ($NoNetwork) { return $null }
+    if ($s.FailedAt) {
+        $since = ($utc - $s.FailedAt).TotalMinutes
+        if ($since -ge 0 -and $since -lt 5) { return $null }
+    }
 
     $inv = [System.Globalization.CultureInfo]::InvariantCulture
     $uri = 'https://api.open-meteo.com/v1/forecast?latitude=' + ([double]$s.Latitude).ToString('0.0', $inv) +
@@ -429,7 +462,10 @@ function Get-WeatherCodeNow {
         $current = Get-WeatherField -Object $answer -Name 'current'
         $code    = ConvertTo-WeatherCode -Value (Get-WeatherField -Object $current -Name 'weather_code')
     } catch { $code = $null }
-    if ($null -eq $code) { return $null }
+    if ($null -eq $code) {
+        [void](Save-WeatherSettings -City $s.City -Country $s.Country -Latitude $s.Latitude -Longitude $s.Longitude -FailedAt $utc)
+        return $null
+    }
 
     [void](Save-WeatherSettings -City $s.City -Country $s.Country -Latitude $s.Latitude -Longitude $s.Longitude `
               -WeatherCode $code -FetchedAt $utc)
@@ -460,9 +496,10 @@ function Test-StyleFollowsWeather {
 }
 
 function Get-WeatherPlaceLabel {
+    # "Springfield, Illinois, United States": the region is what tells two
+    # places of one name apart.
     param([Parameter(Mandatory)]$Place)
-    if ($Place.Country) { return "$($Place.Name), $($Place.Country)" }
-    return "$($Place.Name)"
+    return (@($Place.Name, $Place.Region, $Place.Country) | Where-Object { $_ }) -join ', '
 }
 
 function Set-WeatherCity {
@@ -476,37 +513,69 @@ function Set-WeatherCity {
     match kept, named on screen so a wrong match is seen. It does not ask:
     -City is the scriptable form, and works with no console.
 
-    Every line printed is a claim about what is now stored, so each follows
-    the write it describes, and a lookup or a write that failed says the city
-    is unchanged.
+    The line naming the service is printed BEFORE the name is sent. Every
+    other line is a claim about what is now stored, so each follows the write
+    it describes, and a lookup or a write that failed says the city is
+    unchanged. A style that will not use the weather is told so: -City is
+    accepted with any style, because the city is the user's, not the style's.
     #>
     param(
         [Parameter(Mandatory)][AllowEmptyString()][string]$Name,
-        [Parameter(Mandatory)][string]$StyleName
+        [Parameter(Mandatory)][string]$StyleDir
     )
+    $styleName = Split-Path -Leaf $StyleDir
     $asked = "$Name".Trim()
     if (-not $asked) {
         if (Save-WeatherSettings -Declined) {
             Write-Host "  City forgotten. Styles that follow the weather go by the clock."
-            Write-Host "  Set one again with: tstyles $StyleName -City <name>" -ForegroundColor DarkGray
+            Write-Host "  Set one again with: tstyles $styleName -City <name>" -ForegroundColor DarkGray
         } else {
             Write-Host "  The city is unchanged: $(Get-WeatherSettingsPath) could not be written." -ForegroundColor Yellow
         }
         return
     }
+    Write-Host "  Looking up '$asked' at Open-Meteo.com: the name is sent once, after that only the place's rounded coordinates." -ForegroundColor DarkGray
     $found = Find-WeatherCity -Name $asked
-    if ($found.Status -eq 'found') {
-        $label = Get-WeatherPlaceLabel -Place $found
-        if (Save-WeatherSettings -City $found.Name -Country $found.Country -Latitude $found.Latitude -Longitude $found.Longitude) {
-            Write-Host "  City for the weather: $label."
-        } else {
-            Write-Host "  Found $label, but $(Get-WeatherSettingsPath) could not be written. The city is unchanged." -ForegroundColor Yellow
-        }
-    } elseif ($found.Status -eq 'none') {
+    if ($found.Status -eq 'none') {
         Write-Host "  No place called '$asked' was found. The city is unchanged." -ForegroundColor Yellow
-    } else {
-        Write-Host "  Could not reach Open-Meteo to look up '$asked'. The city is unchanged." -ForegroundColor Yellow
+        return
     }
+    if ($found.Status -ne 'found') {
+        Write-Host "  Could not reach Open-Meteo to look up '$asked'. The city is unchanged." -ForegroundColor Yellow
+        return
+    }
+
+    $label = Get-WeatherPlaceLabel -Place $found
+    $place = @{ City = $found.Name; Country = $found.Country; Latitude = $found.Latitude; Longitude = $found.Longitude }
+    # The same place as before keeps the weather already read for it, so
+    # repeating -City does not cost a request each time.
+    $old = Read-WeatherSettings
+    if ($null -ne $old.Latitude -and $old.Latitude -eq $found.Latitude -and $old.Longitude -eq $found.Longitude -and
+        $null -ne $old.WeatherCode) {
+        $place['WeatherCode'] = $old.WeatherCode
+        $place['FetchedAt']   = $old.FetchedAt
+    }
+    if (-not (Save-WeatherSettings @place)) {
+        Write-Host "  Found $label, but $(Get-WeatherSettingsPath) could not be written. The city is unchanged." -ForegroundColor Yellow
+        return
+    }
+    Write-Host "  City for the weather: $label."
+    if (-not (Test-StyleHasScenes -StyleDir $StyleDir)) {
+        Write-Host "  $styleName does not change with the time or the weather; the city is kept for styles that do." -ForegroundColor DarkGray
+    } elseif (-not (Test-StyleFollowsWeather -StyleDir $StyleDir)) {
+        Write-Host "  $styleName has no weather scene: it takes sunrise and sunset from this city and does not read the weather." -ForegroundColor DarkGray
+    }
+}
+
+function Read-WeatherAnswer {
+    # One line typed by the user, trimmed -- or $null when nobody answered.
+    # Read-Host with no one there returns nothing at all, or fails; either
+    # read as an empty string would be taken for Enter, and Enter accepts.
+    param([Parameter(Mandatory)][string]$Question)
+    $raw = $null
+    try { $raw = Read-Host $Question } catch { return $null }
+    if ($null -eq $raw) { return $null }
+    return "$raw".Trim()
 }
 
 function Request-WeatherCity {
@@ -526,8 +595,9 @@ function Request-WeatherCity {
     a file that could not be written -- goes by the clock for this run and
     asks again the next time.
 
-    Callers check for a console first (Initialize-StyleWeather): Read-Host
-    with nobody there returns nothing, and nothing would read as Enter.
+    Callers check for a console first (Initialize-StyleWeather), and an
+    unanswered read is "no answer", never Enter (Read-WeatherAnswer): nothing
+    is sent and nothing kept for a question nobody answered.
     #>
     param([Parameter(Mandatory)][string]$StyleName)
     $suggest = Get-TimeZoneCitySuggestion
@@ -540,7 +610,8 @@ function Request-WeatherCity {
     Write-Host "  a city's coordinates rounded to about 11 km -- and, once, the city's name to find it."
 
     for ($try = 1; $try -le 2; $try++) {
-        $typed = "$(Read-Host $question)".Trim()
+        $typed = Read-WeatherAnswer -Question $question
+        if ($null -eq $typed) { break }
         $question = $plain
         if ($typed -ieq 'none') {
             if (Save-WeatherSettings -Declined) {
@@ -562,7 +633,8 @@ function Request-WeatherCity {
             continue
         }
         $label = Get-WeatherPlaceLabel -Place $found
-        $ok = "$(Read-Host "  Found: $label. Use it? [Y/n]")".Trim()
+        $ok = Read-WeatherAnswer -Question "  Found: $label. Use it? [Y/n]"
+        if ($null -eq $ok) { break }
         if ($ok -and $ok -notmatch '^(?i)y') { continue }
         if (Save-WeatherSettings -City $found.Name -Country $found.Country -Latitude $found.Latitude -Longitude $found.Longitude) {
             Write-Host "  City saved: $label. Change it with: tstyles $StyleName -City <name>"
@@ -580,7 +652,9 @@ function Initialize-StyleWeather {
     Asks for the city if this style follows the weather and was never told.
 
     .DESCRIPTION
-    Called only by `tstyles <style>`, the apply a person typed. Silent --
+    Called only by `tstyles <style>` given without -City, the apply a person
+    typed: -City is the answer already, and when it fails the city is left
+    unchanged rather than asked for. Silent --
     no question, no line, no request -- for a style with no weather scene,
     once a city is stored or was declined, and in a session with no console.
     #>

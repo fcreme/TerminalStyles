@@ -12,8 +12,9 @@
 #   * only an explicit "none" (or -City "") is remembered as a no; a typo, a
 #     network failure or an unanswered question asks again next time;
 #   * nothing asks, and nothing reaches the network, unless the user typed
-#     `tstyles <style>`: not `tstyles random`, not the picker, not apply.ps1,
-#     not a session with no console;
+#     `tstyles <style>`: not `tstyles random`, not the picker, not apply.ps1.
+#     A session with no console is never ASKED; with a city already stored,
+#     `tstyles <style>` there still reads the weather;
 #   * the success line names a weather scene only when the weather was really
 #     read.
 
@@ -65,6 +66,7 @@ Describe 'a style that follows the weather' {
         # What had been printed when the first request went out.
         $script:saidBeforeFirstRequest = $null
 
+        Mock Invoke-RestMethod { throw 'a test reached the real network' }
         Mock Write-Host { $script:hostLines.Add("$Object") }
         Mock Test-InteractiveConsole { $true }
         Mock Get-TimeZoneCitySuggestion { 'Madrid' }
@@ -182,6 +184,28 @@ Describe 'a style that follows the weather' {
             (Read-WeatherSettings).Declined | Should -BeFalse
         }
 
+        It 'takes an unanswered question as no answer: nothing is sent and nothing kept (<Case>)' -ForEach @(
+            # Read-Host with nobody there returns nothing at all, or fails.
+            # Read as an empty string that was "Enter": the suggested city
+            # was looked up, and at "Use it?" it was saved.
+            @{ Case = 'Read-Host returns nothing'; Reader = { } }
+            @{ Case = 'Read-Host fails';           Reader = { throw 'no console' } }
+        ) {
+            Mock Read-Host $Reader
+            Initialize-StyleWeather -StyleDir $script:fx
+            @($script:requests).Count | Should -Be 0
+            Test-Path -LiteralPath (Get-WeatherSettingsPath) | Should -BeFalse
+            Get-Said | Should -Match 'No city set'
+        }
+
+        It 'keeps no city when the confirmation goes unanswered' {
+            $script:reads = 0
+            Mock Read-Host { $script:reads++; if ($script:reads -eq 1) { 'Madrid' } }
+            Initialize-StyleWeather -StyleDir $script:fx
+            Test-Path -LiteralPath (Get-WeatherSettingsPath) | Should -BeFalse
+            Get-Said | Should -Not -Match 'City saved'
+        }
+
         It 'neither asks nor prints in a session with no console' {
             Mock Test-InteractiveConsole { $false }
             Initialize-StyleWeather -StyleDir $script:fx
@@ -207,21 +231,56 @@ Describe 'a style that follows the weather' {
 
     Context 'Set-WeatherCity (-City)' {
         It 'looks the city up, keeps it and names what it found, without asking' {
-            Set-WeatherCity -Name 'Oslo' -StyleName 'fx'
+            Set-WeatherCity -Name 'Oslo' -StyleDir $script:fx
             (Read-WeatherSettings).City | Should -BeExactly 'Oslo'
             Get-Said | Should -Match 'Oslo, Norway'
             @($script:asked).Count | Should -Be 0
         }
 
+        It 'says which service gets the name before it is sent' {
+            Set-WeatherCity -Name 'Oslo' -StyleDir $script:fx
+            $script:saidBeforeFirstRequest | Should -Match 'Open-Meteo'
+            $script:saidBeforeFirstRequest | Should -Match "'Oslo'"
+        }
+
+        It 'keeps the weather already read when the city given is the one stored' {
+            $at = [datetime]::UtcNow.AddMinutes(-10)
+            Save-WeatherSettings -City 'Oslo' -Country 'Norway' -Latitude 59.9 -Longitude 10.7 -WeatherCode 71 -FetchedAt $at | Out-Null
+            Set-WeatherCity -Name 'Oslo' -StyleDir $script:fx
+            (Read-WeatherSettings).WeatherCode | Should -Be 71
+        }
+
+        It 'drops the weather read for another city' {
+            $at = [datetime]::UtcNow.AddMinutes(-10)
+            Save-WeatherSettings -City 'Madrid' -Country 'Spain' -Latitude 40.4 -Longitude -3.7 -WeatherCode 71 -FetchedAt $at | Out-Null
+            Set-WeatherCity -Name 'Oslo' -StyleDir $script:fx
+            (Read-WeatherSettings).WeatherCode | Should -BeNullOrEmpty
+        }
+
+        It 'says so when the style has scenes but none for the weather' {
+            Set-WeatherCity -Name 'Oslo' -StyleDir $script:hours
+            Get-Said | Should -Match 'hours has no weather scene'
+            Get-Said | Should -Match 'sunrise and sunset'
+        }
+
+        It 'says so when the style has no scenes at all' {
+            $plain = Join-Path $script:TStylesDataRoot 'styles/plain'
+            New-Item -ItemType Directory -Force -Path $plain | Out-Null
+            [System.IO.File]::WriteAllText((Join-Path $plain 'scheme.json'), '{"name":"plain","background":"#101010","foreground":"#f0f0f0"}')
+            Set-WeatherCity -Name 'Oslo' -StyleDir $plain
+            Get-Said | Should -Match 'plain does not change with the time or the weather'
+            (Read-WeatherSettings).City | Should -BeExactly 'Oslo'
+        }
+
         It 'works with no console' {
             Mock Test-InteractiveConsole { $false }
-            Set-WeatherCity -Name 'Oslo' -StyleName 'fx'
+            Set-WeatherCity -Name 'Oslo' -StyleDir $script:fx
             (Read-WeatherSettings).City | Should -BeExactly 'Oslo'
         }
 
         It 'forgets the city and turns the lookup off for an empty name' {
             Save-WeatherSettings -City 'Madrid' -Country 'Spain' -Latitude 40.4 -Longitude -3.7 | Out-Null
-            Set-WeatherCity -Name '' -StyleName 'fx'
+            Set-WeatherCity -Name '' -StyleDir $script:fx
             $s = Read-WeatherSettings
             $s.Declined | Should -BeTrue
             $s.City     | Should -BeNullOrEmpty
@@ -235,7 +294,7 @@ Describe 'a style that follows the weather' {
         ) {
             Save-WeatherSettings -City 'Madrid' -Country 'Spain' -Latitude 40.4 -Longitude -3.7 | Out-Null
             if ($Fail) { Mock Invoke-WeatherRequest { throw 'timed out' } }
-            Set-WeatherCity -Name $Name -StyleName 'fx'
+            Set-WeatherCity -Name $Name -StyleDir $script:fx
             (Read-WeatherSettings).City | Should -BeExactly 'Madrid'
             Get-Said | Should -Match ([regex]::Escape($Says))
             Get-Said | Should -Match 'unchanged'
@@ -334,7 +393,35 @@ Describe 'a style that follows the weather' {
             $script:hostLines | Should -Not -Contain 'fx (night, rain)'
         }
 
+        It 'a failed -City does not fall into the question' {
+            Invoke-TerminalStyle fx -City Qwertyuiop
+            @($script:asked).Count | Should -Be 0
+            (Read-WeatherSettings).City | Should -BeNullOrEmpty
+        }
+
+        It 'with no console, `tstyles fx` asks nothing and sends nothing when no city is stored' {
+            Mock Test-InteractiveConsole { $false }
+            Invoke-TerminalStyle fx
+            @($script:asked).Count    | Should -Be 0
+            @($script:requests).Count | Should -Be 0
+            $script:hostLines | Should -Contain 'fx (night)'
+        }
+
+        It 'with no console, `tstyles fx` still reads the weather for a city the user stored' {
+            # The city was given, and the lookup disclosed, when it was stored;
+            # a script that applies the style gets the same scene a person would.
+            Save-WeatherSettings -City 'Madrid' -Country 'Spain' -Latitude 40.4 -Longitude -3.7 | Out-Null
+            Mock Test-InteractiveConsole { $false }
+            Invoke-TerminalStyle fx
+            @($script:asked).Count    | Should -Be 0
+            @($script:requests).Count | Should -Be 1
+            $script:hostLines | Should -Contain 'fx (night, rain)'
+        }
+
         It 'Apply-StyleDirect without -Weather neither asks nor reaches the network' {
+            # A city is stored and its weather is stale, so a lookup WOULD be
+            # made if this apply were allowed one.
+            Save-WeatherSettings -City 'Madrid' -Country 'Spain' -Latitude 40.4 -Longitude -3.7 | Out-Null
             Apply-StyleDirect -StyleName 'fx'
             @($script:asked).Count    | Should -Be 0
             @($script:requests).Count | Should -Be 0
@@ -342,8 +429,10 @@ Describe 'a style that follows the weather' {
         }
 
         It '`tstyles random` neither asks nor reaches the network' {
+            Save-WeatherSettings -City 'Madrid' -Country 'Spain' -Latitude 40.4 -Longitude -3.7 | Out-Null
             Mock Get-AvailableStyles { @(Get-Item -LiteralPath $script:fx) }
             Invoke-TerminalStyle random
+            $script:hostLines | Should -Contain 'fx (night)'
             @($script:asked).Count    | Should -Be 0
             @($script:requests).Count | Should -Be 0
         }
@@ -374,6 +463,20 @@ Describe 'who may ask the weather' {
                 ForEach-Object { "$($f.Name)" })
         }
         $hits | Should -Be @('tstyles.ps1')
+    }
+
+    It 'only the named apply asks the city question' {
+        $root = Split-Path $PSScriptRoot -Parent
+        $hits = @()
+        foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $root 'lib') -Filter '*.ps1') + @(Get-Item (Join-Path $root 'tstyles.ps1'), (Join-Path $root 'terminals.ps1'), (Join-Path $root 'apply.ps1'), (Join-Path $root 'TerminalStyles.psm1'))) {
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$null)
+            $hits += @($ast.FindAll({ param($n)
+                $n -is [System.Management.Automation.Language.CommandAst] -and
+                $n.GetCommandName() -in 'Initialize-StyleWeather', 'Request-WeatherCity', 'Set-WeatherCity' }, $true) |
+                ForEach-Object { "$($f.Name): $($_.GetCommandName())" })
+        }
+        ($hits | Sort-Object) | Should -Be @(
+            'tstyles.ps1: Initialize-StyleWeather', 'tstyles.ps1: Set-WeatherCity', 'weather.ps1: Request-WeatherCity')
     }
 
     It 'apply.ps1 chooses its scene without -Lookup' {
@@ -418,7 +521,8 @@ Describe 'what the user is told about the weather' {
         }
         $script:wiki | Should -Match 'tenth of a degree'
         $script:wiki | Should -Match 'weather\.json'
-        $script:wiki | Should -Match 'once an hour|60 minutes'
+        $script:wiki | Should -Match '60 minutes'
+        $script:wiki | Should -Match '5 minutes'
     }
 
     It 'the wiki does not claim a bundled style follows the weather while none does' {

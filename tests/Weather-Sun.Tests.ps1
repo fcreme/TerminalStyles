@@ -118,6 +118,22 @@ Describe 'Get-SceneForMoment at a place' {
         }
     }
 
+    It 'is day on the <Which> day of the midnight sun (Tromso, <Mo>/<D>)' -ForEach @(
+        # A day with no sunrise or sunset has no event of its own: the last
+        # thing behind it is the sunset before (first day), or nothing at all
+        # with a sunrise ahead (last day), and both used to read as night.
+        @{ Which = 'first'; Mo = 5; D = 19 }
+        @{ Which = 'last';  Mo = 7; D = 25 }
+    ) {
+        foreach ($h in 0, 6, 12, 18) {
+            $now = Utc 2026 $Mo $D $h 0
+            $r = InModuleScope TerminalStyles -Parameters @{ Now = $now } {
+                Get-SceneForMoment -Now $Now -Latitude 69.6 -Longitude 19.0
+            }
+            $r.Time | Should -BeExactly 'day' -Because "at $h`:00 UTC"
+        }
+    }
+
     It 'lets the weather name the scene and still reports the time from the sun' {
         $now = Utc 2026 6 21 23 30
         $r = InModuleScope TerminalStyles -Parameters @{ Now = $now } {

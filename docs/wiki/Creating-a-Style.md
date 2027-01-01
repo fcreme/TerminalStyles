@@ -147,7 +147,7 @@ documented so one can be built on it.
   applied and reads the weather for it from Open-Meteo. Any other sky,
   cloud included, shows the scene for the time of day. What is asked,
   what is sent and how to turn it off are in
-  [Using tstyles](Using-tstyles#styles-that-follow-the-weather--city).
+  [Using tstyles](Using-tstyles.md#styles-that-follow-the-weather--city).
 - The line under "Style applied" and `tstyles current` name the scene, as
   in `<name> (dusk)`. Piped or redirected, `tstyles current` prints the bare
   style name. The scene is remembered in `style-scenes.json` in the data
