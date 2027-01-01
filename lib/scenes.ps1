@@ -24,6 +24,9 @@ function Get-SceneForMoment {
     polar day, or two values from different days), the fixed hours stand in:
     sunrise 06:30 and sunset 19:00, i.e. dawn 06:00-07:30 and dusk 18:00-19:30.
 
+    With -Latitude and -Longitude the sun's real times at that place are used
+    instead, worked out here from the coordinates and the date.
+
     Scene is the weather's when a WMO weather code names rain, snow, a
     thunderstorm or fog, and the time otherwise. Time is reported either way,
     because a style that has no `rain` scene falls back to it
@@ -38,9 +41,12 @@ function Get-SceneForMoment {
         [Parameter(Mandatory)][datetime]$Now,
         [datetime]$Sunrise,
         [datetime]$Sunset,
+        [double]$Latitude,
+        [double]$Longitude,
         [int]$WeatherCode
     )
 
+    $havePlace = $PSBoundParameters.ContainsKey('Latitude') -and $PSBoundParameters.ContainsKey('Longitude')
     $haveSun = $PSBoundParameters.ContainsKey('Sunrise') -and $PSBoundParameters.ContainsKey('Sunset')
     $rise = $null; $set = $null
     if ($haveSun) {
@@ -63,6 +69,9 @@ function Get-SceneForMoment {
     if     ($t -ge $dawnStart -and $t -lt $dawnEnd)   { $time = 'dawn' }
     elseif ($t -ge $duskStart -and $t -lt $duskEnd)   { $time = 'dusk' }
     elseif ($t -ge $dawnEnd   -and $t -lt $duskStart) { $time = 'day' }
+
+    # A place: the real sun there, compared as instants (Get-TimeOfDayAtPlace).
+    if ($havePlace) { $time = Get-TimeOfDayAtPlace -Now $Now -Latitude $Latitude -Longitude $Longitude }
 
     $scene = $time
     if ($PSBoundParameters.ContainsKey('WeatherCode')) {
@@ -411,15 +420,38 @@ function Update-StyleScene {
     memory (Set-PendingStyleScene), not written: Set-CurrentStyleRecord writes
     it when the apply succeeds, and the caller lets go of it on every way out.
 
-    Only the clock decides today. -Now is the seam the tests use; callers leave
-    it unbound.
+    What decides:
+      the clock            always. With no city stored, by the fixed hours.
+      the sun              once a city is stored: its real sunrise and sunset,
+                           worked out here, with no request.
+      the weather          for a style that has a weather scene
+                           (Test-StyleFollowsWeather), when a code for the
+                           stored city is at hand.
+
+    -Lookup lets the weather be ASKED for when the stored code is older than
+    an hour. Only `tstyles <style>` passes it. Everything else -- apply.ps1,
+    `tstyles random`, a save in the tuner, a restore -- uses a code fetched
+    within the hour if there is one and never reaches the network.
+
+    -Now is the seam the tests use; callers leave it unbound.
     #>
     param(
         [Parameter(Mandatory)][string]$StyleDir,
-        [datetime]$Now = (Get-Date)
+        [datetime]$Now = (Get-Date),
+        [switch]$Lookup
     )
     if (-not (Test-StyleHasScenes -StyleDir $StyleDir)) { return $null }
-    $choice   = Get-SceneForMoment -Now $Now
+    $moment = @{ Now = $Now }
+    $place  = Read-WeatherSettings
+    if ($null -ne $place.Latitude) {
+        $moment['Latitude']  = $place.Latitude
+        $moment['Longitude'] = $place.Longitude
+        if (Test-StyleFollowsWeather -StyleDir $StyleDir) {
+            $code = Get-WeatherCodeNow -Now $Now -NoNetwork:(-not $Lookup)
+            if ($null -ne $code) { $moment['WeatherCode'] = $code }
+        }
+    }
+    $choice   = Get-SceneForMoment @moment
     $resolved = Resolve-StyleScene -StyleDir $StyleDir -Choice $choice
     Set-PendingStyleScene -StyleName (Split-Path -Leaf $StyleDir) -Scene $resolved.Scene -Time $resolved.Time
     $resolved

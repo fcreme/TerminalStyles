@@ -1249,8 +1249,19 @@ function Invoke-TerminalStyle {
         # `uninstall`. Those prompts now REFUSE rather than assume when there
         # is no console to answer at, so automation that genuinely means it
         # says so with this.
-        [switch]$Yes
+        [switch]$Yes,
+        # `tstyles <style> -City <name>`: the city a style that follows the
+        # weather reads it for. An empty name forgets it. Bound-or-not is what
+        # matters, so an empty string is a value (see Set-WeatherCity).
+        [AllowEmptyString()][string]$City
     )
+
+    # -City belongs to applying a style. Said before anything runs, so a
+    # command that would have ignored it does not look as if it took it.
+    if ($PSBoundParameters.ContainsKey('City') -and
+        ($Update -or -not $Arg -or $script:TStylesSubcommands -contains $Arg)) {
+        throw '-City goes with a style, as in: tstyles <style> -City <name>'
+    }
 
     # Export does not need a terminal or a refresh of staged shell files.
     if ($Arg -eq 'share' -and -not $Update) {
@@ -1378,9 +1389,12 @@ function Invoke-TerminalStyle {
                     Write-Host $line -ForegroundColor Yellow
                 }
             }
+            if ($PSBoundParameters.ContainsKey('City')) {
+                Set-WeatherCity -Name $City -StyleName $styleMatch
+            }
             Apply-StyleDirect -StyleName $styleMatch -Target $Target `
                 -BackgroundImage $BackgroundImage -BackgroundImageProvided $bgProvided `
-                -KeepPrompt:$KeepPrompt -NewWindow:$NewWindow
+                -KeepPrompt:$KeepPrompt -NewWindow:$NewWindow -Weather
             return
         }
         # Not a subcommand and not a style name: show help instead of silently

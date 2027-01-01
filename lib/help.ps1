@@ -44,7 +44,7 @@ function Get-TerminalStyleHelpData {
             # called 'apply' would then be forbidden for a command that does
             # not dispatch.
             Name = 'apply'; Dispatches = $false
-            Usage = '<style> [-KeepPrompt] [-NewWindow]'
+            Usage = '<style> [-KeepPrompt] [-NewWindow] [-City <name>]'
             Summary = 'Apply a style by name (umbrella, eva, ...)'
             Detail = @("The command this tool is for, and the only one that is not a",
                        "subcommand: 'tstyles eva' applies the style called eva to the",
@@ -97,6 +97,18 @@ function Get-TerminalStyleHelpData {
                        "                           Terminal only -- it is the only host",
                        "                           whose background this tool writes as a",
                        "                           setting.",
+                       "  -City <name>             For a style that follows the weather (one",
+                       "                           with a rain, snow, storm or fog scene):",
+                       "                           the city to read the weather for. The name",
+                       "                           is looked up at Open-Meteo.com and the",
+                       "                           place found is named and kept; after that",
+                       "                           only its coordinates, rounded to a tenth",
+                       "                           of a degree, are sent, at most once an",
+                       "                           hour and only by 'tstyles <style>'. Such a",
+                       "                           style asks for the city the first time it",
+                       "                           is applied. -City '' forgets the city and",
+                       "                           stops the lookup; the style then goes by",
+                       "                           the clock.",
                        "",
                        "In WezTerm off Windows, once your wezterm.lua has the require line",
                        "the first apply prints, a style goes to the tab you run it in, and",
