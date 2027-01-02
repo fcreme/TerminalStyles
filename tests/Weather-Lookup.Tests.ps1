@@ -139,7 +139,10 @@ Describe 'the stored city and the weather lookup' {
 
         It 'escapes a name so it cannot add to the request' {
             Mock Invoke-WeatherRequest { [pscustomobject]@{} }
-            [void](Find-WeatherCity -Name 'São Paulo&count=99')
+            # The a-tilde is built from its code point: Windows PowerShell 5.1 reads a test file
+            # without a byte-order mark as Windows-1252, and would see two other letters here.
+            $name = 'S' + [char]0xE3 + 'o Paulo&count=99'
+            [void](Find-WeatherCity -Name $name)
             Should -Invoke Invoke-WeatherRequest -Times 1 -Exactly -ParameterFilter {
                 $Uri -ceq 'https://geocoding-api.open-meteo.com/v1/search?name=S%C3%A3o%20Paulo%26count%3D99&count=1&language=en&format=json'
             }
