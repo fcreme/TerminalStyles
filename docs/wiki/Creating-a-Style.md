@@ -133,13 +133,21 @@ documented so one can be built on it.
   `theme.json` first. `colorScheme` in it is ignored, for the same reason
   as the scheme's `name`.
 - **When the scene is chosen.** `tstyles <name>`, `tstyles random` and
-  `apply.ps1` choose it from the computer's clock each time they apply the
-  style: `dawn` from 06:00, `day` from 07:30, `dusk` from 18:00 and `night`
-  from 19:30. It does not change while a tab sits open; apply the style
-  again to move it on. The picker does not choose: it previews and applies
-  the scene the style last wore. `rain`, `snow`, `storm` and `fog` are
-  reserved for weather, which nothing supplies yet, so a scene folder with
-  one of those names is valid and is not chosen in this version.
+  `apply.ps1` choose it each time they apply the style. It does not change
+  while a tab sits open; apply the style again to move it on. The picker
+  does not choose: it previews and applies the scene the style last wore.
+- **The time of day** comes from the computer's clock. With no city stored
+  it is four fixed hours: `dawn` from 06:00, `day` from 07:30, `dusk` from
+  18:00 and `night` from 19:30. Once the user has given a city it is the
+  real sun there: `dawn` from 30 minutes before sunrise to 60 after, `dusk`
+  from 60 minutes before sunset to 30 after.
+- **The weather scenes** are `rain` (rain, drizzle, showers), `snow`,
+  `storm` (thunderstorms) and `fog`. A style that has at least one of them
+  follows the weather: it asks the user for a city the first time it is
+  applied and reads the weather for it from Open-Meteo. Any other sky,
+  cloud included, shows the scene for the time of day. What is asked,
+  what is sent and how to turn it off are in
+  [Using tstyles](Using-tstyles.md#styles-that-follow-the-weather--city).
 - The line under "Style applied" and `tstyles current` name the scene, as
   in `<name> (dusk)`. Piped or redirected, `tstyles current` prints the bare
   style name. The scene is remembered in `style-scenes.json` in the data

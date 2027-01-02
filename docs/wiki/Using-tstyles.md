@@ -168,6 +168,73 @@ with `-NoProfile` kept as an alias). A `-KeepPrompt` apply is still reported by
 every apply writes, and compare the installed prompt with each style's only when
 it is not the recorded style's.
 
+### Styles that follow the weather (`-City`)
+
+A style can have scenes for the time of day and for the weather (see
+[Creating a Style](Creating-a-Style.md#scenes)). One with a `rain`, `snow`,
+`storm` or `fog` scene follows the weather where you are. No bundled style
+has a weather scene yet; this is what one you make or install does.
+
+The first time you apply such a style with `tstyles <style>`, it says which
+service it will contact and what it will send, then asks once:
+
+```
+  City for the weather [Madrid] (or "none" to go by the clock):
+  Found: Madrid, Spain. Use it? [Y/n]:
+```
+
+The name in brackets is only a suggestion, read from your computer's time
+zone. Nothing is kept until you confirm the place that was found. Answer
+`none` and the style goes by the clock and does not ask again.
+
+```powershell
+tstyles <style> -City Oslo     # change the city
+tstyles <style> -City ''       # forget it and stop the lookup
+```
+
+**What is contacted, and what is sent.** The weather comes from
+[Open-Meteo](https://open-meteo.com/), which needs no account.
+
+- When you give a city, its name goes to `geocoding-api.open-meteo.com`,
+  once, to find its coordinates.
+- After that only those coordinates, rounded to a tenth of a degree (about
+  11 km), go to `api.open-meteo.com`, to ask for the current weather code.
+- A weather code that was read is reused for 60 minutes, and a request
+  that failed is not retried for 5 minutes. Only `tstyles <style>` makes
+  the request, and it waits at most 2 seconds for the answer.
+- The picker, `tstyles random`, `apply.ps1` and saving in the tuner never
+  ask you anything and never contact the service. `tstyles random` and
+  `apply.ps1` use weather fetched within the hour if there is some, and the
+  clock otherwise; the picker previews and applies the scene the style last
+  wore.
+- A session with no console (a script, a pipe) is never asked for a city.
+  `tstyles <style>` there still reads the weather for a city you stored,
+  and `-City <name>` still looks the name up.
+- The request identifies itself as `TerminalStyles-Weather` and carries no
+  key, cookie or account. Like any web request, it shows the service your
+  IP address.
+
+**What is kept.** `weather.json` in your data dir holds the city's name
+and country, the rounded coordinates, the last weather code and when it
+was fetched, and the time of a request that failed.
+Switching style, `tstyles reset` and `tstyles delete` leave it, so you are
+asked once; `-City ''` replaces it with a note that you want no city, and
+`tstyles uninstall -DeleteData` removes it with the rest of the data dir.
+
+**Without a city, or offline,** the style still changes with the time of
+day: by four fixed hours with no city, and by the real sunrise and sunset
+at your city once one is stored, worked out on your computer with no
+request. When `tstyles <style>` cannot read the weather it goes by the time
+of day, and its "Style applied" line names no weather scene.
+
+`-City` can be given with any style. One that has no weather scene says so,
+and keeps the city for the styles that do.
+
+Open-Meteo's free service is for non-commercial use; see
+[its terms](https://open-meteo.com/en/terms) if you use such a style at
+work. [Weather data by Open-Meteo.com](https://open-meteo.com/), licensed
+CC BY 4.0.
+
 ### Which profile a style lands on (`-Target`)
 
 On Windows Terminal a style is written to one profile — by default the one the

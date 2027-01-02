@@ -159,6 +159,7 @@ Set-StrictMode -Version Latest
 `$ErrorActionPreference = 'Stop'
 `$script:TStylesDataRoot = '$($script:root -replace "'", "''")'
 . '$((Join-Path $script:repoRoot 'lib/scenes.ps1') -replace "'", "''")'
+. '$((Join-Path $script:repoRoot 'lib/weather.ps1') -replace "'", "''")'
 `$fx = '$($script:fx -replace "'", "''")'
 $Body
 "@)
@@ -180,6 +181,23 @@ $after = Get-StyleActiveScene -StyleDir $fx
 '@
             $r.Errors | Should -BeNullOrEmpty
             $r.Output[0] | Should -BeExactly 'night|night|'
+        }
+
+        It 'chooses by the stored city, whatever fields its file has' -ForEach @(
+            @{ Json = '{"city":"Madrid","country":"Spain","latitude":40.4,"longitude":-3.7}' }
+            @{ Json = '{"latitude":40.4,"longitude":-3.7,"weatherCode":63}' }
+            @{ Json = '{"declined":true}' }
+            @{ Json = '{}' }
+            @{ Json = '[]' }
+        ) {
+            [System.IO.File]::WriteAllText((Join-Path $script:root 'weather.json'), $Json,
+                [System.Text.UTF8Encoding]::new($false))
+            $r = Invoke-ScenesStrict @'
+$at = [datetime]::new(2026, 6, 21, 23, 30, 0, [System.DateTimeKind]::Utc)
+(Update-StyleScene -StyleDir $fx -Now $at).Time
+'@
+            $r.Errors | Should -BeNullOrEmpty
+            $r.Output[0] | Should -BeExactly 'night'
         }
 
         It 'asks for a held scene before any was ever held' {

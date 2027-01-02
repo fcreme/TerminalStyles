@@ -1366,7 +1366,12 @@ function Apply-StyleDirect {
         [switch]$KeepPrompt,
         # Off Windows Terminal: also open a new window carrying the style's
         # background image (see Apply-StyleNonWT).
-        [switch]$NewWindow
+        [switch]$NewWindow,
+        # This apply may ask the weather service for a stored city's weather.
+        # Passed by `tstyles <style>` and by nothing else: random, the tuner's
+        # save and a restore never reach the network. (The city QUESTION is
+        # the dispatcher's, before it calls this.)
+        [switch]$Weather
     )
 
     $styleDir = Get-StyleDir -StyleName $StyleName
@@ -1385,7 +1390,7 @@ function Apply-StyleDirect {
     # throw -- so an apply that changed nothing leaves `tstyles current`, the
     # list and the next tab on the scene that is really applied. For a style
     # with no scenes folder this is one Test-Path and nothing is held.
-    [void](Update-StyleScene -StyleDir $styleDir)
+    [void](Update-StyleScene -StyleDir $styleDir -Lookup:$Weather)
     try {
         # A style whose JSON will not parse is refused here, before either path
         # touches anything. Windows Terminal's spent settings.json.bak (the undo of
