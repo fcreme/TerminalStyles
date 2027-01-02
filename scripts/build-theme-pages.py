@@ -106,6 +106,7 @@ def page(i, name):
 <meta property="og:image:alt" content="{alt}">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="../theme.css">
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
 <script type="application/ld+json">{json.dumps(breadcrumbs)}</script>
 <script defer src="../theme.js"></script>
 </head>
